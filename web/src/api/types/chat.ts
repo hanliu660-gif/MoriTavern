@@ -1,7 +1,7 @@
+export type AgentMode = 'fast' | 'deep' | 'agent';
 // 聊天流 / SSE 事件域类型(对齐后端 SseEvent 线格式)。
 
-import type { TaskEvent } from './task';
-import type { ToolRisk } from './tools';
+export type ToolRisk = 'safe' | 'sensitive' | 'dangerous';
 
 export interface TokenUsage {
   prompt_tokens: number;
@@ -32,7 +32,7 @@ export type SseEvent =
       run_id: string;
       call_id: string;
       origin?: string;
-      /** 2026-11-06 三档授权加性字段;旧服务端不下发,前端按可选处理 */
+      /** 仅用于当前会话的这次工具调用 */
       session_id?: string;
       code?: string;
       input_preview?: string;
@@ -52,5 +52,4 @@ export type SseEvent =
   /** 上游请求重试中(HB-4):非终态提示事件,成功后照常继续 token/finish */
   | { type: 'retry'; attempt: number; max: number; reason: string }
   | { type: 'error'; code: string; message: string; retryable: boolean }
-  | { type: 'finish'; usage: TokenUsage; content: string; finish_reason?: string }
-  | TaskEvent;
+  | { type: 'finish'; usage: TokenUsage; content: string; finish_reason?: string };

@@ -9,31 +9,66 @@
 //   ddl.rs      幂等 DDL 升级:新增表 DDL 常量与 ensure_* 补列/补表函数
 mod backup;
 mod conflict;
-mod context_packs_ddl;
 mod ddl;
-// 任务三档授权的补列(2026-11-06;ddl.rs 已到千行阈值)
-mod ddl_task_authorization;
 mod merge;
 
 pub use backup::{snapshot_before_upgrade, snapshot_database};
 pub use ddl::{
-    ensure_agent_subtasks_finished_at_column, ensure_characters_derived_backfill,
-    ensure_characters_derived_json_column, ensure_cu_audit_table,
-    ensure_exec_audit_risk_flag_column, ensure_exec_audit_table, ensure_llm_requests_usage_columns,
-    ensure_memory_entries_fts_backfill, ensure_memory_entries_pinned_column, ensure_perf_indexes,
-    ensure_skills_progressive_columns, ensure_task_attachments_table,
-    ensure_task_context_packs_table, ensure_task_events_table, ensure_task_file_changes_table,
-    ensure_task_llm_calls_finish_reason_column, ensure_task_messages_table,
-    ensure_task_scan_marks_table, ensure_task_subtasks_finished_at_column, ensure_task_trace_table,
-    ensure_tasks_executor_id_column, ensure_tasks_flow_columns, ensure_tasks_runtime_issues_column,
-    ensure_tasks_task_mode_column, ensure_tasks_workspace_column,
-    ensure_tool_calls_snapshot_id_column, ensure_undo_snapshots_restore_columns,
+    ensure_characters_derived_backfill, ensure_characters_derived_json_column,
+    ensure_llm_requests_usage_columns, ensure_memory_entries_fts_backfill,
+    ensure_memory_entries_pinned_column, ensure_perf_indexes, ensure_tool_calls_snapshot_id_column,
+    ensure_undo_snapshots_restore_columns,
 };
-pub use ddl_task_authorization::ensure_tasks_tool_authorization_column;
 pub use merge::{merge_data_dirs, MergeReport, TableReport};
 
 const DATABASE_FILE: &str = "kedai.db";
 const SKIPPED_SIDECARS: [&str; 2] = ["kedai.db-wal", "kedai.db-shm"];
+
+pub const SCRIPT_TRUST_PREFIX: &str = "script-trust-v1:";
+
+/// 只为本次真实写入的卡换代。和角色变更共用事务，失败时不能留下半套授权。
+/// 老库没有代次记录，原地升级时仍沿用该角色原有的脚本授权。
+pub fn reset_imported_script_trust(
+    conn: &rusqlite::Connection,
+    character_ids: &[String],
+) -> Result<(), String> {
+    if character_ids.is_empty() {
+        return Ok(());
+    }
+    if conn.is_autocommit() {
+        return Err("重置导入角色的脚本授权需要资料事务".into());
+    }
+    // 双库合并可在首次启动之前执行，早期快照尚无这两张表。
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS main.backfill_meta (
+        key TEXT PRIMARY KEY, value TEXT NOT NULL
+    );",
+    )
+    .map_err(|e| format!("准备脚本授权代次失败: {e}"))?;
+    let has_grants: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE type='table' AND name='script_authorizations' COLLATE NOCASE)",
+        [], |row| row.get(0)
+    ).map_err(|e| format!("检查本地脚本授权失败: {e}"))?;
+    let mut revoke = has_grants
+        .then(|| conn.prepare("DELETE FROM main.script_authorizations WHERE character_id=?1"))
+        .transpose()
+        .map_err(|e| format!("准备撤销脚本授权失败: {e}"))?;
+    let mut next = conn
+        .prepare("INSERT OR REPLACE INTO main.backfill_meta(key,value) VALUES (?1,?2)")
+        .map_err(|e| format!("准备更新脚本授权代次失败: {e}"))?;
+    for id in character_ids {
+        if let Some(stmt) = &mut revoke {
+            stmt.execute([id])
+                .map_err(|e| format!("撤销旧脚本授权失败: {e}"))?;
+        }
+        next.execute([
+            format!("{SCRIPT_TRUST_PREFIX}{id}"),
+            uuid::Uuid::new_v4().to_string(),
+        ])
+        .map_err(|e| format!("更新脚本授权代次失败: {e}"))?;
+    }
+    Ok(())
+}
 
 // 供测试经 `use super::*` 取名的内部符号与原文件顶层 import,集中在此保持测试零改动。
 #[cfg(test)]

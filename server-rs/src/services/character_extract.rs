@@ -434,6 +434,7 @@ mod tests {
 
     fn card_with_wb(name: &str, desc: &str, entries: Value) -> CharacterRecord {
         CharacterRecord {
+            tags: vec![],
             id: "c-heavy".into(),
             name: name.into(),
             chara_name: name.into(),

@@ -1,14 +1,15 @@
 <script setup lang="ts">
+import ToolWindowHead from './reader/ToolWindowHead.vue';
 // 宏调试面板(阶段六 6b):模板输入 + 「展开」按钮手动触发(避免击键防抖复杂度),
 // 可选上下文区(角色名/用户名/变量 key::value 行,供 {{getvar::}} 调试),
 // 展开结果只读展示;未知宏保留原样提示。
 import { ref } from 'vue';
 import { useAppStore } from '../store';
 import * as api from '../api';
-import { MACRO_HINTS } from '../composables/usePromptInject';
 import { parseVarsLines } from '../api/macros';
 import { useDialogFocus } from '../composables/useDialogFocus';
 
+const props = defineProps<{ embedded?: boolean }>();
 const store = useAppStore();
 
 const text = ref('');
@@ -24,7 +25,7 @@ const modalMask = ref<HTMLElement | null>(null);
 const close = (): void => {
   store.macrosOpen = false;
 };
-useDialogFocus(modalMask, close);
+if (!props.embedded) useDialogFocus(modalMask, close);
 
 async function expandNow(): Promise<void> {
   if (expanding.value) return;
@@ -48,32 +49,26 @@ async function expandNow(): Promise<void> {
     expanding.value = false;
   }
 }
+
+const MACRO_HINTS = [
+  '{{char}} 角色名', '{{user}} 用户', '{{time}} 时间', '{{datetime}} 日期时间',
+  '{{random:1,100}} 随机数', '{{roll:1d20}} 骰子', '{{newline}} 换行',
+  '{{lastMessage}} 上一条消息', '{{lastUserMessage}} 最近用户消息', '{{lastCharMessage}} 最近角色消息',
+  '{{firstMessage}} 首条消息', '{{personality}} 个性', '{{scenario}} 情景',
+  '{{setvar::键::值}} 设置变量', '{{addvar::键::追加}} 追加变量', '{{getvar::键}} 读取变量',
+  '{{trim}} 修饰下一宏去空白', '{{//注释}} 注释到行尾',
+];
 </script>
 
 <template>
-  <div ref="modalMask" class="sv-modal-mask" @click.self="close">
-    <div class="sv-modal macros-modal">
-      <!-- 头部 -->
-      <div class="sv-modal-head">
-        <h2 class="flex items-center gap-2">
-          <span class="sv-supreme pink" /> 宏调试
-        </h2>
-        <button class="sv-btn ghost sv-btn-square" @click="close">✕</button>
-      </div>
-
-      <div class="sv-modal-body">
-        <!-- 说明 -->
+  <div ref="modalMask" :class="embedded ? 'diagnostic-detail' : 'sv-modal-mask'" @click.self="!embedded && close()">
+    <div :class="{ 'sv-modal wb-modal': !embedded }" :role="embedded ? undefined : 'dialog'" :aria-modal="!embedded || undefined" aria-label="宏预览">
+      <ToolWindowHead v-if="!embedded" title="宏预览" icon="terminal" @close="close" />
+      <div :class="{ 'sv-modal-body': !embedded }">
         <div class="sv-field">
-          <div class="sv-field-label"><span class="sv-supreme blue" /> 说明</div>
-          <p class="sv-note" style="margin: 0; line-height: 1.8">
-            宏调试面板：粘贴含 <code v-pre>{{...}}</code> 的模板，点「展开」查看服务端实际展开结果
-            (与提示词注入/世界书/快速回复共用的同一宏引擎)。<br />
-            <b>未知宏保留原样</b>(不报错);<b>变量</b> 区供
-            <code v-pre>{{getvar::键}}</code> / <code v-pre>{{var::键}}</code> 调试(每行
-            <code>键：:值</code>,支持 true/false 与整数)。
-          </p>
+          <p class="sv-note">宏是会被替换的占位符。例如 <code v-pre>{{char}}</code> 代表角色名。写卡时可以在这里预览替换结果，不会发送对话。</p>
+          <p class="sv-note">可填入测试用的称呼和角色名。变量每行一个，格式是 <code>好感::88</code>。</p>
         </div>
-
         <!-- 模板输入 -->
         <div class="sv-field">
           <div class="sv-field-label"><span class="sv-supreme yellow" /> 模板</div>
@@ -111,7 +106,7 @@ async function expandNow(): Promise<void> {
         <div class="sv-field">
           <div class="sv-field-label"><span class="sv-supreme green" /> 展开结果</div>
           <div v-if="!expanded && !msg" class="sv-empty" style="padding: var(--space-4) var(--space-3)">
-            <p style="font-size: 12px">点击「展开」查看结果；未知宏会原样保留在输出中。</p>
+            <p style="font-size: 12px">点击「展开」查看结果。未知宏会保留原样。</p>
           </div>
           <pre v-else class="sv-input" style="white-space: pre-wrap; line-height: 1.7; margin: 0; min-height: 60px">{{ expanded }}</pre>
           <div v-if="msg" class="sv-feedback" :class="msg.kind" style="margin-top: var(--space-1-5)">{{ msg.text }}</div>
@@ -124,7 +119,7 @@ async function expandNow(): Promise<void> {
         </div>
       </div>
 
-      <div class="sv-modal-foot">
+      <div v-if="!embedded" class="sv-modal-foot">
         <button class="sv-btn primary" @click="close">完成</button>
       </div>
     </div>

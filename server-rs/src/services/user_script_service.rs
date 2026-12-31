@@ -69,8 +69,11 @@ impl UserScriptService {
         Ok(())
     }
 
-    fn read_character_raw(&self, character_id: &str) -> Result<Value, String> {
-        let conn = self.db.read()?;
+    /// 在调用方提供的同一读快照内读取。授权状态查询只做内存归一化。
+    pub(crate) fn character_tree_at(
+        conn: &rusqlite::Connection,
+        character_id: &str,
+    ) -> Result<(Value, bool), String> {
         let raw: Option<String> = conn
             .query_row(
                 "SELECT data_raw FROM characters WHERE id = ?1",
@@ -80,37 +83,26 @@ impl UserScriptService {
             .optional()
             .map_err(|e| format!("读取角色卡失败: {e}"))?;
         let raw = raw.ok_or_else(|| "角色不存在".to_string())?;
-        serde_json::from_str(&raw).map_err(|e| format!("解析角色卡失败: {e}"))
+        let mut raw = serde_json::from_str(&raw).map_err(|e| format!("解析角色卡失败: {e}"))?;
+        let migrated = migrate_legacy_scripts(&mut raw);
+        Ok((read_tavern_helper(&raw), migrated))
     }
 
-    /// 整份回写角色卡 data_raw(旧字段迁移路径)。
-    ///
-    /// 2026-09-17 P-11:本函数**绕过了 `character_data::update_data_raw` 收口**,
-    /// 因此必须自己同步 `derived_json` 派生列 —— 否则迁移改写 data_raw 后,列表仍读列拿到
-    /// 旧的开场白/正则脚本(实测由 `tests/character_derived.rs` 的旁路用例锁定)。
-    fn write_character_raw(&self, character_id: &str, raw: &Value) -> Result<(), String> {
-        let raw_str = serde_json::to_string(raw).map_err(|e| format!("序列化角色卡失败: {e}"))?;
-        let derived = crate::parsing::character_derived::compute_derived_json(raw);
-        // conn 作用域收窄:UPDATE 语句执行后立即释放锁(与 quick_reply_service 一致)
-        {
-            let conn = self.db.write();
-            conn.execute(
-                "UPDATE characters SET data_raw = ?1, derived_json = ?2 WHERE id = ?3",
-                params![raw_str, derived, character_id],
-            )
-            .map_err(|e| format!("回写角色卡失败: {e}"))?;
-        }
-        Ok(())
-    }
-
-    /// 读取角色卡脚本树;首次读取自动迁移旧字段并落库(引擎 3b-3 也经此读取)。
+    /// 绝大部分读取只使用读连接，迁移时必须在写事务内重读当前版本，
+    /// 避免用旧卡副本覆盖并发修改或同步替换。派生列由 update_data_raw_with 一并重算。
     pub fn get_character(&self, character_id: &str) -> Result<Value, String> {
-        let mut raw = self.read_character_raw(character_id)?;
-        // 首次读取时迁移旧字段并落库,之后读取不再重复迁移
-        if migrate_legacy_scripts(&mut raw) {
-            self.write_character_raw(character_id, &raw)?;
+        let (tree, migrate) = {
+            let conn = self.db.read()?;
+            Self::character_tree_at(&conn, character_id)?
+        };
+        if !migrate {
+            return Ok(tree);
         }
-        Ok(read_tavern_helper(&raw))
+        crate::services::character_data::update_data_raw_with(&self.db, character_id, |raw| {
+            migrate_legacy_scripts(raw);
+            Ok(read_tavern_helper(raw))
+        })?
+        .ok_or_else(|| "角色不存在".to_string())
     }
 
     /// 保存脚本树:读改写经 `character_data::update_data_raw` 在**同一写锁事务**内完成

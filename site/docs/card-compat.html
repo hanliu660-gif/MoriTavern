@@ -1,156 +1,145 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-palette="mori">
+<html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="color-scheme" content="light dark" />
   <script>
-    (function () {
-      try {
-        var r = document.documentElement;
-        var p = localStorage.getItem('mori_site_palette');
-        if (p && ['mori','synth','clay','aqua','glass'].indexOf(p) !== -1) r.setAttribute('data-palette', p);
-        var s = localStorage.getItem('mori_site_color_scheme');
-        if (s !== 'dark' && s !== 'light') {
-          var leg = localStorage.getItem('mori_site_dark');
-          if (leg === '1') s = 'dark';
-          else if (leg === '0') s = 'light';
-        }
-        var m = document.querySelector('meta[name="color-scheme"]');
-        if (m) m.content = s || 'light dark';
-        var dark = s === 'dark' || (!s && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
-        if (dark) r.setAttribute('data-theme', 'dark');
-        else r.removeAttribute('data-theme');
-      } catch (_) {}
-    })();
+    try {
+      const scheme = localStorage.getItem('mori_site_color_scheme');
+      if (scheme === 'dark' || (scheme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches)) document.documentElement.dataset.theme = 'dark';
+    } catch {}
   </script>
-  <title>写卡作者兼容规范 — MoriTavern 官方文档</title>
-  <meta name="description" content="MoriTavern 沙箱内置的 MVU、TavernHelper、真 jQuery 3.7.1 + Lodash 4.17.21 与 SillyTavern.getContext() 兼容 API 清单与最佳实践。" />
-  <link rel="icon" href="../favicon.ico" />
+  <title>互动卡、脚本与变量 · 森屿酒馆使用指南</title>
+  <meta name="description" content="启用卡片显示，单独核对脚本授权，了解 MVU 和酒馆助手兼容范围。" />
+  <link rel="icon" href="../assets/sail.svg" />
   <link rel="stylesheet" href="../assets/site-common.css" />
   <link rel="stylesheet" href="../assets/docs-page.css" data-page-css="docs" />
 </head>
 <body data-mori-page="docs">
   <header class="site-header">
     <div class="site-header-inner">
-      <a class="site-brand" href="../index.html">
-        <img src="../logo.png" alt="MoriTavern 图标" width="32" height="32" />
-        <span class="site-brand-name">
-          <span>MoriTavern<span class="site-brand-extra"> · 森屿酒馆</span></span>
-          <span id="nav-ver" class="ver-pill">v0.5.3</span>
-        </span>
-      </a>
-
-      <nav class="site-nav" aria-label="主导航">
-        <button type="button" class="site-menu-btn" popovertarget="site-menu" popovertargetaction="toggle" aria-controls="site-menu">
-          <span aria-hidden="true">☰</span>
-          <span>菜单</span>
-        </button>
-        <ul id="site-menu" class="site-menu" popover="auto">
-          <li><a href="../index.html">首页</a></li>
-          <li><a href="../downloads.html">下载</a></li>
-          <li><a href="./index.html" aria-current="page">文档</a></li>
-          <li><a href="./agent-workspace.html">Agent</a></li>
-          <li><a href="./sync-server.html">多端同步</a></li>
-          <li><a href="./widget-plugin-sdk.html">API</a></li>
-          <li><a href="./changelog.html">更新日志</a></li>
-          <li class="menu-mobile-only"><a href="https://github.com/hanliu660-gif/MoriTavern" target="_blank" rel="noopener">GitHub ↗</a></li>
-        </ul>
+      <a class="site-brand" href="../index.html"><svg viewBox="0 0 44 44" width="39" height="39" fill="none" aria-hidden="true">
+  <path d="M22 4C12 13 8 19 5 27l13-3L22 4Zm2 5-2 15 13 4L24 9Z" fill="currentColor"/>
+  <path d="M3 31c14-9 24 7 38-2C32 46 16 28 3 35zM32 2l1.4 4.6L38 8l-4.6 1.4L32 14l-1.4-4.6L26 8l4.6-1.4L32 2Z" fill="var(--gilt)"/>
+</svg><span>森屿酒馆</span></a>
+      <nav class="site-links" id="site-menu" aria-label="主导航">
+        <a href="../index.html">首页</a>
+        <a href="../downloads.html">下载中心</a>
+        <a href="../docs/index.html" aria-current="page">使用指南</a>
+        <a href="../docs/changelog.html">更新日志</a>
+        <a class="nav-small" href="../platforms.html">所有平台</a>
       </nav>
-
       <div class="site-tools">
-        <div class="palette-dots" role="group" aria-label="切换站点皮肤">
-          <button type="button" class="palette-dot active" data-set-palette="mori" title="森屿木屋" aria-label="森屿木屋皮肤" style="background:#c69638"></button>
-          <button type="button" class="palette-dot" data-set-palette="synth" title="实体合成器" aria-label="实体合成器皮肤" style="background:#ef5a08"></button>
-          <button type="button" class="palette-dot" data-set-palette="clay" title="重浮雕陶瓷" aria-label="重浮雕陶瓷皮肤" style="background:#24614b"></button>
-          <button type="button" class="palette-dot" data-set-palette="aqua" title="晨露晶透" aria-label="晨露晶透皮肤" style="background:#33b07f"></button>
-          <button type="button" class="palette-dot" data-set-palette="glass" title="深海液态玻璃" aria-label="深海液态玻璃皮肤" style="background:#38bdf8"></button>
-        </div>
-        <button type="button" class="t-pill" data-theme-toggle aria-pressed="false">🌙 黑夜</button>
-        <a class="t-pill nav-gh-desktop" href="https://github.com/hanliu660-gif/MoriTavern" target="_blank" rel="noopener">GitHub ↗</a>
+        <button class="scheme" type="button" data-theme-toggle aria-label="切换明暗主题"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.7 13.4A9 9 0 0 1 10.6 3.3a9 9 0 1 0 10.1 10.1Z"/><path d="M17.5 3v5M15 5.5h5"/></svg><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg></button>
+        <a class="git-link" href="https://github.com/hanliu660-gif/MoriTavern" aria-label="GitHub 项目" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .9a11.3 11.3 0 0 0-3.6 22c.6.1.8-.2.8-.5v-2.2c-3.2.7-3.9-1.3-3.9-1.3-.5-1.3-1.2-1.6-1.2-1.6-1-.7.1-.7.1-.7 1.1 0 1.7 1.2 1.7 1.2 1 1.8 2.8 1.3 3.4 1 .1-.7.4-1.2.7-1.5-2.5-.3-5.2-1.3-5.2-5.6 0-1.2.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2a11 11 0 0 1 5.8 0c2.2-1.5 3.2-1.2 3.2-1.2.6 1.6.2 2.8.1 3.1.7.8 1.2 1.9 1.2 3.1 0 4.3-2.7 5.3-5.2 5.6.4.4.8 1.1.8 2.2v2.9c0 .3.2.6.8.5A11.3 11.3 0 0 0 12 .9Z"/></svg><span>GitHub</span></a>
+        <button type="button" class="menu-toggle" aria-controls="site-menu" aria-expanded="false" aria-label="打开导航"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
       </div>
     </div>
   </header>
-
   <div class="docs-layout">
     <aside class="sidebar" aria-label="文档导航">
       <div class="search-box">
-        <input id="doc-search" class="search-input" type="search" placeholder="搜索文档与 API…" autocomplete="off" aria-label="搜索全部文档" />
+        <input id="doc-search" class="search-input" type="search" placeholder="搜索使用指南…" autocomplete="off" aria-label="搜索全部文档" />
         <span class="search-kbd" aria-hidden="true">/</span>
         <div id="search-results" class="search-results" role="region" aria-label="搜索结果"></div>
       </div>
-      <div class="nav-group"><div class="nav-group-title">指南</div><a class="nav-link" href="./index.html">森屿酒馆官方文档</a><a class="nav-link" href="./quickstart.html">30 秒极速上手</a><a class="nav-link" href="./prompt-inspector.html">请求透视镜与四协议直连</a><a class="nav-link" href="./channels.html">正式版与金丝雀渠道</a></div><div class="nav-group"><div class="nav-group-title">Agent 与架构</div><a class="nav-link" href="./agent-workspace.html">任务模式与 Agent 工作台</a><a class="nav-link" href="./sync-server.html">多端同步与自建 MoriSync</a><a class="nav-link" href="./architecture.html">系统架构与安全模型</a></div><div class="nav-group"><div class="nav-group-title">创作者与 API</div><a class="nav-link active" href="./card-compat.html" aria-current="page">写卡作者兼容规范</a><a class="nav-link" href="./theme-sdk.html">5 分钟制作森屿皮肤包</a><a class="nav-link" href="./widget-plugin-sdk.html">开放 API 与挂件/插件开发</a></div><div class="nav-group"><div class="nav-group-title">版本与更新</div><a class="nav-link" href="./changelog.html">版本更新日志</a></div>
+      <details id="guide-directory" open><summary>文档目录</summary><div class="nav-group"><div class="nav-group-title">开始使用</div><a class="nav-link" href="./index.html">森屿酒馆使用指南</a><a class="nav-link" href="./quickstart.html">从导卡到第一条回复</a><a class="nav-link" href="./reader.html">角色库、会话与剧情分支</a><a class="nav-link" href="./appearance.html">阅读主题与排版</a></div><div class="nav-group"><div class="nav-group-title">模型与创作</div><a class="nav-link" href="./prompt-inspector.html">模型与请求预览</a><a class="nav-link active" href="./card-compat.html" aria-current="page">互动卡、脚本与变量</a><a class="nav-link" href="./extensions.html">扩展管理与插件工作台</a></div><div class="nav-group"><div class="nav-group-title">资料与设备</div><a class="nav-link" href="./sync-server.html">备份与多端同步</a><a class="nav-link" href="./architecture.html">本机资料与服务连接</a></div><div class="nav-group"><div class="nav-group-title">版本与更新</div><a class="nav-link" href="./channels.html">下载与更新</a><a class="nav-link" href="./changelog.html">版本更新日志</a></div></details>
     </aside>
 
     <main class="article">
       <div class="article-toolbar">
-        <span class="article-sec-pill">创作者与 API</span>
+        <span class="article-sec-pill">模型与创作</span>
         <div class="md-actions">
-          <button type="button" id="copy-page-md" class="md-btn">📋 复制 Markdown</button>
-          <a class="md-btn" href="./raw/card-compat.md" target="_blank" rel="noopener">查看 .md 原文 ↗</a>
+          <button type="button" id="copy-page-md" class="md-btn">复制 Markdown</button>
+          <a class="md-btn" href="./raw/card-compat.md" target="_blank" rel="noopener">查看原文</a>
         </div>
       </div>
 
-      <h1 id="写卡作者兼容规范（mvu-tavernhelper-st）">写卡作者兼容规范（MVU / TavernHelper / ST）</h1>
-<p>森屿酒馆在隔离沙箱中内置了 <strong>MVU（MagVarUpdate）</strong>、<strong>酒馆助手（TavernHelper）</strong> 与 <strong>SillyTavern Context</strong> 兼容垫片，绝大部分主流状态栏卡与互动角色卡无需额外安装扩展即可运行。</p>
-<h2 id="一、已原生支持的沙箱全局接口">一、已原生支持的沙箱全局接口<a class="heading-anchor" href="#一、已原生支持的沙箱全局接口" aria-label="链接到此节">#</a></h2>
-<h3 id="1-windowmvu-变量生态">1. <code>window.Mvu</code> 变量生态<a class="heading-anchor" href="#1-windowmvu-变量生态" aria-label="链接到此节">#</a></h3>
-<ul><li><code>Mvu.getVariables()</code> / <code>Mvu.getMvuData()</code>：返回解包后的 <code>{ stat_data, display_data, delta_data }</code></li><li><code>Mvu.replaceMvuData(data)</code>：安全写回并同步持久化到宿主消息变量树（内置根键保护，防止残缺树覆盖全量状态）</li><li><code>Mvu.parseMessage(text)</code>：提取并清洗 <code>&lt;UpdateVariable&gt;</code> 标签块</li><li><code>Mvu.events</code>：全部 6 个标准事件常量（<code>VARIABLE_INITIALIZED</code>、<code>VARIABLE_UPDATE_STARTED</code>、<code>COMMAND_PARSED</code>、<code>VARIABLE_UPDATE_ENDED</code>、<code>BEFORE_MESSAGE_UPDATE</code>、<code>SINGLE_VARIABLE_UPDATED</code>）</li><li><code>Mvu.on</code> / <code>Mvu.off</code> / <code>Mvu.emit</code> / <code>Mvu.waitGlobalInitialized</code></li></ul>
-<h3 id="2-windowtavernhelper-与常用裸全局">2. <code>window.TavernHelper</code> 与常用裸全局<a class="heading-anchor" href="#2-windowtavernhelper-与常用裸全局" aria-label="链接到此节">#</a></h3>
-<div class="table-wrap" tabindex="0" role="region" aria-label="文档数据表格"><table><thead><tr><th>分类</th><th>已支持方法</th></tr></thead><tbody><tr><td><strong>变量读写</strong></td><td><code>getVariables</code>、<code>getVariable</code>、<code>replaceVariables</code>、<code>insertOrAssignVariables</code>、<code>insertVariables</code>、<code>deleteVariable</code>、<code>updateVariablesWith</code>、<code>getAllVariables</code></td></tr><tr><td><strong>消息与生成</strong></td><td><code>getChatMessages</code>（支持索引/负深度/<code>0-{{lastMessageId}}</code>/<code>all</code>）、<code>setChatMessages</code>、<code>createChatMessages</code>、<code>deleteChatMessages</code>、<code>getLastMessageId</code>、<code>getCurrentMessageId</code>、<code>generateRaw</code>、<code>getTokenCountAsync</code></td></tr><tr><td><strong>世界书</strong></td><td><code>getCharLorebooks</code>、<code>getCharWorldbookNames</code>、<code>getCurrentCharPrimaryLorebook</code>、<code>getLorebookEntries</code>、<code>getWorldbook</code>、<code>setLorebookEntries</code>、<code>createLorebookEntries</code>、<code>updateWorldbookWith</code></td></tr><tr><td><strong>事件与按钮</strong></td><td><code>eventOn</code>、<code>eventOnce</code>、<code>eventOff</code>、<code>eventEmit</code>、<code>eventEmitAndWait</code>、<code>eventClearEvent</code>、<code>eventClearAll</code>、<code>appendInexistentScriptButtons</code>、<code>replaceScriptButtons</code>、<code>getScriptButtons</code>、<code>getButtonEvent</code></td></tr><tr><td><strong>宏与音频</strong></td><td><code>substitudeMacros</code> / <code>substituteMacros</code>（支持 <code>{{user}}</code>、<code>{{char}}</code>、<code>{{lastMessageId}}</code>、<code>{{getvar::...}}</code>、<code>{{getglobalvar::...}}</code>）、<code>playAudio</code>、<code>pauseAudio</code>、<code>getAudioList</code>、<code>replaceAudioList</code>、<code>appendAudioList</code>、<code>getAudioSettings</code>、<code>setAudioSettings</code>、<code>getCurrentAudio</code></td></tr><tr><td><strong>基础库与渲染</strong></td><td>真实内置 <strong>jQuery 3.7.1</strong>（<code>$</code> / <code>jQuery</code>）与 <strong>Lodash 4.17.21</strong>（<code>_</code>）、<code>z</code>（zod 子集）、<code>toastr</code>、<code>errorCatched</code>、<code>getScriptId</code>、<code>navigator.clipboard.writeText</code>、<code>[RENDER:BEFORE/AFTER]</code>、开局路线选择器与世界书开关交互</td></tr></tbody></table></div>
-<h3 id="3-windowsillytaverngetcontext">3. <code>window.SillyTavern.getContext()</code><a class="heading-anchor" href="#3-windowsillytaverngetcontext" aria-label="链接到此节">#</a></h3>
-<p>提供 <code>chat</code>、<code>characters</code>、<code>characterId</code>、<code>name1</code>、<code>name2</code>、<code>chatMetadata</code>、<code>extensionSettings</code>、<code>event_types</code>、<code>eventSource</code>、<code>saveSettingsDebounced</code>、<code>saveMetadata</code>、<code>substituteParams</code>、<code>executeSlashCommands</code>、<code>callPopup</code>、<code>registerMacro</code>、<code>getTokenCountAsync</code>。</p>
-<h2 id="二、安全边界与写卡建议（避免踩坑）">二、安全边界与写卡建议（避免踩坑）<a class="heading-anchor" href="#二、安全边界与写卡建议（避免踩坑）" aria-label="链接到此节">#</a></h2>
-<ol><li><strong>沙箱内禁止直接外网请求</strong>：为了保护用户隐私与防盗密钥，角色卡沙箱内禁用了 <code>fetch</code> / <code>XMLHttpRequest</code> / <code>WebSocket</code>；请将所有样式与逻辑内联在卡内，不要依赖外部 CDN JS/CSS。</li><li><strong>不要直接跨帧读写 <code>window.parent.document</code></strong>：森屿使用现代 Vue 3 架构（不存在旧版 ST 的 <code>#chat</code> / <code>#send_textarea</code> DOM 结构），跨帧读写会触发沙箱拦截；请优先使用 <code>TavernHelper</code> 与 <code>Mvu</code> 标准接口。</li><li><strong>脚本语法建议</strong>：支持多段 <code>&lt;script&gt;</code> 独立作用域与顶层 <code>await</code>，如使用 ESM <code>import</code>/<code>export</code> 会由兼容层自动剥离。</li><li><strong>遇到不兼容的角色卡？</strong> 欢迎在 <a href="https://github.com/hanliu660-gif/MoriTavern/issues" target="_blank" rel="noopener">GitHub Issues</a> 附上报错信息或脱敏样本卡，我们会持续把真实卡片纳入自动化回归测试并补齐兼容垫片！</li></ol>
+      <h1 id="互动卡、脚本与变量">互动卡、脚本与变量</h1>
+<blockquote><p>本页按当前开发源码编写，说明角色卡内部的显示和交互。酒馆插件的入口见<a href="./extensions.html">扩展管理</a>。</p></blockquote>
+<h2 id="先显示卡片，再决定是否运行脚本">先显示卡片，再决定是否运行脚本<a class="heading-anchor" href="#先显示卡片，再决定是否运行脚本" aria-label="链接到此节">#</a></h2>
+<ol><li>打开角色会话。新资料默认显示静态 HTML，已有资料保留原设置。若只看到代码，可点「开启 HTML 查看卡片」，或在「更多会话操作」中打开「角色卡 HTML 渲染」。</li><li>先看静态内容能否正常显示。只有确实需要脚本且信任卡片来源时，才点「查看并授权角色卡 JS」，核对角色与脚本后再决定。</li><li>需要查看脚本提供的操作时，点「酒馆工具箱 → 扩展与玩法 → 脚本面板」。没有可用面板时，先检查此卡是否真的提供了面板。</li><li>想只看文字时，关闭当前角色的 HTML 渲染。要撤销脚本授权，前往「设置 → 外观与体验 → 通知与工具」中的脚本授权记录。关闭 HTML 不会撤销授权。</li></ol>
+<p>重新导入、替换角色或恢复资料后，授权状态可能改变。请按当前角色重新核对，不要根据另一张卡的运行结果判断。</p>
+<h2 id="互动卡排查顺序">互动卡排查顺序<a class="heading-anchor" href="#互动卡排查顺序" aria-label="链接到此节">#</a></h2>
+<div class="table-wrap" tabindex="0" role="region" aria-label="文档数据表格"><table><thead><tr><th>现象</th><th>优先检查</th></tr></thead><tbody><tr><td>只看到文字或代码</td><td>卡片是否有 HTML 内容，当前是否开启渲染，是否处在安全模式</td></tr><tr><td>有状态栏但按钮没反应</td><td>脚本授权、卡片所需的兼容接口和当前会话是否匹配</td></tr><tr><td>数值没有变化</td><td>在「请求预览 → 世界书与诊断」查看 MVU 与模板信息，检查回复是否包含预期变量更新</td></tr><tr><td>读到某张卡时卡顿</td><td>在「设置 → 帮助与应用 → 进入安全模式」暂停 HTML 和脚本渲染，确认普通正文是否恢复</td></tr></tbody></table></div>
+<h2 id="写卡时可以依赖哪些能力">写卡时可以依赖哪些能力<a class="heading-anchor" href="#写卡时可以依赖哪些能力" aria-label="链接到此节">#</a></h2>
+<p>森屿提供一部分 SillyTavern 和酒馆助手兼容接口。不同卡片的脚本环境可能不同，建议先检测所需方法，再显示对应按钮。</p>
+<ul><li><strong>MVU</strong>。<code>Mvu.getMvuData</code> 与 <code>Mvu.getVariables</code> 可读取变量。<code>Mvu.parseMessage</code> 处理消息中的更新内容。使用 <code>Mvu.replaceMvuData</code> 前先保留原数据并确认作用范围。</li><li><strong>酒馆助手</strong>。<code>TavernHelper</code> 提供消息、变量、世界书、事件和按钮等兼容方法。只需要查看内容时优先用读取接口。</li><li><strong>会话上下文</strong>。<code>SillyTavern.getContext()</code> 提供部分角色与会话信息。卡片运行在单独的沙箱中，请用卡片自己的页面元素和受支持的接口，避免依赖宿主应用的页面结构。</li></ul>
+<p>例如，制作状态栏时可以先检查变量接口。没有接口时仍保留可以阅读的说明。</p>
+<div class="code-wrap"><div class="code-bar"><span>js</span><button type="button" class="copy-code">复制</button></div><pre><code>const hasVariables = typeof window.Mvu?.getMvuData === 'function'
+const status = document.querySelector('[data-variable-status]')
+if (status) status.textContent = hasVariables ? '可读取变量' : '当前仅显示静态内容'</code></pre></div>
+<h2 id="核对世界书写入结果">核对世界书写入结果<a class="heading-anchor" href="#核对世界书写入结果" aria-label="链接到此节">#</a></h2>
+<p>当前开发版里，脚本调用 <code>createWorldbookEntries</code> 或 <code>deleteWorldbookEntries</code> 后，请检查回执的 <code>ok</code>，再读取 <code>new_entries</code> 或 <code>deleted_entries</code> 确认具体条目。部分完成时 <code>code</code> 为 <code>partial</code>，只包含已经确认的变化。</p>
+<p>拒绝或取消授权后，请停止写入。遇到超时，先重读世界书再决定是否补写，尤其是重新打开应用之后。</p>
+<p>报告兼容问题时，请附应用版本、出现问题的步骤和最小示例。先移除私人剧情、个人信息和服务凭据。</p>
 
       <div class="doc-meta-bar">
-        <span>最后更新于 2026-12-08 · MIT 开源文档</span>
-        <a href="https://github.com/hanliu660-gif/MoriTavern/blob/main/docs-site/content/card-compat.md" target="_blank" rel="noopener">在 GitHub 上编辑此页 ↗</a>
+        <span>最后更新于 2027-01-01 · <a href="license.txt">许可与上游声明（MITNC-1.0）</a></span>
+        <a href="https://github.com/hanliu660-gif/MoriTavern/issues" target="_blank" rel="noopener">反馈文档问题</a>
       </div>
-      <nav class="pager" aria-label="文档翻页"><a class="pager-card" href="./architecture.html"><small>← 上一篇</small><strong>系统架构与安全模型</strong></a><a class="pager-card next" href="./theme-sdk.html"><small>下一篇 →</small><strong>5 分钟制作森屿皮肤包</strong></a></nav>
+      <nav class="pager" aria-label="文档翻页"><a class="pager-card" href="./prompt-inspector.html"><small>上一篇</small><strong>模型与请求预览</strong></a><a class="pager-card next" href="./extensions.html"><small>下一篇</small><strong>扩展管理与插件工作台</strong></a></nav>
     </main>
 
     <aside class="toc" aria-label="本页目录">
       <div class="toc-title">本页目录</div>
-      <a class="toc-link lvl-2" href="#一、已原生支持的沙箱全局接口" data-toc-target="一、已原生支持的沙箱全局接口">一、已原生支持的沙箱全局接口</a><a class="toc-link lvl-3" href="#1-windowmvu-变量生态" data-toc-target="1-windowmvu-变量生态">1. window.Mvu 变量生态</a><a class="toc-link lvl-3" href="#2-windowtavernhelper-与常用裸全局" data-toc-target="2-windowtavernhelper-与常用裸全局">2. window.TavernHelper 与常用裸全局</a><a class="toc-link lvl-3" href="#3-windowsillytaverngetcontext" data-toc-target="3-windowsillytaverngetcontext">3. window.SillyTavern.getContext()</a><a class="toc-link lvl-2" href="#二、安全边界与写卡建议（避免踩坑）" data-toc-target="二、安全边界与写卡建议（避免踩坑）">二、安全边界与写卡建议（避免踩坑）</a>
+      <a class="toc-link lvl-2" href="#先显示卡片，再决定是否运行脚本" data-toc-target="先显示卡片，再决定是否运行脚本">先显示卡片，再决定是否运行脚本</a><a class="toc-link lvl-2" href="#互动卡排查顺序" data-toc-target="互动卡排查顺序">互动卡排查顺序</a><a class="toc-link lvl-2" href="#写卡时可以依赖哪些能力" data-toc-target="写卡时可以依赖哪些能力">写卡时可以依赖哪些能力</a><a class="toc-link lvl-2" href="#核对世界书写入结果" data-toc-target="核对世界书写入结果">核对世界书写入结果</a>
     </aside>
   </div>
 
-  <script type="text/plain" id="raw-md"># 写卡作者兼容规范（MVU / TavernHelper / ST）
+  <footer class="site-footer"><div><a href="../index.html" class="site-brand"><svg viewBox="0 0 44 44" width="39" height="39" fill="none" aria-hidden="true">
+  <path d="M22 4C12 13 8 19 5 27l13-3L22 4Zm2 5-2 15 13 4L24 9Z" fill="currentColor"/>
+  <path d="M3 31c14-9 24 7 38-2C32 46 16 28 3 35zM32 2l1.4 4.6L38 8l-4.6 1.4L32 14l-1.4-4.6L26 8l4.6-1.4L32 2Z" fill="var(--gilt)"/>
+</svg><span>森屿酒馆</span></a>
+    <nav aria-label="页脚"><a href="../docs/quickstart.html">快速开始</a><a href="../platforms.html">所有平台</a><a href="https://github.com/hanliu660-gif/MoriTavern/issues">问题反馈</a><a href="../docs/license.txt">许可协议</a></nav>
+    <p>© 千飞夏 · MoriTavern 基于 <a href="https://github.com/Sata1949/kedai">Kedai</a> 开发，森屿原创部分采用 MITNC-1.0 许可。</p>
+  </div></footer>
+  <script type="text/plain" id="raw-md"># 互动卡、脚本与变量
 
-森屿酒馆在隔离沙箱中内置了 **MVU（MagVarUpdate）**、**酒馆助手（TavernHelper）** 与 **SillyTavern Context** 兼容垫片，绝大部分主流状态栏卡与互动角色卡无需额外安装扩展即可运行。
+> 本页按当前开发源码编写，说明角色卡内部的显示和交互。酒馆插件的入口见[扩展管理](./extensions.md)。
 
-## 一、已原生支持的沙箱全局接口
+## 先显示卡片，再决定是否运行脚本
 
-### 1. `window.Mvu` 变量生态
+1. 打开角色会话。新资料默认显示静态 HTML，已有资料保留原设置。若只看到代码，可点「开启 HTML 查看卡片」，或在「更多会话操作」中打开「角色卡 HTML 渲染」。
+2. 先看静态内容能否正常显示。只有确实需要脚本且信任卡片来源时，才点「查看并授权角色卡 JS」，核对角色与脚本后再决定。
+3. 需要查看脚本提供的操作时，点「酒馆工具箱 → 扩展与玩法 → 脚本面板」。没有可用面板时，先检查此卡是否真的提供了面板。
+4. 想只看文字时，关闭当前角色的 HTML 渲染。要撤销脚本授权，前往「设置 → 外观与体验 → 通知与工具」中的脚本授权记录。关闭 HTML 不会撤销授权。
 
-- `Mvu.getVariables()` / `Mvu.getMvuData()`：返回解包后的 `{ stat_data, display_data, delta_data }`
-- `Mvu.replaceMvuData(data)`：安全写回并同步持久化到宿主消息变量树（内置根键保护，防止残缺树覆盖全量状态）
-- `Mvu.parseMessage(text)`：提取并清洗 `<UpdateVariable>` 标签块
-- `Mvu.events`：全部 6 个标准事件常量（`VARIABLE_INITIALIZED`、`VARIABLE_UPDATE_STARTED`、`COMMAND_PARSED`、`VARIABLE_UPDATE_ENDED`、`BEFORE_MESSAGE_UPDATE`、`SINGLE_VARIABLE_UPDATED`）
-- `Mvu.on` / `Mvu.off` / `Mvu.emit` / `Mvu.waitGlobalInitialized`
+重新导入、替换角色或恢复资料后，授权状态可能改变。请按当前角色重新核对，不要根据另一张卡的运行结果判断。
 
-### 2. `window.TavernHelper` 与常用裸全局
+## 互动卡排查顺序
 
-| 分类 | 已支持方法 |
+| 现象 | 优先检查 |
 | --- | --- |
-| **变量读写** | `getVariables`、`getVariable`、`replaceVariables`、`insertOrAssignVariables`、`insertVariables`、`deleteVariable`、`updateVariablesWith`、`getAllVariables` |
-| **消息与生成** | `getChatMessages`（支持索引/负深度/`0-{{lastMessageId}}`/`all`）、`setChatMessages`、`createChatMessages`、`deleteChatMessages`、`getLastMessageId`、`getCurrentMessageId`、`generateRaw`、`getTokenCountAsync` |
-| **世界书** | `getCharLorebooks`、`getCharWorldbookNames`、`getCurrentCharPrimaryLorebook`、`getLorebookEntries`、`getWorldbook`、`setLorebookEntries`、`createLorebookEntries`、`updateWorldbookWith` |
-| **事件与按钮** | `eventOn`、`eventOnce`、`eventOff`、`eventEmit`、`eventEmitAndWait`、`eventClearEvent`、`eventClearAll`、`appendInexistentScriptButtons`、`replaceScriptButtons`、`getScriptButtons`、`getButtonEvent` |
-| **宏与音频** | `substitudeMacros` / `substituteMacros`（支持 `{{user}}`、`{{char}}`、`{{lastMessageId}}`、`{{getvar::...}}`、`{{getglobalvar::...}}`）、`playAudio`、`pauseAudio`、`getAudioList`、`replaceAudioList`、`appendAudioList`、`getAudioSettings`、`setAudioSettings`、`getCurrentAudio` |
-| **基础库与渲染** | 真实内置 **jQuery 3.7.1**（`$` / `jQuery`）与 **Lodash 4.17.21**（`_`）、`z`（zod 子集）、`toastr`、`errorCatched`、`getScriptId`、`navigator.clipboard.writeText`、`[RENDER:BEFORE/AFTER]`、开局路线选择器与世界书开关交互 |
+| 只看到文字或代码 | 卡片是否有 HTML 内容，当前是否开启渲染，是否处在安全模式 |
+| 有状态栏但按钮没反应 | 脚本授权、卡片所需的兼容接口和当前会话是否匹配 |
+| 数值没有变化 | 在「请求预览 → 世界书与诊断」查看 MVU 与模板信息，检查回复是否包含预期变量更新 |
+| 读到某张卡时卡顿 | 在「设置 → 帮助与应用 → 进入安全模式」暂停 HTML 和脚本渲染，确认普通正文是否恢复 |
 
-### 3. `window.SillyTavern.getContext()`
+## 写卡时可以依赖哪些能力
 
-提供 `chat`、`characters`、`characterId`、`name1`、`name2`、`chatMetadata`、`extensionSettings`、`event_types`、`eventSource`、`saveSettingsDebounced`、`saveMetadata`、`substituteParams`、`executeSlashCommands`、`callPopup`、`registerMacro`、`getTokenCountAsync`。
+森屿提供一部分 SillyTavern 和酒馆助手兼容接口。不同卡片的脚本环境可能不同，建议先检测所需方法，再显示对应按钮。
 
-## 二、安全边界与写卡建议（避免踩坑）
+- **MVU**。`Mvu.getMvuData` 与 `Mvu.getVariables` 可读取变量。`Mvu.parseMessage` 处理消息中的更新内容。使用 `Mvu.replaceMvuData` 前先保留原数据并确认作用范围。
+- **酒馆助手**。`TavernHelper` 提供消息、变量、世界书、事件和按钮等兼容方法。只需要查看内容时优先用读取接口。
+- **会话上下文**。`SillyTavern.getContext()` 提供部分角色与会话信息。卡片运行在单独的沙箱中，请用卡片自己的页面元素和受支持的接口，避免依赖宿主应用的页面结构。
 
-1. **沙箱内禁止直接外网请求**：为了保护用户隐私与防盗密钥，角色卡沙箱内禁用了 `fetch` / `XMLHttpRequest` / `WebSocket`；请将所有样式与逻辑内联在卡内，不要依赖外部 CDN JS/CSS。
-2. **不要直接跨帧读写 `window.parent.document`**：森屿使用现代 Vue 3 架构（不存在旧版 ST 的 `#chat` / `#send_textarea` DOM 结构），跨帧读写会触发沙箱拦截；请优先使用 `TavernHelper` 与 `Mvu` 标准接口。
-3. **脚本语法建议**：支持多段 `<script>` 独立作用域与顶层 `await`，如使用 ESM `import`/`export` 会由兼容层自动剥离。
-4. **遇到不兼容的角色卡？** 欢迎在 [GitHub Issues](https://github.com/hanliu660-gif/MoriTavern/issues) 附上报错信息或脱敏样本卡，我们会持续把真实卡片纳入自动化回归测试并补齐兼容垫片！
+例如，制作状态栏时可以先检查变量接口。没有接口时仍保留可以阅读的说明。
+
+```js
+const hasVariables = typeof window.Mvu?.getMvuData === 'function'
+const status = document.querySelector('[data-variable-status]')
+if (status) status.textContent = hasVariables ? '可读取变量' : '当前仅显示静态内容'
+```
+
+## 核对世界书写入结果
+
+当前开发版里，脚本调用 `createWorldbookEntries` 或 `deleteWorldbookEntries` 后，请检查回执的 `ok`，再读取 `new_entries` 或 `deleted_entries` 确认具体条目。部分完成时 `code` 为 `partial`，只包含已经确认的变化。
+
+拒绝或取消授权后，请停止写入。遇到超时，先重读世界书再决定是否补写，尤其是重新打开应用之后。
+
+报告兼容问题时，请附应用版本、出现问题的步骤和最小示例。先移除私人剧情、个人信息和服务凭据。
 </script>
   <script src="../assets/site-pages.js"></script>
   <script src="../assets/site-shell.js"></script>

@@ -19,7 +19,7 @@ async fn new_session(app: &axum::Router) -> (String, String) {
         "name": "变量测试角色",
         "description": "用于 7 作用域变量 API 测试。",
         "first_mes": "你好",
-        "data": { "name": "变量测试角色", "description": "用于 7 作用域变量 API 测试。" }
+        "data": { "name": "变量测试角色", "description": "用于 7 作用域变量 API 测试。", "first_mes": "你好" }
     });
     let body = format!(
         "--BOUND\r\nContent-Disposition: form-data; name=\"file\"; filename=\"min.json\"\r\nContent-Type: application/json\r\n\r\n{}\r\n--BOUND--\r\n",
@@ -202,4 +202,90 @@ async fn message_scope_missing_returns_empty() {
     .await;
     assert_eq!(status, StatusCode::OK, "缺镜像 message 应 200: {res}");
     assert_eq!(res["data"], json!({}), "缺数据返回空对象: {res}");
+}
+
+/// 开场未写 mvu、会话已有变量的情况下，确认前独立读取旧值，保存后两端应同步。
+#[tokio::test]
+async fn checked_chat_patch_saves_session_and_latest_assistant_snapshot() {
+    let _guard = test_lock().await;
+    let app = test_app();
+    let (sid, cid) = new_session(app).await;
+    let history_uri = format!("/api/chat/history?session_id={sid}");
+    let (_, history) = send_json(app, "GET", &history_uri, json!({})).await;
+    let original = &history["messages"][0];
+    let mid = original["id"].clone();
+    assert!(mid.as_i64().is_some_and(|id| id > 0));
+    let (status, _) = send_json(
+        app,
+        "PUT",
+        "/api/variables",
+        json!({
+            "scope":"chat", "session_id":sid, "data":{"好感度":5}
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let uri = format!("/api/variables?scope=chat&session_id={sid}&strict=true");
+    let (status, before) = send_json(app, "GET", &uri, json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(before["data"], json!({"好感度":5}));
+
+    let body = json!({
+        "session_id":sid, "scope":"chat", "scope_id":sid,
+        "expected":{"characterId":cid,"messageId":mid,"statData":{},"displayData":{},"sessionData":before["data"]},
+        "data":{"stat_data":{"好感度":6},"display_data":{"好感度":"六点"}}
+    });
+    for (key, bad) in [
+        ("characterId", json!("另一个角色")),
+        ("messageId", json!(999999)),
+        ("statData", json!({"好感度":5})),
+        ("displayData", json!({"好感度":5})),
+        ("sessionData", json!({})),
+    ] {
+        let mut stale = body.clone();
+        stale["expected"][key] = bad;
+        let (status, _) = send_json(app, "PATCH", "/api/variables", stale).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{key}");
+    }
+    let (status, response) = send_json(app, "PATCH", "/api/variables", body.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(response, json!({"ok":true}));
+    let (status, _) = send_json(app, "PATCH", "/api/variables", body.clone()).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (_, history) = send_json(app, "GET", &history_uri, json!({})).await;
+    let saved = &history["messages"][0];
+    assert_eq!(saved["id"], mid);
+    assert_eq!(saved["extra"]["first_mes"], true);
+    assert_eq!(saved["extra"]["ts"], original["extra"]["ts"]);
+    for key in ["stat_data", "display_data"] {
+        assert_eq!(saved["extra"]["mvu"][key], body["data"][key]);
+    }
+    for query in [
+        uri,
+        format!("/api/variables?scope=message&session_id={sid}&scope_id={mid}"),
+    ] {
+        let (status, after) = send_json(app, "GET", &query, json!({})).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(after["data"], body["data"]["stat_data"]);
+    }
+}
+
+#[tokio::test]
+async fn checked_patch_does_not_fall_back_to_legacy_patch_for_invalid_expected() {
+    let _guard = test_lock().await;
+    let app = test_app();
+    let (sid, _) = new_session(app).await;
+    for expected in [Value::Null, json!(false), json!({})] {
+        let (status, _) = send_json(
+            app,
+            "PATCH",
+            "/api/variables",
+            json!({
+                "session_id":sid, "scope":"chat", "expected":expected,
+                "data":[{"op":"set","path":"/new","value":true}]
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
 }

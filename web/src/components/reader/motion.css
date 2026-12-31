@@ -1,0 +1,117 @@
+/* 阅读页在独立文档里。桌面书架保持原宽，折叠时同步把占位退还给正文。 */
+@container stage (min-width:926px) {
+  #app > aside { flex:none }
+  .fold #app > aside {
+    transform:translateX(-100%);
+    margin-right:calc(-1 * var(--shelf-width));
+    visibility:hidden;
+  }
+}
+.reader-layers { position:absolute; inset:0; z-index:5 }
+.reader-drawer-leave-active { pointer-events:none }
+/* 独立工具和同层设置接管交互时，原来的遮罩留在原位。 */
+.reader-layers.section-source .drawer { visibility:hidden }
+.reader-layers.obscured .drawer { visibility:hidden; opacity:0 }
+.reader-layers .drawer:not(.page-side) { width:min(600px,100%); overflow:clip }
+.reader-layers .drawer:is(.page-settings,.page-search) { width:min(720px,100%) }
+.reader-layers .drawer:not(.page-side) .panelHead { height:68px; flex:none; padding:8px 14px }
+.reader-layers .panelHead .ib { width:42px; height:42px }
+@container stage (max-width:690px) {
+  .reader-layers .drawer:not(.page-side) { height:92%; max-height:min(92%,100% - var(--safe-top)) }
+  .reader-layers .drawer:not(.page-side) .panelHead { height:56px; padding:6px 9px }
+}
+@media (prefers-reduced-motion:no-preference) {
+  @container stage (min-width:926px) {
+    #app > aside {
+      transition:transform .29s var(--settle), margin-right .29s var(--settle), visibility 0s;
+    }
+    .fold #app > aside { transition-delay:0s,0s,.29s }
+  }
+
+  /* 独立编辑窗口接管时，只让来源面板淡出；同层翻页立即交换两个文档。 */
+  .reader-layers:not(.section-source, .reader-drawer-enter-active, .reader-drawer-leave-active) .drawer {
+    transition:opacity .2s ease-out, visibility 0s;
+  }
+  .reader-layers.obscured:not(.section-source) .drawer {
+    transition:opacity .14s ease-in, visibility 0s .14s;
+  }
+  /* Vue 监听外层的透明度结束事件，再卸载已经不可交互的面板。 */
+  .reader-drawer-enter-active { --travel:.31s; --curve:var(--settle) }
+  .reader-drawer-leave-active { --travel:.21s; --curve:cubic-bezier(.4,0,.8,.4) }
+  /* 窄屏的面板几乎占满视口，快速滑到触控位置，桌面沿用原节奏。 */
+  @container stage (max-width:925px) {
+    .reader-drawer-enter-active { --travel:.19s }
+    .reader-drawer-leave-active { --travel:.14s }
+  }
+  :is(.reader-drawer-enter-active,.reader-drawer-leave-active) {
+    transition:opacity var(--travel) ease-out;
+  }
+  :is(.reader-drawer-enter-active,.reader-drawer-leave-active):not(.section-source) .drawer {
+    transition:transform var(--travel) var(--curve);
+  }
+  .reader-drawer-enter-from,.reader-drawer-leave-to { opacity:0 }
+  :is(.reader-drawer-enter-from,.reader-drawer-leave-to) .drawer { transform:translateX(100%) }
+  :is(.reader-drawer-enter-from,.reader-drawer-leave-to) .page-side { transform:translateX(-100%) }
+  @container stage (max-width:690px) {
+    :is(.reader-drawer-enter-from,.reader-drawer-leave-to) .drawer:not(.page-side) {
+      transform:translateY(100%);
+    }
+  }
+
+  /* 从左侧书架跳转到另一侧或底部，按新面板的锚点进场。 */
+  .from-side .drawer { animation:reader-across .27s var(--settle) }
+  .return-side .drawer { animation:reader-return .27s var(--settle) }
+  @container stage (max-width:690px) {
+    .from-side .drawer { animation-name:reader-up }
+  }
+  @keyframes reader-across { from { opacity:.2; transform:translateX(50%) } }
+  @keyframes reader-return { from { opacity:.2; transform:translateX(-50%) } }
+  @keyframes reader-up { from { opacity:.2; transform:translateY(45%) } }
+  .toggle { transition:background-color .18s }
+  .toggle:before { transition:transform .21s var(--settle), background-color .18s }
+  .themeChoice.active > .icon { animation:selectTheme .23s var(--settle) }
+  .readerDecision { animation:reader-pop .18s var(--settle) }
+  .slashList,.readerFiles { animation:reader-pop .18s var(--settle) }
+  @keyframes reader-pop { from { opacity:0; transform:translateY(9px) } }
+}
+
+.tabs { position:relative; isolation:isolate }
+.tabs button { position:relative; z-index:1 }
+.tabs.sliding button.on { background:transparent; box-shadow:none }
+.reader-thumb {
+  position:absolute; top:0; left:0; pointer-events:none;
+  background:var(--soft); border-radius:9px; box-shadow:inset 0 0 0 1px var(--rim);
+}
+[data-skin=wood] .reader-thumb { border-radius:6px }
+@media (prefers-reduced-motion:no-preference) {
+  .reader-thumb {
+    transition:transform .26s var(--settle), width .26s var(--settle), height .26s var(--settle), opacity .14s;
+  }
+  .tabs button { transition:color .16s }
+}
+
+/* 阅读窗里的文档不会继承外层的动效偏好。 */
+:root[data-motion=reduced] *,
+:root[data-motion=reduced] *::before,
+:root[data-motion=reduced] *::after {
+  animation:none !important;
+  transition:none !important;
+}
+
+/* 顶栏和次栏按原位渐显，正文滚动时保持层级稳定。 */
+#chat > header { z-index: 2 }
+#chat > .subPills { z-index: 1 }
+
+/* 保持旧底不透明，只让新画面显色，跨明暗切换中间帧也不会露出白底。 */
+:root[data-reader-blend]::view-transition { pointer-events:none }
+:root[data-reader-blend]::view-transition-group(root) { animation-duration:210ms }
+:root[data-reader-blend]::view-transition-old(root) { mix-blend-mode:normal; animation:none }
+:root[data-reader-blend]::view-transition-new(root) {
+  mix-blend-mode:normal;
+  animation:reader-palette-in 210ms cubic-bezier(.35,0,.25,1) both;
+}
+@keyframes reader-palette-in { from { opacity:0 } to { opacity:1 } }
+@media (prefers-reduced-motion:reduce) {
+  :root[data-reader-blend]::view-transition-group(root),
+  :root[data-reader-blend]::view-transition-new(root) { animation:none }
+}

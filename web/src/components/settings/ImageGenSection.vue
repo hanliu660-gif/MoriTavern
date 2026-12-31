@@ -4,7 +4,7 @@
 //   2. 提词与标签：副 API 导演（复用连接池）+ 社区 3 大内联标签开关 + 历史剥离
 //   3. 画风与角色库：画师串/画风卡片 + @角色名 外貌 DNA 档案（含一键从角色卡提炼）
 //   4. 高级与极客：ImageGenGeekTab（展示/落盘 + NAI V4.5/V5 Vibe & 参考图 + ComfyUI 智能绑定）
-import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue';
 import { useAppStore } from '../../store';
 import { useImageGenStore } from '../../stores/imageGen';
 import {
@@ -16,6 +16,8 @@ import {
 } from '../../api/imageGen';
 import { getSettings, refreshModels, testConnect, type ConnectionProbeParams } from '../../api/settings';
 import { showToast } from '../../composables/useFeedback';
+import { withImageSpendConfirmation } from '../../composables/useImageSpend';
+import { connectionProbeSummary, manualModelHelp, probeFailure } from '../../utils/connectionProbe';
 import { useSlidingIndicator } from '../../composables/useSlidingIndicator';
 import ModelPicker from '../ModelPicker.vue';
 const ImageGenStyleTab = defineAsyncComponent(() => import('./ImageGenStyleTab.vue'));
@@ -34,6 +36,7 @@ const { hasThumb: igTabsHasThumb, thumbStyle: igTabsThumbStyle } = useSlidingInd
   () => `${activeTab.value}:${props.show ? 1 : 0}`,
 );
 const draft = ref<ImageGenConfig | null>(null);
+const loadFailed = ref(false);
 const dirty = ref(false);
 const selectedProfileId = ref('');
 const activeConnectionId = ref('');
@@ -49,6 +52,9 @@ const manualSamplerInput = ref(false);
 const testPrompt = ref('moonlit library by the rain-streaked window, warm lamp glow, detailed anime illustration');
 const testIgnoreRefs = ref(false);
 const testingDraw = ref(false);
+const engineBusy = computed(() => probing.value || testingDraw.value || imgStore.savingConfig);
+let disposed = false;
+onBeforeUnmount(() => { disposed = true; });
 const testPreviewUrl = ref('');
 const testPreviewMeta = ref('');
 
@@ -58,6 +64,7 @@ const directorManualModel = ref(false);
 const loadingDirectorModels = ref(false);
 const testingDirector = ref(false);
 const directorFeedback = ref('');
+let directorRequest = 0;
 
 const selectedProfile = computed<ImageGenProfile | null>(() => {
   if (!draft.value) return null;
@@ -66,6 +73,13 @@ const selectedProfile = computed<ImageGenProfile | null>(() => {
     draft.value.profiles[0] ??
     null
   );
+});
+
+const missingRoute = computed(() => {
+  const cfg = draft.value;
+  if (!cfg?.routing.enabled) return false;
+  return [cfg.routing.sfw_profile_id, cfg.routing.nsfw_profile_id]
+    .some(id => id && !cfg.profiles.some(p => p.id === id));
 });
 
 const activeRefCountForProfile = computed<number>(() => {
@@ -95,16 +109,20 @@ async function refreshConnections(): Promise<void> {
 }
 
 async function loadAll(): Promise<void> {
+  loadFailed.value = false;
   const cfg = await imgStore.ensureLoaded(true);
-  if (cfg) {
-    draft.value = JSON.parse(JSON.stringify(cfg)) as ImageGenConfig;
-    for (const p of draft.value.profiles) {
-      if (!p.resolution_preset) p.resolution_preset = 'standard';
-      if (p.gemini_use_refs === undefined) p.gemini_use_refs = true;
-    }
-    selectedProfileId.value = cfg.active_profile_id || cfg.profiles[0]?.id || '';
-    dirty.value = false;
+  if (disposed) return;
+  if (!cfg) {
+    loadFailed.value = true;
+    return;
   }
+  draft.value = JSON.parse(JSON.stringify(cfg)) as ImageGenConfig;
+  for (const p of draft.value.profiles) {
+    if (!p.resolution_preset) p.resolution_preset = 'standard';
+    if (p.gemini_use_refs === undefined) p.gemini_use_refs = true;
+  }
+  selectedProfileId.value = cfg.active_profile_id || cfg.profiles[0]?.id || '';
+  dirty.value = false;
   await refreshConnections();
 }
 
@@ -130,12 +148,18 @@ watch(selectedProfileId, () => {
 });
 
 watch(
-  () => draft.value?.director.connection_id,
+  () => draft.value?.director.connection_id || activeConnectionId.value,
   () => {
     directorModels.value = [];
     directorManualModel.value = false;
     directorFeedback.value = '';
   },
+);
+
+watch(
+  [() => draft.value?.director.connection_id || activeConnectionId.value, () => draft.value?.director.model_override],
+  () => { ++directorRequest; directorFeedback.value = ''; },
+  { flush: 'sync' },
 );
 
 function buildDirectorProbe(): ConnectionProbeParams {
@@ -149,19 +173,22 @@ function buildDirectorProbe(): ConnectionProbeParams {
 
 async function loadDirectorModels(): Promise<void> {
   if (!draft.value || loadingDirectorModels.value) return;
+  const revision = ++directorRequest;
   loadingDirectorModels.value = true;
   directorFeedback.value = '';
   try {
     const res = await refreshModels(buildDirectorProbe());
+    if (revision !== directorRequest) return;
     directorModels.value = res.models;
     if (res.models.length > 0) {
       directorManualModel.value = false;
-      directorFeedback.value = res.message || `已拉取 ${res.models.length} 个模型，可在上方下拉框为副 API 单独指定`;
+      directorFeedback.value = res.message ? manualModelHelp : `已拉取 ${res.models.length} 个模型，可在上方下拉框为副 API 单独指定`;
     } else {
-      directorFeedback.value = res.message || '该连接未返回模型列表，可手动填写模型名';
+      directorFeedback.value = manualModelHelp;
     }
   } catch (e: unknown) {
-    directorFeedback.value = `拉取模型失败：${e instanceof Error ? e.message : String(e)}`;
+    if (revision !== directorRequest) return;
+    directorFeedback.value = probeFailure(e).text;
     showToast(directorFeedback.value, 'error');
   } finally {
     loadingDirectorModels.value = false;
@@ -170,20 +197,22 @@ async function loadDirectorModels(): Promise<void> {
 
 async function testDirectorConn(): Promise<void> {
   if (!draft.value || testingDirector.value) return;
+  const revision = ++directorRequest;
   testingDirector.value = true;
   directorFeedback.value = '';
   try {
     const res = await testConnect(buildDirectorProbe());
-    if (res.models?.length) {
+    if (revision !== directorRequest) return;
+    const result = connectionProbeSummary(res);
+    if (result.kind === 'ok') {
       directorModels.value = res.models;
       directorManualModel.value = false;
     }
-    directorFeedback.value = res.ok
-      ? `副 API 连通正常${res.message ? `：${res.message}` : ''}`
-      : `副 API 不可用：${res.message || '连接失败'}`;
-    showToast(directorFeedback.value, res.ok ? 'success' : 'error');
+    directorFeedback.value = result.text;
+    showToast(result.text, result.kind === 'ok' ? 'success' : result.kind === 'err' ? 'error' : 'info');
   } catch (e: unknown) {
-    directorFeedback.value = `副 API 测试失败：${e instanceof Error ? e.message : String(e)}`;
+    if (revision !== directorRequest) return;
+    directorFeedback.value = probeFailure(e).text;
     showToast(directorFeedback.value, 'error');
   } finally {
     testingDirector.value = false;
@@ -194,23 +223,31 @@ function openConnectionsSettings(): void {
   appStore.openSettingsAt('connections');
 }
 
-onMounted(() => {
-  if (props.show) void loadAll();
-});
-
 function markDirty(): void {
   dirty.value = true;
 }
 
-async function saveAll(): Promise<void> {
-  if (!draft.value) return;
+async function saveAll(): Promise<boolean> {
+  if (!draft.value || imgStore.savingConfig) return false;
+  if (missingRoute.value) {
+    showToast('分流指定的引擎已不存在，请重新选择后再保存。', 'error');
+    return false;
+  }
+  const submitted = JSON.stringify(draft.value);
   try {
-    const saved = await imgStore.saveConfig(draft.value);
+    const saved = await imgStore.saveConfig(JSON.parse(submitted) as ImageGenConfig);
+    if (submitted !== JSON.stringify(draft.value)) {
+      dirty.value = true;
+      showToast('已保存上次提交的配置。仍有新修改，请重新保存或测试。', 'info');
+      return false;
+    }
     draft.value = JSON.parse(JSON.stringify(saved)) as ImageGenConfig;
     dirty.value = false;
     showToast('生图工作台配置已加密保存', 'success');
+    return true;
   } catch (e: unknown) {
     showToast(`保存失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+    return false;
   }
 }
 
@@ -264,6 +301,11 @@ function addProfile(provider: ImageProviderKind): void {
 
 function removeProfile(id: string): void {
   if (!draft.value || draft.value.profiles.length <= 1) return;
+  const { routing } = draft.value;
+  if (routing.sfw_profile_id === id || routing.nsfw_profile_id === id) {
+    showToast('该引擎仍用于分流。请先在智能分流路由中更换引擎或选择沿用默认引擎。', 'info');
+    return;
+  }
   draft.value.profiles = draft.value.profiles.filter((p) => p.id !== id);
   if (draft.value.active_profile_id === id) {
     draft.value.active_profile_id = draft.value.profiles[0].id;
@@ -273,12 +315,15 @@ function removeProfile(id: string): void {
 }
 
 async function runProbe(): Promise<void> {
-  if (!selectedProfile.value) return;
-  if (dirty.value) await saveAll();
+  if (!selectedProfile.value || engineBusy.value) return;
+  const profileId = selectedProfile.value.id;
   probing.value = true;
   probeMsg.value = '';
   try {
-    const res = await probeImageGenProfile(selectedProfile.value.id);
+    if (dirty.value && !(await saveAll())) return;
+    if (disposed || !props.show || selectedProfile.value?.id !== profileId) return;
+    const res = await probeImageGenProfile(profileId);
+    if (disposed || selectedProfile.value?.id !== profileId || dirty.value) return;
     probeMsg.value = res.message || (res.ok ? '连通正常' : '探测失败');
     probeModels.value = res.models ?? [];
     probeSamplers.value = res.samplers ?? [];
@@ -303,17 +348,23 @@ async function runProbe(): Promise<void> {
 }
 
 async function runTestDraw(): Promise<void> {
-  if (!selectedProfile.value || !testPrompt.value.trim()) return;
-  if (dirty.value) await saveAll();
+  if (!selectedProfile.value || !testPrompt.value.trim() || engineBusy.value) return;
+  const profileId = selectedProfile.value.id;
+  const prompt = testPrompt.value.trim();
+  const ignoreReferences = testIgnoreRefs.value;
   testingDraw.value = true;
   try {
-    const res = await generateImageDirect({
-      prompt: testPrompt.value.trim(),
-      profile_id: selectedProfile.value.id,
+    if (dirty.value && !(await saveAll())) return;
+    const current = () => !disposed && props.show && !dirty.value && selectedProfile.value?.id === profileId &&
+      testPrompt.value.trim() === prompt && testIgnoreRefs.value === ignoreReferences;
+    if (!current()) return;
+    const res = await withImageSpendConfirmation('direct', () => generateImageDirect({
+      prompt,
+      profile_id: profileId,
       aspect: draft.value?.display.default_aspect || '2:3',
-      confirmed_spend: true,
-      ignore_references: testIgnoreRefs.value,
-    });
+      ignore_references: ignoreReferences,
+    }), current);
+    if (!res || !current()) return;
     testPreviewUrl.value = `/api/images/${encodeURIComponent(res.item.id)}`;
     testPreviewMeta.value = `${res.item.width}×${res.item.height} · ${res.item.provider} · ${(res.item.elapsed_ms / 1000).toFixed(1)}s · seed ${res.item.seed}`;
     showToast('试画成功！', 'success');
@@ -345,7 +396,11 @@ const providerLabels: Record<ImageProviderKind, string> = {
 <template>
   <div v-show="props.show" class="sv-field kd-ig-studio">
     <div class="sv-field-label"><span class="sv-supreme orange" /> 生图工作台</div>
-    <div v-if="!draft" class="kd-ig-loading">正在加载生图工作台…</div>
+    <div v-if="!draft && loadFailed" class="kd-ig-loading" role="alert">
+      生图设置加载失败，请检查连接。
+      <button type="button" class="sv-btn ghost sv-btn-sm" @click="loadAll">重试</button>
+    </div>
+    <div v-else-if="!draft" class="kd-ig-loading" role="status">正在加载生图工作台…</div>
 
     <template v-else>
       <!-- 顶部总控栏 -->
@@ -362,7 +417,7 @@ const providerLabels: Record<ImageProviderKind, string> = {
           <button
             type="button"
             class="sv-btn primary sv-btn-sm"
-            :disabled="imgStore.savingConfig"
+            :disabled="engineBusy"
             @click="saveAll"
           >{{ imgStore.savingConfig ? '保存中…' : (dirty ? '保存更改 ●' : '已保存') }}</button>
         </div>
@@ -383,7 +438,7 @@ const providerLabels: Record<ImageProviderKind, string> = {
           <!-- Profile 选择胶囊条 -->
           <section class="kd-ig-card">
             <div class="kd-ig-card-head">
-              <h4 class="kd-ig-card-title">生图引擎 Profile</h4>
+              <h4 class="kd-ig-card-title">生图引擎</h4>
               <div class="kd-ig-inline">
                 <select class="sv-select kd-ig-mini-sel" aria-label="新增引擎" @change="(e) => { const v = (e.target as HTMLSelectElement).value as ImageProviderKind; if (v) addProfile(v); (e.target as HTMLSelectElement).value = ''; }">
                   <option value="">+ 新增引擎…</option>
@@ -401,6 +456,7 @@ const providerLabels: Record<ImageProviderKind, string> = {
                 :key="p.id"
                 type="button"
                 class="kd-ig-prof-chip"
+                :aria-pressed="p.id === selectedProfile?.id"
                 :class="{
                   selected: p.id === selectedProfile?.id,
                   active: p.id === draft.active_profile_id,
@@ -425,7 +481,7 @@ const providerLabels: Record<ImageProviderKind, string> = {
                   @click="draft.active_profile_id = selectedProfile.id; markDirty()"
                 >设为默认引擎</button>
                 <span v-else class="kd-ig-active-badge">当前默认</span>
-                <button type="button" class="sv-btn ghost sv-btn-sm" :disabled="probing" @click="runProbe">
+                <button type="button" class="sv-btn ghost sv-btn-sm" :disabled="engineBusy" @click="runProbe">
                   {{ probing ? '探测中…' : '测试连通' }}
                 </button>
                 <button
@@ -649,7 +705,8 @@ const providerLabels: Record<ImageProviderKind, string> = {
                 <input v-model="draft.routing.enabled" type="checkbox" @change="markDirty" /> 开启自动分流
               </label>
             </div>
-            <div v-if="draft.routing.enabled" class="kd-ig-grid-2">
+            <p v-if="missingRoute" class="sv-note" role="alert">分流指定的引擎已不存在，请重新选择。</p>
+            <div v-if="draft.routing.enabled || draft.routing.sfw_profile_id || draft.routing.nsfw_profile_id" class="kd-ig-grid-2">
               <label class="kd-ig-field">
                 <span>SFW 日常/风景走哪套引擎</span>
                 <select v-model="draft.routing.sfw_profile_id" class="sv-select" @change="markDirty">
@@ -675,11 +732,13 @@ const providerLabels: Record<ImageProviderKind, string> = {
         <!-- 右侧常驻：一键试画实时预览 -->
         <aside class="kd-ig-test-panel">
           <h4 class="kd-ig-card-title">一键试画验证</h4>
+          <p class="sv-note">测试连通只检查引擎。试画会生成一张图片，服务商可能收费。</p>
+        <p v-if="dirty" class="sv-note">测试连通或试画前会先保存当前修改。保存失败时不会发起请求。</p>
           <textarea v-model="testPrompt" rows="3" class="sv-input kd-ig-textarea" placeholder="输入简短英文提示词立即测试出图…"></textarea>
           <button
             type="button"
             class="sv-btn primary sv-btn-fill"
-            :disabled="testingDraw"
+            :disabled="engineBusy || !testPrompt.trim() || !selectedProfile"
             @click="runTestDraw"
           >{{ testingDraw ? '正在试画…' : '✦ 用当前引擎试画一张' }}</button>
           <div v-if="activeRefCountForProfile > 0" class="kd-ig-ref-hint">
@@ -709,6 +768,7 @@ const providerLabels: Record<ImageProviderKind, string> = {
               <button type="button" class="sv-btn ghost sv-btn-sm" @click="openConnectionsSettings">去管理/新增连接 →</button>
             </div>
           </div>
+          <p class="kd-ig-probe-note">测试和拉取模型使用表单中选择的连接与模型，不会保存设置。</p>
           <div class="kd-ig-checks">
             <label><input v-model="draft.director.enabled" type="checkbox" @change="markDirty" /> 启用副 API 自动把剧情翻译为画面提示词（强烈推荐）</label>
             <label><input v-model="draft.director.auto_after_reply" type="checkbox" @change="markDirty" /> 每次主回复结束后自动配图（关闭则仅在点击「配图」或划词时触发）</label>
@@ -803,7 +863,9 @@ const providerLabels: Record<ImageProviderKind, string> = {
 </template>
 
 <style scoped>
-.kd-ig-studio { display: flex; flex-direction: column; gap: var(--space-3); }
+/* 桌面手机预览仍在宽视口中，布局跟随工作台的可用宽度。 */
+.kd-ig-studio { container: image-studio / inline-size; min-width: 0; display: flex; flex-direction: column; gap: var(--space-3); }
+.kd-ig-studio :deep(:is(input.sv-input, select.sv-select)) { min-height: 40px; }
 .kd-ig-loading, .kd-ig-empty { padding: var(--space-4); text-align: center; color: var(--sv-ink-faint); font-size: var(--text-xs); }
 .kd-ig-hero { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2); padding: var(--space-3); border-radius: var(--radius); border: var(--bw-thin) solid var(--sv-line-strong); background: var(--sv-surface-elevated); }
 .kd-ig-hero-left { display: flex; flex-direction: column; gap: var(--space-1); }
@@ -811,12 +873,12 @@ const providerLabels: Record<ImageProviderKind, string> = {
 .kd-ig-master-label { font-size: var(--text-sm); font-weight: 700; color: var(--sv-ink); }
 .kd-ig-hero-sub { font-size: var(--text-2xs); color: var(--sv-ink-faint); }
 .kd-ig-hero-actions, .kd-ig-inline { display: inline-flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
-.kd-ig-tabs { position: relative; display: flex; flex-wrap: wrap; gap: var(--space-1-5); }
+.kd-ig-tabs { position: relative; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-1-5); }
 .kd-ig-tab-thumb { border-radius: 999px; background: var(--sv-pink-deep); }
 .kd-ig-tab { position: relative; z-index: 1; padding: var(--space-1-5) var(--space-3); border-radius: 999px; border: var(--bw-thin) solid var(--sv-line-strong); background: var(--sv-surface-elevated); color: var(--sv-ink-soft); font-size: var(--text-xs); font-weight: 600; cursor: pointer; transition: background var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard), border-color var(--dur-fast) var(--ease-standard); }
 .kd-ig-tab.active { background: var(--sv-pink-deep); border-color: var(--sv-pink-deep); color: var(--sv-accent-fg); }
 .kd-ig-tabs.has-thumb .kd-ig-tab.active { background: transparent; border-color: transparent; }
-.kd-ig-engine-layout { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: var(--space-3); align-items: start; animation: sv-list-in var(--dur-fast) var(--ease-out); }
+.kd-ig-engine-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); align-items: start; animation: sv-list-in var(--dur-fast) var(--ease-out); }
 .kd-ig-col-main, .kd-ig-stack { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
 .kd-ig-stack { animation: sv-list-in var(--dur-fast) var(--ease-out); }
 .kd-ig-card, .kd-ig-test-panel { display: flex; flex-direction: column; gap: var(--space-2-5); padding: var(--space-3-5); border-radius: var(--radius); border: var(--bw-thin) solid var(--sv-line); background: var(--sv-surface-elevated); }
@@ -825,6 +887,11 @@ const providerLabels: Record<ImageProviderKind, string> = {
 .kd-ig-prof-bar { display: flex; flex-wrap: wrap; gap: var(--space-1-5); }
 .kd-ig-prof-chip {
   display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
   align-items: center;
   gap: var(--space-1-5);
   padding: var(--space-1-5) var(--space-2-5);
@@ -838,18 +905,19 @@ const providerLabels: Record<ImageProviderKind, string> = {
 .kd-ig-prof-chip.selected { border-color: var(--sv-pink-deep); background: var(--sv-pink-light); }
 .kd-ig-prof-chip.active::before {
   content: '';
+  flex: none;
   width: 6px;
   height: 6px;
   border-radius: 999px;
   background: var(--sv-pink-deep);
 }
-.kd-ig-prof-kind { font-style: normal; font-size: var(--text-2xs); color: var(--sv-ink-faint); }
-.kd-ig-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2-5); }
-.kd-span-2 { grid-column: span 2; }
-.kd-ig-field { display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--text-xs); color: var(--sv-ink-soft); }
+.kd-ig-prof-kind { flex: none; max-width: 45%; font-style: normal; font-size: var(--text-2xs); color: var(--sv-ink-faint); }
+.kd-ig-grid-2 { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2-5); }
+.kd-span-2 { grid-column: 1 / -1; }
+.kd-ig-field { min-width: 0; display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--text-xs); color: var(--sv-ink-soft); }
 .kd-ig-combo { display: flex; align-items: center; gap: var(--space-1-5); }
 .kd-ig-combo > input, .kd-ig-combo > select { flex: 1; min-width: 0; }
-.kd-ig-mini-sel { width: auto; }
+.kd-ig-mini-sel { width: auto; max-width: 100%; }
 .kd-ig-textarea { resize: vertical; width: 100%; box-sizing: border-box; }
 .kd-ig-checks { display: flex; flex-direction: column; gap: var(--space-1-5); font-size: var(--text-xs); color: var(--sv-ink); }
 .kd-ig-check-inline { display: inline-flex; align-items: center; gap: var(--space-1-5); font-size: var(--text-xs); color: var(--sv-ink); }
@@ -861,7 +929,7 @@ const providerLabels: Record<ImageProviderKind, string> = {
   font-size: var(--text-2xs);
   font-weight: 600;
 }
-.kd-ig-del { border: 0; background: transparent; color: var(--sv-red); font-size: var(--text-xs); cursor: pointer; }
+.kd-ig-del { min-width: 36px; min-height: 36px; border: 0; background: transparent; color: var(--sv-red); font-size: var(--text-xs); cursor: pointer; }
 .kd-ig-probe-note { margin: 0; font-size: var(--text-xs); color: var(--sv-ink-soft); }
 .kd-ig-ref-hint {
   display: flex;
@@ -904,9 +972,24 @@ const providerLabels: Record<ImageProviderKind, string> = {
 .kd-ig-outfit-name { width: 100px; }
 .kd-ig-outfit-tags { flex: 1; }
 
-@media (max-width: 767px) {
-  .kd-ig-engine-layout { grid-template-columns: 1fr; }
-  .kd-ig-grid-2 { grid-template-columns: 1fr; }
-  .kd-span-2 { grid-column: span 1; }
+@container image-studio (min-width: 701px) {
+  .kd-ig-engine-layout { grid-template-columns: minmax(0, 1fr) 260px; }
+}
+@container image-studio (min-width: 501px) {
+  .kd-ig-tabs { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .kd-ig-grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container image-studio (max-width: 500px) {
+  .kd-ig-tab { min-height: 40px; padding-inline: var(--space-2); }
+  .kd-ig-hero-actions { width: 100%; }
+  .kd-ig-hero-actions > button { flex: 1; }
+  .kd-ig-prof-chip { width: 100%; min-height: 40px; }
+  .kd-ig-prof-kind { margin-inline-start: auto; }
+  .kd-ig-inline { min-width: 0; max-width: 100%; }
+  .kd-ig-mini-sel { width: 142px; }
+  .kd-ig-hero-actions > button, .kd-ig-inline > .sv-btn { min-height: 40px; }
+}
+@container image-studio (max-width: 700px) {
+  button.kd-ig-del { min-width: 44px; min-height: 44px; padding: 8px 12px; margin-inline-start: 6px; }
 }
 </style>

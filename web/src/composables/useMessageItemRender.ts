@@ -9,12 +9,14 @@ import {
   stripDocumentFence,
 } from '../inlineCardRegistry';
 import {
+  renderLightAssistantFolds,
   renderMarkdown,
   renderMarkdownWithHtml,
   renderUserMarkdown,
   stripHtmlComments,
 } from '../markdown';
 import {
+  buildPassivePanel,
   buildRemoteResourceHtml,
   compileRegexScript,
   expandDisplayMacros,
@@ -38,59 +40,15 @@ import { foldFallbackThinkTags, formatFencedYamlCards } from '../utils/htmlCompa
 import { applyHostMacroLikes } from '../utils/tavernMacroLike';
 import type { RenderTemplateEntry } from '../utils/renderTemplates';
 
-/** 消息显示文本:优先服务端宏展开后的 content_display,缺省回退原文 */
-export function displayText(m: { content: string; content_display?: string }): string {
-  return m.content_display ?? m.content;
-}
-
-/** 用户消息附带的图像引用(extra.image_refs = [{id,name,mime}]) */
-export function messageImages(m: UiMessage): Array<{ id: string; name: string }> {
-  const refs = m.extra?.image_refs;
-  if (!Array.isArray(refs)) return [];
-  const out: Array<{ id: string; name: string }> = [];
-  for (const r of refs) {
-    if (typeof r === 'object' && r !== null) {
-      const obj = r as Record<string, unknown>;
-      if (typeof obj.id === 'string' && obj.id) {
-        out.push({ id: obj.id, name: typeof obj.name === 'string' ? obj.name : '' });
-      }
-    }
-  }
-  return out;
-}
-
-/** 消息状态栏文本(两步生成落库 extra.status_bar;无则 null) */
-export function statusBar(m: { extra?: Record<string, unknown> }): string | null {
-  const bar = m.extra?.status_bar;
-  return typeof bar === 'string' && bar.trim() ? bar : null;
-}
-
-/** 该消息是否被 max_tokens 截断 */
-export function truncated(m: { extra?: Record<string, unknown> }): boolean {
-  return m.extra?.truncated === true;
-}
-
-/** 该消息是否为中断保留的部分产出 */
-export function interrupted(m: { extra?: Record<string, unknown> }): boolean {
-  return m.extra?.interrupted === true;
-}
-
-/** 当前 swipe 版本序号(1-based;无多版本返回 0) */
-export function swipePosition(m: { extra?: Record<string, unknown> }): number {
-  const idx = m.extra?.swipe_id;
-  return typeof idx === 'number' && Number.isInteger(idx) ? idx + 1 : 0;
-}
-
-/** swipe 版本总数(无多版本返回 0) */
-export function swipeTotal(m: { extra?: Record<string, unknown> }): number {
-  const arr = m.extra?.swipes;
-  return Array.isArray(arr) ? arr.length : 0;
-}
+export {
+  displayText, interrupted, messageImages, statusBar, swipePosition, swipeTotal, truncated,
+} from './messageMetadata';
 
 export const escapeAttr = escapeHtmlAttr;
 
 /** 消息渲染面板占位 HTML(TH-render 等价物；支持历史高度零跳动预填) */
-export function buildRenderPanelHtml(code: string, seed: string): string {
+export function buildRenderPanelHtml(code: string, seed: string, scriptAuthorized = false): string {
+  if (!scriptAuthorized) return buildPassivePanel(code, seed);
   const id = `sv-rp-${seed}`;
   const escCode = escapeAttr(code);
   const nonce = stableFrameNonce(`panel${seed}`);
@@ -101,7 +59,7 @@ export function buildRenderPanelHtml(code: string, seed: string): string {
     `<div class="TH-render sv-render-panel" id="${escapeAttr(id)}" data-kd-render-panel="1"${phAttr} data-kd-render-nonce="${escapeAttr(nonce)}" data-kd-render-code="${escCode}">` +
     `<div class="sv-render-panel-head">` +
     `<span class="sv-render-panel-title">渲染面板</span>` +
-    `<button type="button" class="sv-render-panel-toggle" title="折叠回代码块">收起 ▾</button>` +
+    `<button type="button" class="sv-render-panel-toggle" aria-expanded="true" title="查看源码">收起 ▾</button>` +
     `</div>` +
     `<iframe class="sv-render-panel-frame" data-kd-render-frame="1"${frameStyle} sandbox="allow-scripts" ` +
     `referrerpolicy="no-referrer" src="/render-frame.html#${escapeAttr(nonce)}" title="渲染面板"></iframe>` +
@@ -144,15 +102,15 @@ export interface AssistantRenderInput {
 export function renderAssistantMessageHtml(input: AssistantRenderInput): string {
   const { m, text, scopeId, depth, scripts, renderHtml, scriptAuthorized, deferHeavyHtml, charName, userName } = input;
   const standalone = isStandaloneDocumentMessage(text);
-  if (!deferHeavyHtml) {
-    const resourceUrl = extractBodyLoadUrl(text);
+  if (renderHtml && !deferHeavyHtml) {
+    const resourceUrl = scriptAuthorized && extractBodyLoadUrl(text);
     if (resourceUrl) return buildRemoteResourceHtml(resourceUrl, scopeId);
-    if (renderHtml && scriptAuthorized && standalone && isScriptedPageDocument(text)) {
+    if (scriptAuthorized && standalone && isScriptedPageDocument(text)) {
       const shellSeed = `msg-direct-${scopeId}`;
       registerInlineCard(inlineCardNonce(shellSeed), stripDocumentFence(text));
       return buildInlineCardHtml(shellSeed);
     }
-    if (!text.includes('```') && standalone) return buildRenderPanelHtml(text, scopeId);
+    if (!text.includes('```') && standalone) return buildRenderPanelHtml(text, scopeId, scriptAuthorized);
   }
   const placement = m.role === 'user' ? 1 : 2;
   const macros: DisplayMacroCtx = { charName, userName, placement };
@@ -165,19 +123,19 @@ export function renderAssistantMessageHtml(input: AssistantRenderInput): string 
     ),
   );
   const attachPanels = (rendered: string): string =>
-    deferHeavyHtml
+    deferHeavyHtml || !renderHtml
       ? rendered
-      : replaceFrontendPreBlocks(rendered, (code, idx) => buildRenderPanelHtml(code, `${scopeId}-p${idx}`));
+      : replaceFrontendPreBlocks(rendered, (code, idx) => buildRenderPanelHtml(code, `${scopeId}-p${idx}`, scriptAuthorized));
 
   if (renderHtml && !deferHeavyHtml) {
-    if (scripts.length > 0) {
+    if (scripts.length > 0 || text.includes('</game>')) {
       const scoped = renderScopedScripts(
         text,
         scripts,
         `msg-${m.id}`,
         depth,
         macros,
-        Boolean(scriptAuthorized),
+        scriptAuthorized ? true : 'passive',
       );
       if (scoped) return attachPanels(scoped.html);
     }
@@ -187,7 +145,8 @@ export function renderAssistantMessageHtml(input: AssistantRenderInput): string 
     );
     if (subset.trim()) return attachPanels(subset);
   }
-  const md = renderMarkdown(clean);
+  const folded = m.role === 'assistant' ? renderLightAssistantFolds(clean) : null;
+  const md = folded ?? renderMarkdown(clean);
   if (!md.trim() && text.trim()) {
     return '<p class="sv-note">（此消息仅包含状态栏占位符或系统注释，开启 HTML 渲染可查看完整界面）</p>';
   }
@@ -278,7 +237,7 @@ export function renderUserMessageHtml(input: UserRenderInput): string {
       `msg-${m.id}`,
       depth,
       macros,
-      Boolean(scriptAuthorized),
+      scriptAuthorized ? true : 'passive',
     );
     if (scoped) return scoped.html;
   }
@@ -312,7 +271,7 @@ export function renderReasoningDisplay(input: ReasoningRenderInput): ReasoningDi
   const plain = applyDisplayRegexText(text, applicable, depth, macros, false);
   const hasHtmlScript = applicable.some((s) => !!s.replace_string && HTML_TAG_RE.test(s.replace_string));
   if (renderHtml && hasHtmlScript) {
-    const scoped = renderScopedScripts(text, applicable, `think-${scopeId}`, depth, macros, false);
+    const scoped = renderScopedScripts(text, applicable, `think-${scopeId}`, depth, macros, 'passive');
     if (scoped && scoped.html.trim()) {
       return { text: plain.text.trim() ? plain.text : text, html: scoped.html };
     }

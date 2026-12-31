@@ -5,7 +5,7 @@ import { computed, onMounted, ref } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useAppStore } from '../../store';
 import { useUserPersona } from '../../composables/useUserPersona';
-import { bindCharacterPreset, listPresets, type PresetLibraryMeta } from '../../api/presets';
+import { useCharacterPresets } from '../../stores/characterPresets';
 import { showToast } from '../../composables/useFeedback';
 
 const props = defineProps<{
@@ -21,8 +21,8 @@ const store = useAppStore();
 const { currentSessionId, renderHtml, currentScriptAuthorized } = storeToRefs(store);
 const userPersona = useUserPersona();
 
-const presetList = ref<PresetLibraryMeta[]>([]);
-const presetBindings = ref<Record<string, string>>({});
+const characterPresets = useCharacterPresets();
+const { presetList, presetBindings } = storeToRefs(characterPresets);
 const busyPersona = ref(false);
 const busyPreset = ref(false);
 
@@ -57,8 +57,9 @@ async function pickPreset(presetId: string | null): Promise<void> {
   if (busyPreset.value) return;
   busyPreset.value = true;
   try {
-    const res = await bindCharacterPreset(props.characterId, presetId);
-    presetBindings.value = res.character_bindings ?? {};
+    const cid = props.characterId;
+    await characterPresets.bind(cid, presetId);
+    if (store.currentCharacterId === cid) void store.loadPresetRegexScripts(cid);
     const label = presetId
       ? (presetList.value.find((p) => p.id === presetId)?.name || '专属预设')
       : '跟随全局预设';
@@ -73,9 +74,7 @@ async function pickPreset(presetId: string | null): Promise<void> {
 onMounted(async () => {
   await userPersona.load();
   try {
-    const res = await listPresets();
-    presetList.value = res.presets ?? [];
-    presetBindings.value = res.character_bindings ?? {};
+    await characterPresets.refresh();
   } catch {
     /* 预设库暂不可达时不影响面具绑定 */
   }
@@ -94,7 +93,7 @@ onMounted(async () => {
           </p>
         </div>
         <button type="button" class="sv-btn ghost sv-btn-sm" @click="emit('open-persona-settings')">
-          管理面具库
+          打开面具
         </button>
       </div>
 
@@ -143,7 +142,7 @@ onMounted(async () => {
       </div>
 
       <div v-if="presetList.length === 0" class="kd-ps-empty">
-        预设库暂无可绑定的 ST 预设。
+        预设库暂无可绑定的预设。
       </div>
       <div v-else class="kd-ps-chip-list">
         <button
@@ -174,7 +173,7 @@ onMounted(async () => {
       <div class="kd-ps-pref-row">
         <div>
           <strong class="kd-ps-title">安全 HTML 渲染</strong>
-          <p class="kd-ps-sub">按角色卡记忆，开启后可渲染角色卡状态栏与前端界面。</p>
+          <p class="kd-ps-sub">按角色卡记忆。开启后自动显示界面与状态栏，运行 JS 需另行授权。</p>
         </div>
         <button type="button" class="sv-btn ghost sv-btn-sm" @click="store.toggleRenderHtml()">
           {{ renderHtml ? '已开启' : '已关闭' }}

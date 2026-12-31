@@ -1,12 +1,16 @@
 use super::*;
 
+fn once() -> PermissionDecision {
+    PermissionDecision::allowed(
+        crate::models::tool_policy::ToolRisk::Dangerous,
+        "仅本次".into(),
+    )
+}
+
 fn ctx() -> ToolContext {
     ToolContext {
         session_id: "s".into(),
         character_id: "c".into(),
-        agent_depth: 0,
-        scope: None,
-        budget: None,
     }
 }
 
@@ -33,7 +37,6 @@ fn list_definitions_is_stable_by_name() {
 }
 
 /// P3-1(2026-09-14):工具定义快照的**失效正确性**。
-/// 这是本优化唯一的风险点——漏失效会让新注册的工具(插件/MCP)不下发给模型。
 /// 断言:① 重复读取命中同一 Arc(缓存生效);② 注册后缓存失效、新工具可见;
 /// ③ 注销后同样失效。
 #[test]
@@ -73,73 +76,6 @@ fn definitions_snapshot_invalidates_on_register_and_unregister() {
     let after_unregister = reg.definitions_snapshot();
     assert_eq!(after_unregister.len(), 1, "注销后快照必须失效");
     assert_eq!(after_unregister[0].name, "beta");
-}
-
-/// 通过 ToolRegistrar 窄接口注册(插件/MCP 的实际路径)同样触发失效
-#[test]
-fn definitions_snapshot_invalidates_via_registrar_trait() {
-    use crate::models::types::ToolRegistrar;
-    let reg = ToolRegistry::new();
-    reg.register(
-        ToolDefinition {
-            name: "builtin".into(),
-            description: "内置".into(),
-            parameters: serde_json::json!({}),
-        },
-        Arc::new(|_, _| Box::pin(async { Ok("ok".into()) })),
-    );
-    assert_eq!(reg.definitions_snapshot().len(), 1);
-
-    // 模拟 MCP 动态注册(经 &dyn ToolRegistrar)
-    let registrar: &dyn ToolRegistrar = &reg;
-    registrar.register_external(
-        ToolDefinition {
-            name: "mcp_demo_tool".into(),
-            description: "外部".into(),
-            parameters: serde_json::json!({}),
-        },
-        Arc::new(|_, _| Box::pin(async { Ok("ok".into()) })),
-        None,
-        ToolOrigin::Mcp,
-    );
-    let snap = reg.definitions_snapshot();
-    assert_eq!(snap.len(), 2, "经窄接口注册后快照必须失效");
-    assert!(snap.iter().any(|d| d.name == "mcp_demo_tool"));
-}
-
-/// 按来源列名(R2 插件 sync 差集的地基):只回该来源、排序确定、与内置互不混入。
-#[test]
-fn names_by_origin_filters_and_sorts() {
-    let reg = ToolRegistry::new();
-    let ex = || {
-        Arc::new(
-            |_: serde_json::Value, _: crate::models::types::ToolContext| {
-                Box::pin(async { Ok("ok".into()) })
-                    as futures::future::BoxFuture<'static, Result<String, String>>
-            },
-        )
-    };
-    let def = |name: &str| ToolDefinition {
-        name: name.into(),
-        description: String::new(),
-        parameters: serde_json::json!({}),
-    };
-    reg.register(def("builtin_b"), ex());
-    reg.register_external(def("plugin_z"), ex(), None, ToolOrigin::Plugin);
-    reg.register_external(def("plugin_a"), ex(), None, ToolOrigin::Plugin);
-    reg.register_external(def("mcp_x_t"), ex(), None, ToolOrigin::Mcp);
-
-    assert_eq!(
-        reg.names_by_origin(ToolOrigin::Plugin),
-        vec!["plugin_a".to_string(), "plugin_z".to_string()],
-        "插件名应过滤 + 排序"
-    );
-    assert_eq!(reg.names_by_origin(ToolOrigin::Mcp), vec!["mcp_x_t"]);
-    assert_eq!(reg.names_by_origin(ToolOrigin::Builtin), vec!["builtin_b"]);
-
-    // 注销后差集收缩
-    reg.unregister("plugin_a");
-    assert_eq!(reg.names_by_origin(ToolOrigin::Plugin), vec!["plugin_z"]);
 }
 
 #[test]
@@ -219,11 +155,11 @@ async fn dangerous_tool_never_executes_without_explicit_authorization() {
     );
 
     let error = reg.execute("write", "{}", ctx()).await.unwrap_err();
-    assert!(error.to_string().contains("需要显式授权"));
+    assert!(error.contains("未执行") && error.contains("该工具不属于酒馆"));
 }
 
 #[tokio::test]
-async fn session_authorization_allows_sensitive_tool() {
+async fn one_time_approval_allows_sensitive_tool_only_once() {
     let reg = ToolRegistry::new();
     reg.register(
         ToolDefinition {
@@ -233,11 +169,12 @@ async fn session_authorization_allows_sensitive_tool() {
         },
         Arc::new(|_, _| Box::pin(async { Ok("已执行".into()) })),
     );
-    reg.permissions()
-        .authorize("memory_write", "session", "s")
-        .unwrap();
 
-    let output = reg.execute("memory_write", "{}", ctx()).await.unwrap();
+    assert!(reg.execute("memory_write", "{}", ctx()).await.is_err());
+    let output = reg
+        .execute_with_decision("memory_write", "{}", ctx(), &once())
+        .await
+        .unwrap();
     assert_eq!(output, "已执行");
 }
 
@@ -278,8 +215,11 @@ async fn tool_execution_times_out() {
         }),
     );
     // slow 为未注册权限工具 → 权限裁决会拒绝,先授权会话放行
-    reg.permissions().authorize("slow", "session", "s").unwrap();
-    let err = reg.execute("slow", "{}", ctx()).await.unwrap_err();
+
+    let err = reg
+        .execute_with_decision("slow", "{}", ctx(), &once())
+        .await
+        .unwrap_err();
     assert!(err.contains("执行超时"), "应返回超时错误,实际: {err}");
 }
 
@@ -348,10 +288,11 @@ async fn tool_output_truncates_on_valid_utf8_boundary() {
         },
         Arc::new(|_, _| Box::pin(async { Ok("中文😀".repeat(20 * 1024)) })),
     );
-    reg.permissions()
-        .authorize("unicode-big", "session", "s")
+
+    let out = reg
+        .execute_with_decision("unicode-big", "{}", ctx(), &once())
+        .await
         .unwrap();
-    let out = reg.execute("unicode-big", "{}", ctx()).await.unwrap();
     assert!(out.contains("输出已截断"));
     assert!(std::str::from_utf8(out.as_bytes()).is_ok());
 }
@@ -377,10 +318,11 @@ async fn tool_output_truncation_keeps_head_and_tail() {
             })
         }),
     );
-    reg.permissions()
-        .authorize("head-tail", "session", "s")
+
+    let out = reg
+        .execute_with_decision("head-tail", "{}", ctx(), &once())
+        .await
         .unwrap();
-    let out = reg.execute("head-tail", "{}", ctx()).await.unwrap();
     assert!(out.contains("HEAD-MARKER"), "头部被丢");
     assert!(
         out.contains("TAIL-MARKER: 2 tests failed"),
@@ -408,8 +350,11 @@ async fn tool_output_is_truncated_when_oversized() {
         },
         Arc::new(|_, _| Box::pin(async { Ok("x".repeat(80 * 1024)) })),
     );
-    reg.permissions().authorize("big", "session", "s").unwrap();
-    let out = reg.execute("big", "{}", ctx()).await.unwrap();
+
+    let out = reg
+        .execute_with_decision("big", "{}", ctx(), &once())
+        .await
+        .unwrap();
     assert!(
         out.contains("输出已截断"),
         "超长输出应带截断标记,实际长度 {}",
@@ -468,7 +413,7 @@ async fn error_messages_carry_next_step_guidance() {
     // 未注册工具:补「查看可用能力/核对工具名」指引
     let missing = reg.execute("nope", "{}", ctx()).await.unwrap_err();
     assert!(
-        missing.contains("todo") && missing.contains("区分大小写"),
+        missing.contains("当前列出的酒馆工具名") && missing.contains("区分大小写"),
         "未注册错误应含指引: {missing}"
     );
     // 权限拒绝:补「授权或改用只读工具」指引
@@ -478,31 +423,34 @@ async fn error_messages_carry_next_step_guidance() {
         "权限拒绝应含指引: {denied}"
     );
     // 参数解析失败:补「对照 parameters 修正 JSON」指引
-    reg.permissions()
-        .authorize("write", "session", "s")
-        .unwrap();
-    let bad_args = reg.execute("write", "不是json", ctx()).await.unwrap_err();
+
+    let bad_args = reg
+        .execute_with_decision("write", "不是json", ctx(), &once())
+        .await
+        .unwrap_err();
     assert!(
         bad_args.contains("合法 JSON") && bad_args.contains("parameters"),
         "参数解析失败应含指引: {bad_args}"
     );
     // 超时:补「缩小范围重试/转后台」指引
-    let timeout_err = reg.execute("write", "{}", ctx()).await.unwrap_err();
+    let timeout_err = reg
+        .execute_with_decision("write", "{}", ctx(), &once())
+        .await
+        .unwrap_err();
     assert!(
-        timeout_err.contains("缩小参数范围") && timeout_err.contains("agentgo"),
+        timeout_err.contains("缩小参数范围") && timeout_err.contains("重试"),
         "超时错误应含指引: {timeout_err}"
     );
 }
 
 /// 批次 6.2:register_with_timeout 单工具超时覆盖注册表档——
-/// 慢外部工具(MCP)可放宽到 120s 而不影响其余工具的 30s 默认。
 #[tokio::test]
 async fn register_with_timeout_overrides_registry_default() {
     let reg = ToolRegistry::new().with_tool_timeout(Duration::from_millis(50));
     // 自定义 5s 超时:执行器睡 100ms(超过注册表档 50ms)应成功——单工具档生效
     reg.register_with_timeout(
         ToolDefinition {
-            name: "slow-mcp".into(),
+            name: "slow-tool".into(),
             description: "慢外部工具".into(),
             parameters: serde_json::json!({}),
         },
@@ -514,10 +462,11 @@ async fn register_with_timeout_overrides_registry_default() {
         }),
         Some(Duration::from_secs(5)),
     );
-    reg.permissions()
-        .authorize("slow-mcp", "session", "s")
+
+    let out = reg
+        .execute_with_decision("slow-tool", "{}", ctx(), &once())
+        .await
         .unwrap();
-    let out = reg.execute("slow-mcp", "{}", ctx()).await.unwrap();
     assert_eq!(out, "慢但完成", "单工具 5s 档应覆盖注册表 50ms 档");
 
     // 对照:普通 register 仍跟随注册表档(50ms),睡 100ms 应超时
@@ -534,10 +483,11 @@ async fn register_with_timeout_overrides_registry_default() {
             })
         }),
     );
-    reg.permissions()
-        .authorize("slow-default", "session", "s")
-        .unwrap();
-    let err = reg.execute("slow-default", "{}", ctx()).await.unwrap_err();
+
+    let err = reg
+        .execute_with_decision("slow-default", "{}", ctx(), &once())
+        .await
+        .unwrap_err();
     assert!(err.contains("执行超时"), "默认档应超时: {err}");
 }
 

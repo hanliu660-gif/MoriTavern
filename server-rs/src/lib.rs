@@ -8,10 +8,9 @@ pub mod config;
 pub use mori_connectors::connectors;
 pub use mori_contracts as contracts;
 pub mod data_location;
-pub mod mcp;
 pub use mori_core::{migration, models, parsing};
-pub use mori_plugins as plugins;
 pub use mori_scripts as scripts;
+pub(crate) mod mori_plugin;
 pub mod services;
 pub use mori_slash as slash;
 pub mod tools;
@@ -21,12 +20,10 @@ pub mod utils {
     pub use mori_test_support as test_support;
 }
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Once, OnceLock};
 
 /// 由顶层可执行入口(src-tauri / mori-server-bin)通过依赖反转注入的前端静态资源提供者。
-/// 让 15.9 万行的 `mori-server` 库彻底不依赖 `mori-assets`：改前端只重编 40 行 `mori-assets` + 链接，
-/// `mori-server` 0 行重编。
+/// 后端只依赖资源读取接口。更新 web/dist 时只需重新编译 mori-assets 并链接。
 #[derive(Clone, Copy)]
 pub struct EmbeddedAssets {
     pub get_file: fn(&str) -> Option<Vec<u8>>,
@@ -59,18 +56,10 @@ pub(crate) fn assets_build_time() -> &'static str {
         .unwrap_or("0")
 }
 
-static INTEGRATION_TEST_MODE: AtomicBool = AtomicBool::new(false);
-
-/// 由集成测试夹具启用测试模式(零延迟 mock + 跳过无头浏览器探活)，
-/// 替代旧 `test-support` feature，彻底消除 server-rs 与 src-tauri 的 Cargo 特性指纹分裂。
+/// 测试夹具令模拟连接器跳过逐字等待。
 #[doc(hidden)]
 pub fn enable_test_mode() {
-    INTEGRATION_TEST_MODE.store(true, Ordering::Relaxed);
     mori_connectors::enable_test_mode();
-}
-
-pub(crate) fn is_test_mode() -> bool {
-    cfg!(test) || INTEGRATION_TEST_MODE.load(Ordering::Relaxed)
 }
 
 /// 构建测试应用:mock 连接器 + 临时数据目录。
@@ -105,17 +94,9 @@ pub fn build_test_app_configured(
     // 每次构建前清空:消除 Windows PID 复用或上次运行残留的旧 DB/文件
     let _ = std::fs::remove_dir_all(&data_dir);
     let _ = std::fs::create_dir_all(&data_dir);
-    // 任务 scratch 根(任务模式 D1):测试进程独立、随构建清空。
-    // **必须在 DATA_DIR 之外**(目录名与 data_dir 平级)——scratch 落在数据目录内会被
-    // safe_workspace_path 的 data_dir 二次防线整体判为冲突,fs_* 全部不可用。
-    let mut scratch_dir = std::env::temp_dir();
-    scratch_dir.push(format!("kedai-test-scratch-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&scratch_dir);
-
     INIT.call_once(|| {
         std::env::set_var("CONNECTOR", "mock");
         std::env::set_var("DATA_DIR", &data_dir);
-        std::env::set_var("KEDAI_TASK_SCRATCH_DIR", &scratch_dir);
         std::env::set_var("LOG_LEVEL", "error");
     });
 
@@ -162,6 +143,15 @@ fn secure_test_app(token: &str, strict_client_header: bool) -> Result<axum::Rout
 /// - Tauri 壳:`tauri::async_runtime::spawn` 本函数,进程退出即服务停止
 ///   (Windows GUI 进程收不到 Ctrl+C,serve 将持续运行,无副作用)。
 pub async fn run_server(config: config::AppConfig) -> Result<(), String> {
+    run_server_with_ready(config, None).await
+}
+
+/// Notify the native shell only after this process has bound its own socket,
+/// opened the requested library and built the router. A busy port is never reused.
+pub async fn run_server_with_ready(
+    mut config: config::AppConfig,
+    ready: Option<tokio::sync::oneshot::Sender<(u16, std::path::PathBuf)>>,
+) -> Result<(), String> {
     let loopback = matches!(config.host.as_str(), "127.0.0.1" | "localhost" | "::1");
     if !loopback && !config.allow_remote {
         return Err("非 loopback 监听必须显式设置 KEDAI_ALLOW_REMOTE=1".into());
@@ -198,36 +188,29 @@ pub async fn run_server(config: config::AppConfig) -> Result<(), String> {
         );
     }
 
-    let state = api::app_state::AppState::new(config).map_err(|e| {
+    let addr = format!("{}:{}", config.host, config.port);
+    let listener = tokio::net::TcpListener::bind((config.host.as_str(), config.port))
+        .await
+        .map_err(|e| {
+            tracing::error!(
+                addr = addr.as_str(),
+                error = e.to_string().as_str(),
+                "端口绑定失败"
+            );
+            format!("无法监听 {addr}: {e}")
+        })?;
+
+    let addr = listener
+        .local_addr()
+        .map_err(|e| format!("无法读取服务地址：{e}"))?;
+    let bound_port = addr.port();
+    config.port = bound_port;
+    let state = api::library_backup::initialize(config).map_err(|e| {
         tracing::error!(error = e.as_str(), "初始化失败");
         format!("初始化失败: {e}")
     })?;
 
-    // MCP stdio 服务器装配(批次 6.2,L3 隔离):mcp_enabled=false 时完全跳过;
-    // 单台握手最坏 30s 超时(有界),失败仅禁用该台,不阻断启动。
-    state.start_mcp().await;
-
-    // 任务空闲看守(提交 3 · D7;PRODCAP-5 起同一 tick 顺带回收任务草稿):
-    // 周期扫描「运行中但无任何活动」的任务并自动收尾——客户端放弃轮询/关闭 UI
-    // 不等于任务永生(实测孤儿任务会继续烧 token);同 tick 按保留期
-    // (`KEDAI_TASK_SCRATCH_KEEP_DAYS`,0 = 不自动清)回收超期的任务草稿目录。
-    // tick 60s,空闲阈值每轮从设置读(`task_idle_timeout_secs`,0 = 关),改设置即生效。
-    // **刻意不挂 `build_test_app`**:测试 app 不该带常驻定时器(见 idle.rs 模块头)。
-    state.tasks.spawn_idle_watchdog(
-        std::time::Duration::from_secs(60),
-        state.config.task_scratch_keep_days,
-    );
-
-    let addr = format!("{}:{}", state.config.host, state.config.port);
-    let listener = tokio::net::TcpListener::bind(&addr).await.map_err(|e| {
-        tracing::error!(
-            addr = addr.as_str(),
-            error = e.to_string().as_str(),
-            "端口绑定失败"
-        );
-        format!("无法监听 {addr}: {e}")
-    })?;
-
+    api::library_backup::schedule(&state);
     let router = api::build_router(state.clone());
 
     // 有效模型以合并 settings 后为准(「Kedai server starting」行的 env model 可能因设置页覆盖而失真)
@@ -236,12 +219,17 @@ pub async fn run_server(config: config::AppConfig) -> Result<(), String> {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clone();
+    if let Some(ready) = ready {
+        ready
+            .send((bound_port, state.config.data_dir.clone()))
+            .map_err(|_| "启动已取消".to_string())?;
+    }
     tracing::info!(
         url = format!("http://{addr}/").as_str(),
         model = effective_model.as_str(),
-        "Kedai 已启动"
+        "森屿已启动"
     );
-    println!("[OK] Kedai 已启动 → http://{addr}/");
+    println!("[OK] 森屿已启动 → http://{addr}/");
 
     axum::serve(
         listener,
@@ -251,8 +239,6 @@ pub async fn run_server(config: config::AppConfig) -> Result<(), String> {
     .await
     .map_err(|e| format!("服务运行出错: {e}"))?;
 
-    // 优雅关闭兜底:显式关停 MCP 子进程(各句柄 kill_on_drop 双保险,防孤儿)
-    state.mcp.shutdown().await;
     Ok(())
 }
 
@@ -261,3 +247,6 @@ async fn shutdown_signal() {
     let _ = tokio::signal::ctrl_c().await;
     tracing::info!("收到退出信号,正在关闭");
 }
+
+#[cfg(test)]
+mod startup_tests;

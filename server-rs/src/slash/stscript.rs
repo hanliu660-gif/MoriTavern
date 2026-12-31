@@ -144,9 +144,12 @@ pub fn execute_stscript_with_context(
             return None;
         }
     }
+    // 闭包中也可能出现未实现命令。只在实际执行的分支中止，并丢弃本轮变更。
+    let mut staged = vars.clone();
     let mut eval = StScriptEvaluator {
         registry,
-        vars,
+        vars: &mut staged,
+        unsupported: false,
         ctx,
         lexical: vec![HashMap::new()],
         times_index: None,
@@ -156,14 +159,20 @@ pub fn execute_stscript_with_context(
     let pipe = eval
         .eval_pipeline(&segs, ctx.initial_pipe.clone())
         .into_value();
-    Some(SlashEvalResult {
+    if eval.unsupported {
+        return None;
+    }
+    let result = SlashEvalResult {
         pipe,
         outputs: eval.outputs,
         events: eval.events,
-    })
+    };
+    *vars = staged;
+    Some(result)
 }
 
 struct StScriptEvaluator<'a> {
+    unsupported: bool,
     registry: &'a SlashRegistry,
     vars: &'a mut ScopeVars,
     ctx: &'a SlashEvalContext,
@@ -302,7 +311,8 @@ impl<'a> StScriptEvaluator<'a> {
                     }
                     Flow::Normal(out)
                 } else {
-                    Flow::Normal(String::new())
+                    self.unsupported = true;
+                    Flow::Abort(String::new())
                 }
             }
         }

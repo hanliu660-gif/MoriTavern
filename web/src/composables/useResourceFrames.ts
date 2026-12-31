@@ -14,7 +14,7 @@
 // 动态注入,委托重渲染不丢),卸载自动移除;window 的 message 常驻监听由调用方
 // (ChatWindow)显式接线,保持与拆出前一致的注册时序。
 
-import { onBeforeUnmount, onMounted } from 'vue';
+import { onBeforeUnmount, onMounted, watch } from 'vue';
 import { ApiError, apiErrorMessage, authorizedFetch, BASE } from '../api/client';
 import { getCharacter } from '../api/characters';
 import { showToast } from './useFeedback';
@@ -69,6 +69,20 @@ export function useResourceFrames(opts: UseResourceFramesOptions) {
   }
   /** 已注册的资源框架:contentWindow(跨 reload 稳定)→ 条目 */
   const resourceFrames = new Map<Window, ResourceEntry>();
+  // 框架可能在用户确认域名前已经就绪。这里只记标识，不登记权限、不预取内容。
+  let earlyReady = new WeakMap<MessageEventSource, string>();
+  let context = 0;
+  function invalidateFrames(): void {
+    ++context;
+    earlyReady = new WeakMap();
+    for (const entry of resourceFrames.values()) {
+      opts.runtimeHub?.unregisterFrame('kedai-resource-frame-v1', entry.nonce);
+      entry.pendingCardTexts = [];
+    }
+    resourceFrames.clear();
+  }
+  // 同步失效，防止同一个事件循环里 A → B → A 后旧卡恢复写入。
+  watch([opts.currentCharacterId, () => opts.sessionId?.value], invalidateFrames, { flush: 'sync' });
   /** 作者页面 HTML 按 URL 缓存(同一作者页多条消息共享;失败不缓存,便于重试) */
   const resourceHtmlCache = new Map<string, Promise<{ html: string; base_url?: string }>>();
 
@@ -103,7 +117,7 @@ export function useResourceFrames(opts: UseResourceFramesOptions) {
   /** 向框架投递 boot(HTML + 存储快照);失败退避重试,超过 3 次在卡片说明区给「重试」按钮 */
   async function bootResourceFrame(entry: ResourceEntry): Promise<void> {
     const { frame, nonce, url } = entry;
-    if (!frame.isConnected) return;
+    if (!entry.isCurrent?.()) return;
     const win = frame.contentWindow;
     if (!win) return;
     try {
@@ -120,7 +134,9 @@ export function useResourceFrames(opts: UseResourceFramesOptions) {
         const body = await fetchResourceHtml(url);
         html = body.base_url ? `<base href="${escapeAttr(body.base_url)}">\n${body.html}` : body.html;
       }
+      if (!entry.isCurrent?.()) return;
       const snapshot = await loadResourceSnapshot(url);
+      if (!entry.isCurrent?.()) return;
       // 酒馆助手式资源页需要当前角色卡元数据推导资源包口令(TavernHelper shim)
       const ch = opts.currentCharacter.value;
       const greetings = characterGreetingsOf(ch);
@@ -251,6 +267,7 @@ export function useResourceFrames(opts: UseResourceFramesOptions) {
           compatScript = undefined;
         }
       }
+      if (!entry.isCurrent?.()) return;
       win.postMessage(
         {
           channel: 'kedai-resource-frame-v1',
@@ -292,6 +309,7 @@ export function useResourceFrames(opts: UseResourceFramesOptions) {
       // 它描述的那次尝试已经不再成立(卡在框架里正常渲染),清掉免得用户看到假故障。
       clearStaleScriptErrorNotice(frame);
     } catch (e) {
+      if (!entry.isCurrent?.()) return;
       entry.attempts += 1;
       if (entry.attempts <= 3) {
         const delay = 1500 * entry.attempts;
@@ -355,15 +373,13 @@ export function useResourceFrames(opts: UseResourceFramesOptions) {
     // 幂等闩锁:重渲染/重复扫描不叠第二个按钮
     if (card.dataset.kdDomainPending === host) return;
     card.dataset.kdDomainPending = host;
-    note.textContent = `资源界面来自 ${host}:加载将在隔离沙箱内执行该站点的脚本,首次需确认。`;
+    note.textContent = `此界面来自 ${host}。确认后，森屿会在隔离环境中运行该域名的脚本，并记住你的选择。`;
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'sv-btn ghost sv-btn-sm';
     btn.textContent = '加载此域名';
     btn.onclick = () => {
       allowResourceDomain(url);
-      delete card.dataset.kdDomainPending;
-      note.textContent = DEFAULT_RESOURCE_NOTE;
       void hydrate();
     };
     note.appendChild(btn);
@@ -379,7 +395,11 @@ export function useResourceFrames(opts: UseResourceFramesOptions) {
     // 不能在这里当作未登记资源卡回报错，否则会抢先拦截面板内的 TavernHelper 预设/变量调用。
     if (typeof m.nonce === 'string' && m.nonce.startsWith('sp_')) return;
     const entry = resourceFrames.get(ev.source as Window);
-    if (!entry) {
+    if (!entry?.isCurrent?.()) {
+      if (!entry && m.type === 'ready' && ev.source && typeof m.nonce === 'string' && m.nonce) {
+        earlyReady.set(ev.source, m.nonce);
+        return;
+      }
       // FE-5 C:认不出的来源以前是**静默丢帧**——作者页 await TavernHelper.generate
       // 会一直悬挂(身份不匹配时整条上行通道全哑,如 WebView2 包装 event.source)。
       // 改为尽力回显式 error:回包由宿主窗口发出,满足模板侧 `event.source ===
@@ -523,10 +543,12 @@ export function useResourceFrames(opts: UseResourceFramesOptions) {
         resourceFrames.delete(win);
       }
     }
+    const owner = context;
     const frames = opts.scrollArea.value.querySelectorAll<HTMLIFrameElement>('iframe[data-kd-resource-frame="1"]');
     if (frames.length > 0 && !tavernRpcInst) {
       await getTavernRpc();
     }
+    if (owner !== context) return;
     for (const frame of frames) {
       if (frame.dataset.kdWired) continue;
       const card = frame.closest('[data-kd-resource="1"]') as HTMLElement | null;
@@ -547,6 +569,12 @@ export function useResourceFrames(opts: UseResourceFramesOptions) {
           showResourceDomainConfirm(frame, url);
           continue;
         }
+        // 同一域名可能有多张卡同时等待。每张通过授权检查后再恢复显示。
+        if (card.dataset.kdDomainPending) {
+          delete card.dataset.kdDomainPending;
+          const note = card.querySelector<HTMLElement>('.sv-resource-card-note');
+          if (note) note.textContent = DEFAULT_RESOURCE_NOTE;
+        }
       }
       const win = frame.contentWindow;
       if (!win) {
@@ -566,6 +594,7 @@ export function useResourceFrames(opts: UseResourceFramesOptions) {
       }
       frame.dataset.kdWired = '1';
       const entry: ResourceEntry = {
+        isCurrent: () => context === owner && frame.isConnected && resourceFrames.get(win) === entry,
         url,
         nonce,
         frame,
@@ -577,12 +606,15 @@ export function useResourceFrames(opts: UseResourceFramesOptions) {
         callCount: 0,
       };
       resourceFrames.set(win, entry);
+      const ready = earlyReady.get(win) === nonce;
+      earlyReady.delete(win);
       // 预拉取作者页面 HTML(与模板加载并行;失败不缓存,boot 分支会退避重试)。
       // 整页脚本卡不需要网络,正文在渲染期已登记:
       // 若 ready 消息早于 hydrate 到达而被丢弃,内联卡不能傻等 12s(表现为持久白屏),
       // 改为 120ms / 700ms / 2500ms 阶梯兜底投递(宿主文档 booted 闩锁保证幂等无害)。
       if (!inlineNonce) {
-        void fetchResourceHtml(url).catch(() => undefined);
+        if (ready) void bootResourceFrame(entry);
+        else void fetchResourceHtml(url).catch(() => undefined);
         setTimeout(() => {
           if (!entry.booted && frame.isConnected) void bootResourceFrame(entry);
         }, 12000);
@@ -686,6 +718,7 @@ export function useResourceFrames(opts: UseResourceFramesOptions) {
     window.addEventListener('resize', onWindowResize);
   });
   onBeforeUnmount(() => {
+    invalidateFrames();
     opts.scrollArea.value?.removeEventListener('click', onWideClick);
     window.removeEventListener('resize', onWindowResize);
     if (resizeTimer !== null) {

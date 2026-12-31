@@ -1,9 +1,12 @@
 <script setup lang="ts">
 // 设置区：多端增量同步（05 数据与记忆 → 多端同步）；状态与同步动作已拆至 sync/useSyncController.ts。
-import { useSyncController } from './sync/useSyncController';
+import { useLocalPanel } from '../../composables/useLocalPanel';
+import { useTabDirection } from '../../composables/useTabDirection';
+import { syncScopes, useSyncController } from './sync/useSyncController';
 
 const props = withDefaults(defineProps<{ show?: boolean }>(), { show: true });
 
+const controls = useSyncController(props);
 const {
   activeTab,
   tabsRef,
@@ -18,11 +21,8 @@ const {
   cloudRecoveryKeyInput,
   cloudServerInfo,
   probingCloud,
-  cloudMeta,
   freshRecoveryKey,
   recoveryConfirmed,
-  passwordInput,
-  webdavE2eePassInput,
   lan,
   selectedHostIdx,
   peerUrl,
@@ -36,31 +36,48 @@ const {
   feedback,
   feedbackErr,
   lastReport,
+  inventory,
   stripHttpScheme,
-  formatBytes,
-  quotaPercent,
-  quotaTone,
   showInviteField,
   hostUrls,
   currentHostDisplay,
   remotePeers,
   copyText,
-  refreshCloudMetaSilent,
   onProbeCloudServer,
   onCloudSubmit,
   onCloudLogout,
-  onClearCloudMedia,
-  onRunCloudSync,
   onSaveScopeAndAuto,
+  scopeLocked,
+  scopeFailed,
+  reloadRequired,
+  syncBlocked,
+  mirrorBlocked,
+  savingScope,
+  reloadSyncConfig,
   onScanLanPeers,
   selectPeer,
   onStartLanHost,
   onStopLanHost,
   onRunLanSync,
-  onSaveWebdav,
-  onTestWebdav,
-  onRunWebdav,
-} = useSyncController(props);
+} = controls;
+const { component: WebdavSettings, failed: webdavFailed, retry: retryWebdav } = useLocalPanel(
+  () => props.show && activeTab.value === 'webdav', () => import('./sync/WebdavSettings.vue'),
+);
+const { component: CloudAccount, failed: accountFailed, retry: retryAccount } = useLocalPanel(
+  () => props.show && activeTab.value === 'cloud' && config.value.cloud_logged_in,
+  () => import('./sync/CloudAccount.vue'),
+);
+const syncTabs = [
+  ['cloud', '自建云账号（E2EE）'],
+  ['lan', '局域网直连'],
+  ['webdav', 'WebDAV 网盘'],
+] as const;
+const authModes = [
+  ['login', '登录已有账号'],
+  ['register', '注册新账号'],
+  ['recover', '忘记密码（恢复密钥）'],
+] as const;
+const direction = useTabDirection(() => activeTab.value, syncTabs.map(([key]) => key), () => props.show);
 </script>
 
 <template>
@@ -72,34 +89,28 @@ const {
         拉取前自动备份本地库，且永久排除本机 API 密钥。
       </p>
 
+      <div v-if="reloadRequired" role="alert">
+        <p class="sv-note">{{ feedback || '同步设置需重新读取，请核对后再操作。' }}</p>
+        <button type="button" class="sv-btn ghost" :disabled="scopeLocked" @click="reloadSyncConfig">重新读取已保存的设置</button>
+      </div>
+
       <!-- 三模式滑块切换 -->
       <div ref="tabsRef" class="kd-sync-tabs" :class="{ 'has-thumb': hasThumb }" role="tablist">
         <span class="sv-seg-thumb kd-sync-thumb" :style="thumbStyle" aria-hidden="true" />
         <button
+          v-for="[tab, label] in syncTabs"
+          :key="tab"
           type="button"
           role="tab"
+          :aria-selected="activeTab === tab"
           class="kd-sync-tab"
-          :class="{ active: activeTab === 'cloud' }"
-          @click="activeTab = 'cloud'"
-        >自建云账号（E2EE）</button>
-        <button
-          type="button"
-          role="tab"
-          class="kd-sync-tab"
-          :class="{ active: activeTab === 'lan' }"
-          @click="activeTab = 'lan'"
-        >局域网直连</button>
-        <button
-          type="button"
-          role="tab"
-          class="kd-sync-tab"
-          :class="{ active: activeTab === 'webdav' }"
-          @click="activeTab = 'webdav'"
-        >WebDAV 网盘</button>
+          :class="{ active: activeTab === tab }"
+          @click="activeTab = tab"
+        >{{ label }}</button>
       </div>
 
       <!-- 模式 1：自建零知识 E2EE 云账号 -->
-      <section v-if="activeTab === 'cloud'" class="kd-sync-card">
+      <section v-if="activeTab === 'cloud'" class="kd-sync-card" :class="direction">
         <div class="kd-sync-card-head">
           <strong>零知识端到端加密云同步</strong>
           <span v-if="config.cloud_logged_in" class="kd-sync-pill on">E2EE 已登录</span>
@@ -136,83 +147,19 @@ const {
 
         <!-- 已登录工作台 -->
         <template v-if="config.cloud_logged_in">
-          <div class="kd-cloud-banner">
-            <div class="kd-cloud-user-row">
-              <div>
-                <strong class="kd-cloud-username">@{{ config.cloud_username }}</strong>
-                <div class="kd-cloud-host">{{ config.cloud_url }}</div>
-              </div>
-              <span class="kd-sync-pill">版本 r{{ cloudMeta?.rev ?? config.cloud_last_rev }}</span>
-            </div>
-
-            <!-- 实时空间配额进度条 -->
-            <div class="kd-quota-wrap">
-              <div class="kd-quota-head">
-                <span>云端加密空间占用</span>
-                <span class="sv-tnum">
-                  <template v-if="cloudMeta">
-                    {{ formatBytes(cloudMeta.used_bytes) }} / {{ formatBytes(cloudMeta.quota_bytes) }}（{{ quotaPercent }}%）
-                  </template>
-                  <template v-else>点击右侧刷新查看实时配额</template>
-                </span>
-              </div>
-              <div class="kd-quota-bar" role="progressbar" :aria-valuenow="quotaPercent" aria-valuemin="0" aria-valuemax="100">
-                <div
-                  class="kd-quota-fill"
-                  :class="quotaTone"
-                  :style="{ width: `${quotaPercent}%` }"
-                />
-              </div>
-              <div v-if="cloudMeta" class="kd-quota-sub">
-                <span>文本快照 {{ formatBytes(cloudMeta.snapshot_bytes) }}</span>
-                <span>加密媒体 {{ formatBytes(cloudMeta.media_bytes) }}（{{ cloudMeta.media_count }} 个）</span>
-              </div>
-            </div>
+          <CloudAccount v-if="CloudAccount" :controls="controls" />
+          <div v-else-if="accountFailed" role="alert">
+            云账号面板加载失败
+            <button type="button" class="sv-btn ghost" @click="retryAccount">重试加载</button>
+            <button type="button" class="sv-btn ghost" :disabled="scopeLocked" @click="onCloudLogout">退出登录</button>
           </div>
-
-          <div class="sv-btn-row">
-            <button
-              type="button"
-              class="sv-btn primary sv-btn-fill"
-              :disabled="busy"
-              @click="onRunCloudSync('both', 'merge')"
-            >{{ busy ? '加密同步中…' : '一键双向加密同步' }}</button>
-            <button type="button" class="sv-btn ghost" :disabled="busy" @click="onRunCloudSync('pull', 'merge')">仅拉取</button>
-            <button type="button" class="sv-btn ghost" :disabled="busy" @click="onRunCloudSync('push', 'merge')">仅推送</button>
-          </div>
-
-          <div class="sv-btn-row">
-            <button type="button" class="sv-btn ghost sv-btn-sm" :disabled="busy" @click="refreshCloudMetaSilent">刷新配额</button>
-            <button type="button" class="sv-btn ghost sv-btn-sm" :disabled="busy" @click="onClearCloudMedia">清空云端媒体缓存</button>
-            <button type="button" class="sv-btn ghost sv-btn-sm" :disabled="busy" @click="onCloudLogout">退出登录</button>
-          </div>
-
-          <details class="kd-mirror-box">
-            <summary class="kd-mirror-summary">高级：单向镜像对齐（同步删减项 · 自动清理云端孤立媒体）</summary>
-            <p class="sv-note kd-mirror-desc">
-              镜像推送会以本机为准覆盖云端并立即回收云端孤立媒体配额；镜像拉取会以云端为准严格对齐本机（执行前自动备份 <code>backups/pre-mirror-*.db</code>，绝不碰 API 密钥）。
-            </p>
-            <div class="sv-btn-row">
-              <button
-                type="button"
-                class="sv-btn danger sv-btn-sm"
-                :disabled="busy"
-                @click="onRunCloudSync('push', 'mirror')"
-              >镜像推送（以本机为准）</button>
-              <button
-                type="button"
-                class="sv-btn danger sv-btn-sm"
-                :disabled="busy"
-                @click="onRunCloudSync('pull', 'mirror')"
-              >镜像拉取（以云端为准）</button>
-            </div>
-          </details>
+          <p v-else role="status" class="sv-note">正在加载云账号面板…</p>
         </template>
 
         <!-- 未登录表单（自建优先：地址默认留空，不硬编码私服） -->
         <template v-else>
           <p class="sv-note">
-            填入你自建的开源 <code>mori-sync-server</code> 节点地址即可使用（纯 MIT 开源，Docker 一键部署，未填写前绝不发起任何网络请求）。
+            填入你自建的 <code>mori-sync-server</code> 节点地址即可使用。服务端支持 Docker 部署，森屿自有部分采用 MITNC-1.0。未填写地址前不会发起同步请求。
             所有数据均在本机通过 <code>AES-256-GCM</code> 端到端加密后上传，服务端无法解密任何内容。
           </p>
 
@@ -235,23 +182,14 @@ const {
 
           <div class="kd-auth-mode-row">
             <button
+              v-for="[mode, label] in authModes"
+              :key="mode"
               type="button"
               class="kd-lan-chip"
-              :class="{ active: cloudAuthMode === 'login' }"
-              @click="cloudAuthMode = 'login'"
-            >登录已有账号</button>
-            <button
-              type="button"
-              class="kd-lan-chip"
-              :class="{ active: cloudAuthMode === 'register' }"
-              @click="cloudAuthMode = 'register'"
-            >注册新账号</button>
-            <button
-              type="button"
-              class="kd-lan-chip"
-              :class="{ active: cloudAuthMode === 'recover' }"
-              @click="cloudAuthMode = 'recover'"
-            >忘记密码（恢复密钥）</button>
+              :class="{ active: cloudAuthMode === mode }"
+              :aria-pressed="cloudAuthMode === mode"
+              @click="cloudAuthMode = mode"
+            >{{ label }}</button>
           </div>
 
           <div class="sv-inp-row">
@@ -302,7 +240,7 @@ const {
             <button
               type="button"
               class="sv-btn primary sv-btn-fill"
-              :disabled="busy"
+              :disabled="syncBlocked"
               @click="onCloudSubmit"
             >
               {{
@@ -320,7 +258,8 @@ const {
       </section>
 
       <!-- 模式 2：局域网直连 -->
-      <div v-else-if="activeTab === 'lan'" class="kd-sync-grid">
+      <div v-else-if="activeTab === 'lan'" class="kd-sync-grid" :class="direction">
+        <p class="sv-note" style="grid-column: 1 / -1">局域网单次推送的压缩包上限为 64 MiB，超限时请分批勾选或使用整库备份。旧版主机仅支持普通拉取。</p>
         <section class="kd-sync-card">
           <div class="kd-sync-card-head">
             <strong>1. 作为同步主机（通常在电脑端开启）</strong>
@@ -359,14 +298,14 @@ const {
               v-if="!lan.active"
               type="button"
               class="sv-btn primary"
-              :disabled="busy || loading"
+              :disabled="syncBlocked"
               @click="onStartLanHost"
             >开启局域网同步主机</button>
             <button
               v-else
               type="button"
               class="sv-btn ghost"
-              :disabled="busy"
+              :disabled="scopeLocked"
               @click="onStopLanHost"
             >关闭同步主机</button>
           </div>
@@ -437,11 +376,11 @@ const {
             <button
               type="button"
               class="sv-btn primary sv-btn-fill"
-              :disabled="busy"
+              :disabled="syncBlocked"
               @click="onRunLanSync('both', 'merge')"
             >{{ busy ? '同步中…' : '一键双向增量同步' }}</button>
-            <button type="button" class="sv-btn ghost" :disabled="busy" @click="onRunLanSync('pull', 'merge')">仅拉取</button>
-            <button type="button" class="sv-btn ghost" :disabled="busy" @click="onRunLanSync('push', 'merge')">仅推送</button>
+            <button type="button" class="sv-btn ghost" :disabled="syncBlocked" @click="onRunLanSync('pull', 'merge')">对方设备 → 本机（拉取）</button>
+            <button type="button" class="sv-btn ghost" :disabled="syncBlocked" @click="onRunLanSync('push', 'merge')">本机 → 对方设备（推送）</button>
           </div>
           <details class="kd-mirror-box">
             <summary class="kd-mirror-summary">高级：单向镜像对齐（同步删减项 · 覆盖前自动快照）</summary>
@@ -452,13 +391,13 @@ const {
               <button
                 type="button"
                 class="sv-btn danger sv-btn-sm"
-                :disabled="busy"
+                :disabled="mirrorBlocked"
                 @click="onRunLanSync('push', 'mirror')"
               >镜像推送（以本机为准）</button>
               <button
                 type="button"
                 class="sv-btn danger sv-btn-sm"
-                :disabled="busy"
+                :disabled="mirrorBlocked"
                 @click="onRunLanSync('pull', 'mirror')"
               >镜像拉取（以对端为准）</button>
             </div>
@@ -467,105 +406,12 @@ const {
       </div>
 
       <!-- 模式 3：标准 / 端到端加密 WebDAV -->
-      <section v-else class="kd-sync-card">
-        <div class="kd-sync-card-head">
-          <strong>标准 / 加密 WebDAV 同步</strong>
-          <span class="sv-note">兼容飞牛 fnOS / 坚果云 / Alist / Nextcloud</span>
-        </div>
-        <div class="sv-inp-row">
-          <label class="sv-inp-tag">WebDAV 地址</label>
-          <input
-            v-model="config.webdav_url"
-            type="text"
-            class="sv-input"
-            placeholder="例如：192.168.1.10:5005/mori 或 https://dav.jianguoyun.com/dav/mori"
-            spellcheck="false"
-          />
-        </div>
-        <div class="sv-inp-row">
-          <label class="sv-inp-tag">账号</label>
-          <input
-            v-model="config.webdav_username"
-            type="text"
-            class="sv-input"
-            placeholder="WebDAV 用户名"
-            spellcheck="false"
-          />
-        </div>
-        <div class="sv-inp-row">
-          <label class="sv-inp-tag">密码 / 令牌</label>
-          <input
-            v-model="passwordInput"
-            type="password"
-            autocomplete="off"
-            class="sv-input"
-            :placeholder="config.has_password ? '已加密保存（留空则沿用，输入新值可覆盖）' : '输入密码或应用专用密码'"
-          />
-          <button
-            v-if="config.has_password"
-            type="button"
-            class="sv-btn ghost sv-btn-sm"
-            :disabled="busy"
-            @click="onSaveWebdav(true, false)"
-          >清除</button>
-        </div>
-
-        <label class="kd-sync-check">
-          <input v-model="config.webdav_e2ee_enabled" type="checkbox" />
-          <span>启用 WebDAV 端到端加密（上传前本地 AES-256-GCM 封装，网盘服务商无法查看内容）</span>
-        </label>
-
-        <div v-if="config.webdav_e2ee_enabled" class="sv-inp-row">
-          <label class="sv-inp-tag">加密口令</label>
-          <input
-            v-model="webdavE2eePassInput"
-            type="password"
-            autocomplete="off"
-            class="sv-input"
-            :placeholder="config.has_webdav_e2ee_passphrase ? '已加密保存（多端须填写相同口令）' : '至少 4 位，所有设备须一致'"
-          />
-          <button
-            v-if="config.has_webdav_e2ee_passphrase"
-            type="button"
-            class="sv-btn ghost sv-btn-sm"
-            :disabled="busy"
-            @click="onSaveWebdav(false, true)"
-          >清除</button>
-        </div>
-
-        <div class="sv-btn-row">
-          <button type="button" class="sv-btn ghost" :disabled="busy" @click="onSaveWebdav(false, false)">保存配置</button>
-          <button type="button" class="sv-btn ghost" :disabled="busy" @click="onTestWebdav">测试连接</button>
-          <button
-            type="button"
-            class="sv-btn primary sv-btn-fill"
-            :disabled="busy"
-            @click="onRunWebdav('both', 'merge')"
-          >{{ busy ? '同步中…' : '一键双向增量同步' }}</button>
-          <button type="button" class="sv-btn ghost" :disabled="busy" @click="onRunWebdav('pull', 'merge')">仅拉取</button>
-          <button type="button" class="sv-btn ghost" :disabled="busy" @click="onRunWebdav('push', 'merge')">仅上传</button>
-        </div>
-        <details class="kd-mirror-box">
-          <summary class="kd-mirror-summary">高级：单向镜像对齐（同步删减项 · 覆盖前自动快照）</summary>
-          <p class="sv-note kd-mirror-desc">
-            镜像上传会同步清理云端孤立媒体；镜像拉取会以云端快照严格对齐本机（执行前自动备份 <code>backups/pre-mirror-*.db</code>，绝不覆盖本机 API 密钥）。
-          </p>
-          <div class="sv-btn-row">
-            <button
-              type="button"
-              class="sv-btn danger sv-btn-sm"
-              :disabled="busy"
-              @click="onRunWebdav('push', 'mirror')"
-            >镜像上传（以本机为准）</button>
-            <button
-              type="button"
-              class="sv-btn danger sv-btn-sm"
-              :disabled="busy"
-              @click="onRunWebdav('pull', 'mirror')"
-            >镜像拉取（以云端为准）</button>
-          </div>
-        </details>
+      <WebdavSettings v-else-if="WebdavSettings" :controls="controls" :class="direction" />
+      <section v-else-if="webdavFailed" class="kd-sync-card" role="alert">
+        未能加载 WebDAV 设置。已有输入仍保留。
+        <button type="button" class="sv-btn ghost" @click="retryWebdav">重试加载</button>
       </section>
+      <section v-else class="kd-sync-card" role="status">正在加载 WebDAV 设置…</section>
 
       <!-- 共享卡片：自定义同步内容（6 项勾选）+ 自动增量同步 -->
       <section class="kd-sync-card">
@@ -573,46 +419,49 @@ const {
           <strong>自定义同步内容与自动同步</strong>
           <span class="sv-note">按需勾选省空间 · 永久排除 API 密钥</span>
         </div>
+        <p v-if="savingScope" role="status" class="sv-note">正在保存同步范围，完成后可继续同步。</p>
+        <div v-else-if="scopeFailed && !reloadRequired" role="alert">
+          <p class="sv-note">当前选择还未保存，已暂停手动同步。</p>
+          <button type="button" class="sv-btn ghost" :disabled="scopeLocked" @click="onSaveScopeAndAuto">重试保存</button>
+          <button type="button" class="sv-btn ghost" :disabled="scopeLocked" @click="reloadSyncConfig">重新读取已保存的设置</button>
+        </div>
+        <p v-else-if="!loading && !reloadRequired && !config.revision" class="sv-note">此版本无法核对镜像范围。请先更新主程序。</p>
         <div class="kd-scope-grid">
-          <label class="kd-sync-check">
-            <input v-model="config.scope.characters_worldbooks" type="checkbox" @change="onSaveScopeAndAuto" />
-            <span>角色卡与世界书</span>
-          </label>
-          <label class="kd-sync-check">
-            <input v-model="config.scope.chats_and_usage" type="checkbox" @change="onSaveScopeAndAuto" />
-            <span>聊天记录与累计 Token</span>
-          </label>
-          <label class="kd-sync-check">
-            <input v-model="config.scope.memory" type="checkbox" @change="onSaveScopeAndAuto" />
-            <span>长期记忆与会话压缩</span>
-          </label>
-          <label class="kd-sync-check">
-            <input v-model="config.scope.configs" type="checkbox" @change="onSaveScopeAndAuto" />
-            <span>面具 / 正则 / 脚本 / 群聊配置</span>
-          </label>
-          <label class="kd-sync-check">
-            <input v-model="config.scope.avatars" type="checkbox" @change="onSaveScopeAndAuto" />
-            <span>角色头像（小图，推荐开启）</span>
-          </label>
-          <label class="kd-sync-check">
-            <input v-model="config.scope.gallery_images" type="checkbox" @change="onSaveScopeAndAuto" />
-            <span>聊天配图与生图画廊（占空间较大）</span>
+          <label v-for="[key, label] in syncScopes" :key="key" class="kd-sync-check">
+            <input v-model="config.scope[key]" :disabled="scopeLocked || reloadRequired" type="checkbox" @change="onSaveScopeAndAuto" />
+            <span>{{ label }}</span>
           </label>
         </div>
 
+        <p class="sv-note">两端都勾选的资料才会同步。迁移会话时请同时勾选角色卡，迁移单卡预设时请同时勾选预设库。设备连接和脚本授权留在本机。</p>
+        <details v-if="inventory.length" class="sync-inventory">
+          <summary>查看 {{ inventory.length }} 类资料的同步和整库备份范围</summary>
+          <dl>
+            <template v-for="item in inventory" :key="item.name">
+              <dt>{{ item.name }}</dt>
+              <dd>{{ item.scope }} · 整库备份{{ item.archive }}<span v-if="item.note">。{{ item.note }}</span></dd>
+            </template>
+          </dl>
+        </details>
         <label class="kd-sync-check kd-auto-sync-row">
-          <input v-model="config.auto_sync_enabled" type="checkbox" @change="onSaveScopeAndAuto" />
+          <input v-model="config.auto_sync_enabled" :disabled="scopeLocked || reloadRequired" type="checkbox" @change="onSaveScopeAndAuto" />
           <span>开启自动增量同步（默认关闭；启动 10 秒后静默拉取，回复结束 45 秒后静默推送，仅对已登录云账号或已配置 WebDAV 生效）</span>
         </label>
       </section>
 
       <!-- 结果与上次同步状态 -->
-      <div v-if="feedback" class="sv-feedback" :class="feedbackErr ? 'err' : 'ok'" role="status">
+      <div v-if="feedback && !reloadRequired" class="sv-feedback" :class="feedbackErr ? 'err' : 'ok'" role="status">
         {{ feedback }}
       </div>
       <div v-if="config.last_sync_at" class="sv-note">
         上次同步：{{ new Date(config.last_sync_at).toLocaleString('zh-CN', { hour12: false }) }}
         <template v-if="config.last_sync_summary"> · {{ config.last_sync_summary }}</template>
+      </div>
+      <div v-if="lastReport?.remote_copies || lastReport?.forks || lastReport?.conflicts || lastReport?.skipped_sessions" class="sv-note" role="status">
+        <p v-if="lastReport.remote_copies">推送前已将 {{ lastReport.remote_copies }} 份不同的远端版本保存在本机 <code>backups/sync-conflicts</code>。</p>
+        <p v-if="lastReport.forks">两端续写不同，已保留 {{ lastReport.forks }} 个同步分支。</p>
+        <p v-if="lastReport.conflicts">有 {{ lastReport.conflicts }} 项资料发生冲突。已保留本机版本，传入副本保存在接收端的 <code>backups/sync-conflicts</code>。</p>
+        <p v-if="lastReport.skipped_sessions">有 {{ lastReport.skipped_sessions }} 个会话缺少所属角色。请在两端勾选角色卡后重试。</p>
       </div>
       <div v-if="lastReport?.backup_created" class="sv-note">
         安全保障：本次同步前已自动备份原库至 <code>{{ lastReport.backup_path || 'backups/pre-sync-latest.db' }}</code>。
@@ -670,7 +519,8 @@ const {
   background: var(--sv-surface-elevated);
   animation: sv-list-in var(--dur-fast) var(--ease-out);
 }
-.kd-sync-card-head {
+.kd-sync-card-head,
+.kd-webdav :deep(.kd-sync-card-head) {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -679,7 +529,8 @@ const {
   font-size: var(--text-sm);
   color: var(--sv-ink);
 }
-.kd-sync-pill {
+.kd-sync-pill,
+.kd-cloud-account :deep(.kd-sync-pill) {
   padding: calc(var(--space-1) / 2) var(--space-2);
   border-radius: 999px;
   font-size: var(--text-2xs);
@@ -697,68 +548,6 @@ const {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-1-5);
-}
-.kd-cloud-banner {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2-5);
-  padding: var(--space-3);
-  border-radius: var(--radius);
-  border: var(--bw-thin) solid var(--sv-line);
-  background: var(--sv-bg);
-}
-.kd-cloud-user-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-}
-.kd-cloud-username {
-  font-size: var(--text-base);
-  color: var(--sv-ink);
-}
-.kd-cloud-host {
-  font-family: var(--font-mono);
-  font-size: var(--text-2xs);
-  color: var(--sv-ink-faint);
-  word-break: break-all;
-}
-.kd-quota-wrap {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-.kd-quota-head,
-.kd-quota-sub {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  font-size: var(--text-xs);
-  color: var(--sv-ink-soft);
-  flex-wrap: wrap;
-}
-.kd-quota-sub {
-  font-size: var(--text-2xs);
-  color: var(--sv-ink-faint);
-}
-.kd-quota-bar {
-  height: 8px;
-  border-radius: 999px;
-  background: var(--sv-line);
-  overflow: hidden;
-}
-.kd-quota-fill {
-  height: 100%;
-  border-radius: 999px;
-  background: var(--sv-pink-deep);
-  transition: width var(--dur-normal) var(--ease-standard);
-}
-.kd-quota-fill.warn {
-  background: var(--sv-orange);
-}
-.kd-quota-fill.danger {
-  background: var(--sv-red);
 }
 .kd-recovery-alert {
   display: flex;
@@ -838,6 +627,7 @@ const {
   flex: 1;
 }
 .kd-lan-chip {
+  min-height: 44px;
   padding: calc(var(--space-1) / 2) var(--space-2);
   border-radius: 999px;
   border: var(--bw-thin) solid var(--sv-line);
@@ -911,7 +701,8 @@ const {
   color: var(--sv-pink-deep);
   flex-shrink: 0;
 }
-.kd-sync-check {
+.kd-sync-check,
+.kd-webdav :deep(.kd-sync-check) {
   display: flex;
   align-items: flex-start;
   gap: var(--space-2);
@@ -919,26 +710,37 @@ const {
   color: var(--sv-ink-soft);
   cursor: pointer;
 }
-.kd-sync-check input[type='checkbox'] {
+.kd-sync-check input[type='checkbox'],
+.kd-webdav :deep(.kd-sync-check input[type='checkbox']) {
   margin-top: 2px;
   flex-shrink: 0;
 }
-.kd-mirror-box {
+.kd-mirror-box,
+.kd-cloud-account :deep(.kd-mirror-box),
+.kd-webdav :deep(.kd-mirror-box) {
   margin-top: var(--space-1);
   padding: var(--space-2-5) var(--space-3);
   border-radius: var(--radius);
   border: var(--bw-thin) dashed color-mix(in srgb, var(--sv-red) 45%, var(--sv-line-strong));
   background: color-mix(in srgb, var(--sv-red) 5%, var(--sv-surface));
 }
-.kd-mirror-summary {
+.kd-mirror-summary,
+.kd-cloud-account :deep(.kd-mirror-summary),
+.kd-webdav :deep(.kd-mirror-summary) {
   cursor: pointer;
   font-size: var(--text-xs);
   font-weight: 700;
   color: var(--sv-red);
   user-select: none;
 }
-.kd-mirror-desc {
+.kd-mirror-desc,
+.kd-cloud-account :deep(.kd-mirror-desc),
+.kd-webdav :deep(.kd-mirror-desc) {
   margin: var(--space-2) 0;
 }
+.sync-inventory { color: var(--sv-ink); font-size: 14px; line-height: 1.65; }
+.sync-inventory summary { cursor: pointer; padding-block: 10px; color: var(--sv-pink-deep); }
+.sync-inventory dt { font-weight: 600; }
+.sync-inventory dd { margin: 2px 0 12px; color: var(--sv-ink-soft); overflow-wrap: anywhere; }
 </style>
 

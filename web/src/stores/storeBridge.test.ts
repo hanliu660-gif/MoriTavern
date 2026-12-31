@@ -50,21 +50,6 @@ describe('settingsSaver 桥:注册转调 / 未注册 reject', () => {
   });
 });
 
-describe('settingsLoader 桥:注册转调 / 未注册 no-op', () => {
-  it('注册后 reloadSettings 同步转调注册函数', async () => {
-    const bridge = await freshBridge();
-    const loader = vi.fn(async () => {});
-    bridge.registerSettingsLoader(loader);
-    bridge.reloadSettings();
-    expect(loader).toHaveBeenCalledTimes(1);
-  });
-
-  it('未注册时 reloadSettings 静默 no-op(不抛错)', async () => {
-    const bridge = await freshBridge();
-    expect(() => bridge.reloadSettings()).not.toThrow();
-  });
-});
-
 describe('renderHtmlDefault 桥:注册通知 / 未注册 no-op', () => {
   it('注册后 notifyRenderHtmlDefault 把默认值转给注册 sink', async () => {
     const bridge = await freshBridge();
@@ -78,63 +63,6 @@ describe('renderHtmlDefault 桥:注册通知 / 未注册 no-op', () => {
   it('未注册时 notifyRenderHtmlDefault 静默 no-op(仅影响展示值)', async () => {
     const bridge = await freshBridge();
     expect(() => bridge.notifyRenderHtmlDefault(false)).not.toThrow();
-  });
-});
-
-describe('chatEvent 桥:注册上报 / 未注册 no-op', () => {
-  it('注册后 reportChatEvent 把事件原样转给注册 sink', async () => {
-    const bridge = await freshBridge();
-    const sink = vi.fn();
-    bridge.registerChatEventSink(sink);
-    const ev: { type: 'interrupted' } = { type: 'interrupted' };
-    bridge.reportChatEvent(ev);
-    expect(sink).toHaveBeenCalledTimes(1);
-    expect(sink).toHaveBeenCalledWith(ev);
-  });
-
-  it('未注册时 reportChatEvent 静默 no-op', async () => {
-    const bridge = await freshBridge();
-    expect(() => bridge.reportChatEvent({ type: 'interrupted' })).not.toThrow();
-  });
-});
-
-describe('uiPrefs 桥:注册取能力 / 未注册安全空实现', () => {
-  it('注册后 uiPrefsBridge 返回注册对象(动作与读值同源)', async () => {
-    const bridge = await freshBridge();
-    let open = true;
-    const collapse = vi.fn();
-    const hide = vi.fn();
-    const autoOpen = vi.fn();
-    const resetSuppress = vi.fn();
-    bridge.registerUiPrefsSink({
-      collapseAgentPanel: collapse,
-      hideAgentPanel: hide,
-      autoOpenAgentPanel: autoOpen,
-      resetAgentPanelAutoSuppress: resetSuppress,
-      isCallTraceOpen: () => open,
-    });
-    const sink = bridge.uiPrefsBridge();
-    sink.collapseAgentPanel();
-    sink.hideAgentPanel();
-    sink.autoOpenAgentPanel();
-    sink.resetAgentPanelAutoSuppress();
-    expect(collapse).toHaveBeenCalledTimes(1);
-    expect(hide).toHaveBeenCalledTimes(1);
-    expect(autoOpen).toHaveBeenCalledTimes(1);
-    expect(resetSuppress).toHaveBeenCalledTimes(1);
-    expect(sink.isCallTraceOpen()).toBe(true);
-    open = false;
-    expect(sink.isCallTraceOpen()).toBe(false);
-  });
-
-  it('未注册时返回安全空实现:方法不崩、isCallTraceOpen 恒 false', async () => {
-    const bridge = await freshBridge();
-    const sink = bridge.uiPrefsBridge();
-    expect(() => sink.collapseAgentPanel()).not.toThrow();
-    expect(() => sink.hideAgentPanel()).not.toThrow();
-    expect(() => sink.autoOpenAgentPanel()).not.toThrow();
-    expect(() => sink.resetAgentPanelAutoSuppress()).not.toThrow();
-    expect(sink.isCallTraceOpen()).toBe(false);
   });
 });
 

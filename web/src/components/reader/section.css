@@ -1,0 +1,209 @@
+@import "./windows.css";
+@import "./pageTurn.css";
+/* 直接分区与书页共用配色，原生表单沿用酒馆设置的校验及反馈样式。 */
+.sv-modal-mask.readerSectionMask {
+  justify-content:flex-end;
+  align-items:stretch;
+  padding:0;
+}
+.readerSection {
+  display:flex;
+  flex-direction:column;
+  width:min(720px, 100%);
+  padding:var(--safe-top) var(--safe-right) 0 var(--safe-left);
+  min-width:0;
+  background:var(--sv-surface);
+  color:var(--sv-ink);
+  box-shadow:-12px 0 44px #0002;
+  overflow:hidden;
+}
+.readerSection:is([data-section="connections"],[data-section="api"],[data-section="quickReplies"],[data-section="userPersona"],[data-section="imageGen"],[data-section="extensions"]) { width:min(900px,100%) }
+.readerSection .modelTabs {
+  display:flex;
+  flex:none;
+  gap:4px;
+  padding:4px;
+  margin:14px clamp(14px, 3vw, 24px) 0;
+  background:var(--sv-bg);
+  border-radius:15px;
+}
+.readerSection .modelTabs button { flex:1; border-radius:12px; font-size:14px; font-weight:600 }
+.readerSection .modelTabs button[aria-pressed=true] {
+  background:var(--sv-surface);
+  box-shadow:0 1px 5px #0001;
+  color:var(--sv-pink-deep);
+}
+.readerSection .kd-ig-studio > .sv-field-label { display:none }
+.readerSection .tourDock { flex:0 0 auto; min-width:0; }
+.readerSection .tourDock:empty { display:none; }
+.readerSection .sectionHead, .readerSection h2 {
+  display:flex;
+  align-items:center;
+  gap:10px;
+}
+.readerSection .sectionHead {
+  flex:none;
+  min-height:64px;
+  padding:0 14px;
+  border-bottom:1px solid var(--sv-line);
+  background:var(--sv-surface-elevated);
+}
+.readerSection h2 { margin:0; flex:1; font-size:18px; font-weight:650; line-height:1.35 }
+.readerSection .icon { fill:none; stroke:currentColor; stroke-width:var(--scene-pen,1.75); stroke-linecap:round; stroke-linejoin:round; flex:none }
+.readerSection h2 .icon { color:var(--sv-pink-deep) }
+.readerSection :is(.sectionHead,.sectionScope) button {
+  min-width:42px;
+  min-height:42px;
+  display:grid;
+  place-items:center;
+  color:inherit;
+  background:none;
+  border:0;
+  border-radius:10px;
+  cursor:pointer;
+}
+.readerSection :is(.sectionHead,.sectionScope) button:is(:hover,[aria-pressed=true]) { color:var(--sv-pink-deep); background:var(--sv-pink-light) }
+.readerSection .sectionScope button { padding-inline:16px }
+.readerSection .sectionBody {
+  flex:1;
+  min-height:0;
+  overflow:auto;
+  overscroll-behavior:contain;
+  padding:20px 24px calc(24px + var(--safe-bottom));
+  overflow-wrap:anywhere;
+  scrollbar-gutter:stable;
+}
+.readerSection .sv-settings-embedded > .sv-field {
+  padding:0;
+  border:0;
+  background:none;
+  box-shadow:none;
+  margin-bottom:0;
+}
+.readerSection .sv-field-label .sv-supreme { display:none }
+.readerSection .sv-field-label { font-size:14px }
+.readerSection :is(.sv-inp-row,.sv-btn-row) { flex-wrap:wrap }
+.readerSection .sv-inp-tag { white-space:normal; overflow-wrap:anywhere }
+.readerSection :is(.sv-input,.sv-select,button,textarea) { max-width:100% }
+.readerSection :is(.sv-stack,.sv-inp-row,.sv-data-row) > * { min-width:0 }
+.readerSection :is(button,summary,input,select,textarea):focus-visible { outline:2px solid var(--sv-pink-deep); outline-offset:2px }
+html[data-theme=dark] .readerSection { color-scheme:dark }
+html[data-theme=dark] .readerSection :is(.sv-input,.sv-select,option,textarea) {
+  background-color:var(--sv-bg);
+  color:var(--sv-ink);
+}
+/* 桌面手机预览也在模拟视口内展开。 */
+@media (min-width:691px) {
+  .sv-modal-mask.readerPreview { align-items:flex-end }
+  .readerPreview .readerSection { height:92% }
+  .readerPreview .readerSection { width:100%; max-height:92%; border-radius:20px 20px 0 0 }
+  .readerPreview .sectionBody { padding:16px; scrollbar-gutter:auto }
+}
+@media (max-width:690px) {
+  .sv-modal-mask.readerSectionMask { align-items:flex-end }
+  .readerSection { height:92% }
+  .readerSection { padding-top:0; max-height:min(92dvh,100% - var(--safe-top)); border-radius:20px 20px 0 0 }
+  .readerSection .sectionHead { padding:5px 9px; min-height:56px }
+  .readerSection h2 { font-size:16px; gap:6px }
+  .readerSection .sectionBody { padding:14px 16px calc(20px + var(--safe-bottom)); scrollbar-gutter:auto }
+  .readerSection :is(.sv-input,.sv-select,textarea) { font-size:16px }
+  .readerSection .sv-btn { min-height:36px; white-space:normal; height:auto }
+}
+/* 固定保存栏自己留出底部安全距离，滚动内容不从按钮下方透出。 */
+.readerSection:is([data-section="connections"],[data-section="api"],[data-section="userPersona"],[data-section="quickReplies"]) .sectionBody {
+  padding-bottom:0;
+  scroll-padding-bottom:90px;
+}
+.readerSection[data-section="quickReplies"] .qr-manager:not(:has(.qr-foot)) { padding-bottom:calc(20px + var(--safe-bottom, 0px)) }
+/* 读者看到的仍是同一扇抽屉。遮罩只由来源绘制，编辑器退回时不重建设置。 */
+.reader-mode .sv-modal-mask.readerSectionMask.readerNested,
+.reader-mode:has(.mori-volume.reader-stack) .sv-modal-mask:has(> .sv-modal > .reader-window-head) {
+  background:transparent;
+}
+.reader-mode .readerSectionMask { overflow:hidden }
+.reader-mode .readerSectionMask[inert]:not(.sv-sheet-leave-active) { visibility:hidden }
+@container reader-window (max-width:690px) {
+  .readerSection::before {
+    content:'';
+    width:40px;
+    height:4px;
+    flex:none;
+    border-radius:5px;
+    background:var(--sv-line-strong);
+    margin:8px auto 0;
+  }
+}
+html[data-theme=dark]:has(iframe.mori-volume) .sv-modal-mask { --sv-red:#ffaaa6; color-scheme:dark }
+
+/* 窄屏仍能读完整的上下文说明，并保持正则范围按钮可点。 */
+@media (max-width:380px) {
+  body:has(iframe.mori-volume) .sv-modal-mask :is(.sv-script-meta,.sv-script-meta *, .cache-wm) {
+    min-width:0;
+    max-width:100%;
+    overflow-wrap:anywhere;
+    white-space:normal;
+  }
+  body:has(iframe.mori-volume) .sv-modal-mask :is(.rx-toolbar,.rx-scopes) {
+    display:flex;
+    flex-wrap:wrap;
+    min-width:0;
+    max-width:100%;
+    gap:6px;
+  }
+  body:has(iframe.mori-volume) .sv-modal-mask .rx-scopes .sv-btn {
+    flex:1 1 auto;
+    white-space:normal;
+    min-width:0;
+    height:auto;
+    min-height:36px;
+  }
+}
+
+/* 模型和连接在同一张书页。可用宽度取决于阅读预览，不跟随桌面视口。 */
+.readerConnections { container-type:inline-size; min-width:0 }
+.readerConnections > .sv-stack { gap:12px; min-width:0; overflow:visible }
+.readerConnections .readerListHead { margin:6px 0 0; font-size:15px }
+.readerConnections .sv-note { margin:5px 0 0; font-size:13px; line-height:1.6; color:var(--sv-ink-dim) }
+.readerConnections .sv-conn-card { min-width:0; border-radius:14px; background:var(--sv-surface-elevated) }
+.readerConnections .readerRow, .readerConnections .readerRow label {
+  display:flex; gap:12px; align-items:center; min-width:0;
+}
+.readerConnections .readerRow { padding:12px 14px }
+.readerConnections .readerRow label { flex:1; min-height:44px; cursor:pointer }
+.readerConnections input:is([type=radio],[type=checkbox]) { flex:none; width:17px; height:17px; margin:0; accent-color:var(--sv-pink-deep) }
+.readerConnections .readerRow label > span { min-width:0; font-size:15px; line-height:1.5; overflow-wrap:anywhere }
+.readerConnections .readerRow label > span > span { display:block; color:var(--sv-ink-dim); font-size:13px }
+.readerConnections .readerRow small { margin-left:8px; color:var(--sv-pink-deep); font-size:12px }
+.readerConnections .sv-btn { flex:none; min-height:38px; height:auto; font-size:13px; padding:7px 12px; white-space:normal }
+.readerConnections .kd-conn-body { gap:12px; padding:14px; border-top:1px solid var(--sv-line) }
+.readerConnections .sv-inp-row { display:flex; align-items:center; gap:8px; min-width:0; flex-wrap:wrap }
+.readerConnections .sv-inp-tag { flex-basis:100%; padding:0; text-align:left; font-size:13px; color:var(--sv-ink-dim) }
+.readerConnections .sv-inp-row :is(.sv-input,.sv-select,.sv-mp-wrap) { flex:1 1 160px; min-width:0; width:auto; min-height:40px }
+.readerConnections .kd-conn-adv { min-width:0 }
+.readerConnections .kd-conn-adv-summary { cursor:pointer; gap:6px; min-height:42px; font-size:13px }
+.readerConnections .kd-conn-adv-meta { white-space:normal; text-align:left; overflow-wrap:anywhere }
+.readerConnections .kd-conn-card-foot-right { gap:16px }
+.readerConnections .kd-conn-enable-toggle { gap:6px; min-height:38px; font-size:13px }
+.readerConnections .auxOptions { padding-block:8px; margin:0; width:100%; height:auto; min-width:0 }
+.readerConnections .auxOptions summary { padding:10px 0; cursor:pointer; font-size:14px; font-weight:600 }
+.readerConnections .auxOptions summary span { float:right; color:var(--sv-ink-dim); font-size:13px; font-weight:400 }
+.readerConnections .auxOptions .sv-inp-row { margin-block:12px }
+.readerConnections .readerSave {
+  display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px;
+  padding:12px 0 max(12px, var(--safe-bottom, 0px)); border-top:1px solid var(--sv-line); position:sticky; bottom:0;
+  z-index:5; background:var(--sv-surface); font-size:13px;
+}
+.readerConnections :is(input,textarea,select,summary,button) { scroll-margin-block:16px 110px }
+.readerConnections .readerSave [role=status] { flex:1 1 150px; display:grid; gap:3px; color:var(--sv-pink-deep) }
+.readerConnections .readerSave [role=status]:empty { display:none }
+.readerConnections .readerActions { display:flex; gap:10px; margin-left:auto }
+.readerConnections .readerActions button { min-height:42px; font-size:14px; padding-inline:16px; font-weight:550 }
+.readerConnections .readerActions .primary { font-weight:650 }
+@container (max-width:480px) {
+  .readerConnections .kd-conn-pair { grid-template-columns:minmax(0,1fr) }
+  .readerConnections .readerActions { width:100% }
+  .readerConnections .readerActions button { flex:1; padding-inline:6px }
+  .readerConnections .readerRow, .readerConnections .readerRow label { gap:8px }
+  .readerConnections .readerRow, .readerConnections .kd-conn-body { padding:10px }
+  .readerConnections .sv-inp-row :is(.sv-select,.sv-input,.sv-mp-wrap) { flex-basis:100%; width:100% }
+}

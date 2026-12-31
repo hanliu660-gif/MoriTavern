@@ -159,3 +159,29 @@ fn event_emit_captures_named_json_positional_and_piped_events() {
     assert_eq!(res.events[1].name, "custom_evt");
     assert_eq!(res.events[1].args, vec![json!("林晚&旅人:seed")]);
 }
+
+#[test]
+fn failed_pipeline_discards_writes_and_reports_unknown_executed_command() {
+    let reg = SlashRegistry::new();
+    let mut vars = ScopeVars::new();
+    for script in [
+        "/setvar key=hp 42 | /does-not-exist | /echo no",
+        "/setvar key=hp 42 | /if left=ok right=ok rule=eq {: /does-not-exist :} | /setvar key=hp 3",
+        "/times 2 {: /setvar key=hp 42 | /does-not-exist :} | /getvar hp",
+    ] {
+        assert!(
+            execute_stscript(&reg, script, &mut vars).is_none(),
+            "不能静默成功"
+        );
+        assert_eq!(execute_stscript(&reg, "/getvar hp", &mut vars).unwrap(), "");
+    }
+    assert_eq!(
+        execute_stscript(
+            &reg,
+            "/if left=ok right=no rule=eq {: /does-not-exist :} | /echo normal",
+            &mut vars
+        )
+        .unwrap(),
+        "normal"
+    );
+}

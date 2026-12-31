@@ -1,17 +1,19 @@
-// 原子文件写入:先写同目录临时文件,再原子替换目标文件,进程中断/崩溃也不会在
-// 目标留下半截内容。JSON sidecar(settings.json / tool_permissions.json /
-// prompt_floors.json / audio.json / agent_flows.json 等)统一走这里(N3)。
-//
-// 替换语义(实现移植自 tools/permissions.rs 的成熟先例):
-//   Windows 用 ReplaceFileW——std::fs::rename 在目标已存在时会失败,
-//     ReplaceFileW 才能原子替换;目标不存在(首次写入)时退化为 rename(同目录原子)。
-//   其他平台用 std::fs::rename(POSIX 同目录 rename 原子)。
-// 临时文件与目标同目录(保证同卷,替换才原子),文件名带 uuid,
-// 并发写同一目标时各自的临时文件互不覆盖;替换失败会尽力清理临时文件。
+// 在目标目录创建独立临时文件，内容写完并同步后再替换。失败时只清理本次创建的文件。
+use std::io::Write;
 use std::path::Path;
 
-/// 把 contents 原子写入 path;父目录不存在时先创建。
-/// 失败返回 io 错误:目标文件保持旧内容(或不存在),不会残留半截文件。
+/// 仅创建最后一级目录。调用方负责判断已存在时能否复用。
+pub fn create_private_dir(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new().mode(0o700).create(path)
+    }
+    #[cfg(not(unix))]
+    std::fs::create_dir(path)
+}
+
+/// 原子写入资料文件。父目录不存在时先创建。
 pub fn write_atomic(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
@@ -21,8 +23,18 @@ pub fn write_atomic(path: &Path, contents: &[u8]) -> std::io::Result<()> {
         .and_then(|name| name.to_str())
         .unwrap_or("atomic-write");
     let temp_path = path.with_file_name(format!(".{file_name}.{}.tmp", uuid::Uuid::new_v4()));
-    std::fs::write(&temp_path, contents)?;
-    if let Err(error) = replace_file(&temp_path, path) {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&temp_path)?;
+    let result = file.write_all(contents).and_then(|_| file.sync_all());
+    // Windows 替换或清理前先释放文件句柄。
+    drop(file);
+    if let Err(error) = result.and_then(|_| replace_file(&temp_path, path)) {
         let _ = std::fs::remove_file(&temp_path);
         return Err(error);
     }
@@ -39,7 +51,7 @@ fn replace_file(temp_path: &Path, path: &Path) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use std::ptr;
 
-    #[link(name = "Kernel32")]
+    #[link(name = "kernel32")]
     extern "system" {
         fn ReplaceFileW(
             replaced_file_name: *const u16,
@@ -100,6 +112,26 @@ mod tests {
     }
 
     #[test]
+    fn private_dirs_are_exclusive_and_do_not_create_ancestors() {
+        let base = temp_dir("private-dir");
+        let parent = base.join("资料");
+        assert!(create_private_dir(&parent.join("插件")).is_err());
+        create_private_dir(&parent).unwrap();
+        assert_eq!(
+            create_private_dir(&parent).unwrap_err().kind(),
+            std::io::ErrorKind::AlreadyExists
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&parent).unwrap().permissions().mode() & 0o077,
+                0
+            );
+        }
+    }
+
+    #[test]
     fn write_new_file_creates_parent_and_content() {
         let dir = temp_dir("new");
         let target = dir.join("nested").join("data.json");
@@ -107,6 +139,21 @@ mod tests {
         assert_eq!(std::fs::read(&target).unwrap(), br#"{"a":1}"#);
         assert_no_temp_residue(&dir.join("nested"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sidecar_is_private_after_create_and_replace() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp_dir("private");
+        let target = dir.join("settings.json");
+        for content in [b"one", b"two"] {
+            write_atomic(&target, content).unwrap();
+            assert_eq!(
+                std::fs::metadata(&target).unwrap().permissions().mode() & 0o077,
+                0
+            );
+        }
     }
 
     #[test]

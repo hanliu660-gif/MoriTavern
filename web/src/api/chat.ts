@@ -16,6 +16,7 @@ export interface ChatAttachment {
 
 /** 零密钥出站发包钩子覆写载荷（由隔离沙箱运行 CHAT_COMPLETION_PROMPT_READY + 虚拟 window.fetch 产出） */
 export interface OutboundOverridePayload {
+  source_revision: string;
   messages: Array<{ role: string; content: unknown }>;
   temperature?: number;
   top_p?: number;
@@ -27,6 +28,7 @@ export interface OutboundOverridePayload {
 
 /** POST /api/chat/prepare-outbound 返回的只读零密钥出站消息快照 */
 export interface PreparedOutboundResponse {
+  source_revision: string;
   ok: boolean;
   model: string;
   chat_completion_source: string;
@@ -242,4 +244,19 @@ export function streamChat(
     }
   })();
   return { controller, accepted };
+}
+
+/** 只允许在当前会话对本次酒馆工具写操作作出决定。 */
+export async function resolveToolAuthorization(
+  tool: string,
+  decision: 'once' | 'deny',
+  sessionId: string,
+  runId: string,
+  callId: string,
+): Promise<void> {
+  await request('/chat/tool-confirm', {
+    method: 'POST',
+    body: JSON.stringify({ session_id: sessionId, tool, scope: decision, run_id: runId, call_id: callId }),
+    signal: AbortSignal.timeout(10000),
+  });
 }

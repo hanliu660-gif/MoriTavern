@@ -45,6 +45,9 @@ pub struct GenerateRawBody {
     /// 为 true 时返回 SSE (`text/event-stream`)：`{"delta":"..."}` 与终态 `{"done":true,"text":"..."}`
     #[serde(default)]
     pub should_stream: bool,
+    /// 插件和工作台按次确认。禁止截断后自动扩大预算再次调用。
+    #[serde(default)]
+    pub single_request: bool,
     /// 可选会话 id（在 `ordered_prompts` 引用 `chat_history` 且 `messages` 为空时读取）
     #[serde(default)]
     pub session_id: Option<String>,
@@ -657,20 +660,27 @@ pub async fn generate_raw(
             tool_choice: crate::models::types::ToolChoice::None,
             connection_id: None,
             parallel_tool_calls: None,
-            step_budget: None,
-            semantic_guard: None,
             response_format: None,
-            focused_action: false,
             reasoning_effort: None,
         }
     };
     let mut budget = generate_raw_budget(body.max_tokens, params.max_tokens);
     let connector = state.engine.connector.read().await.clone();
 
+    let single_request = body.single_request;
+    let connector = if single_request {
+        match connector.into_single_request() {
+            Ok(conn) => conn,
+            Err(_) => return upstream("无法准备单次生成请求"),
+        }
+    } else {
+        connector
+    };
+
     if body.should_stream {
         let mut attempt = params;
         attempt.max_tokens = budget;
-        let (_cancel_tx, abort_rx) = tokio::sync::watch::channel(false);
+        let (cancel_tx, abort_rx) = tokio::sync::watch::channel(false);
         let (chunk_tx, mut chunk_rx) = tokio::sync::mpsc::unbounded_channel::<LlmStreamChunk>();
         let stream_task = tokio::spawn(async move {
             connector
@@ -678,6 +688,8 @@ pub async fn generate_raw(
                 .await
         });
         let stream = async_stream::stream! {
+            // 发送端必须活到响应流结束，浏览器关闭流时再通知正在等待的连接器。
+            let _cancel_on_drop = cancel_tx;
             let mut full_text = String::new();
             while let Some(chunk) = chunk_rx.recv().await {
                 if let LlmStreamChunk::Token(delta) = chunk {
@@ -689,6 +701,10 @@ pub async fn generate_raw(
                 }
             }
             let final_payload = match stream_task.await {
+                Ok(Ok(())) if single_request && full_text.trim().is_empty() => json!({
+                    "done": true, "text": "", "injected": injected,
+                    "error": "模型未返回正文，请检查调用记录后再决定是否重试。",
+                }),
                 Ok(Ok(())) => json!({
                     "done": true,
                     "text": full_text,
@@ -753,6 +769,18 @@ pub async fn generate_raw(
             LlmStreamChunk::Finish { reason } => Some(reason.clone()),
             _ => None,
         });
+        if single_request {
+            if text.trim().is_empty() {
+                return upstream("模型未返回正文，请检查调用记录后再决定是否重试。");
+            }
+            return Json(json!({
+                "ok": true,
+                "text": text,
+                "truncated": finish.as_deref() == Some("length"),
+                "injected": injected
+            }))
+            .into_response();
+        }
         match generate_raw_heal_budget(finish.as_deref(), budget, heal_rounds) {
             Some(next) => {
                 tracing::warn!(

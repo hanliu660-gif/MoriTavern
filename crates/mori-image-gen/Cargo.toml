@@ -3,7 +3,7 @@ name = "mori-image-gen"
 version = "0.4.5+st.1"
 edition = "2021"
 description = "MoriTavern 生图引擎协议层(NovelAI V4.5 / ComfyUI / SD WebUI / OpenAI / Gemini / 导演提词独立编译单元)"
-license = "MIT"
+license-file = "../../LICENSE"
 
 [dependencies]
 mori-core = { path = "../mori-core" }

@@ -1,8 +1,6 @@
 // 工具注册表(与 Node 版 tools/registry.ts 对齐)
-// 执行器为 async(sleep/agentgo/search 等工具需要异步能力),签名:
 //   Fn(Value, ToolContext) -> BoxFuture<Result<String, String>>
 use crate::models::types::{ToolContext, ToolDefinition};
-use crate::tools::action_class::ToolOrigin;
 use crate::tools::permissions::{PermissionDecision, ToolPermissionManager};
 pub use crate::tools::tool_meta::render_kind_for;
 use crate::tools::tool_meta::tool_when;
@@ -11,14 +9,12 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-/// 工具执行超时(防止 sleep/插件/网络工具无限阻塞;超时按失败回填模型)
 const DEFAULT_TOOL_TIMEOUT: Duration = Duration::from_secs(30);
 /// 工具结果最大字节数(超出截断,避免超长输出撑爆上下文与前端渲染)
 const MAX_TOOL_OUTPUT_BYTES: usize = 64 * 1024;
 
 /// 工具执行器类型别名**已下沉到 L1**（`crate::models::types::ToolExecutor`，2026-09-14）。
 ///
-/// 理由：`plugins/`（L3）与 `mcp/`（L3）都需要**构造**执行器，若类型留在本模块（L2），
 /// 两者都会构成 `L3→L2` 越代依赖。此处仅重导出，服务 `tools/` 内部既有 `use`。
 pub use crate::models::types::ToolExecutor;
 
@@ -27,11 +23,7 @@ pub struct RegisteredTool {
     pub definition: ToolDefinition,
     pub execute: ToolExecutor,
     /// 该工具的执行超时;None = 跟随注册表 tool_timeout(默认 30s,测试可缩短)。
-    /// MCP 等慢外部工具经 register_with_timeout 显式放宽(批次 6.2)。
     pub timeout: Option<Duration>,
-    /// 工具来源(内置/插件/MCP):三档授权模式据此判定路径区域可信度
-    /// (内置文件工具受角色文件区沙箱约束,外部工具的参数对引擎不透明)。
-    pub origin: ToolOrigin,
 }
 
 /// 工具执行的完整结果(批 D-1):`output` 为工具业务输出(逐字节原形状,不变);
@@ -52,14 +44,12 @@ pub struct ToolRegistry {
     tool_timeout: Duration,
     /// 回退快照服务(批次 6.1「undo」):由 app_state 在工具注册后经 set_undo 注入
     /// (OnceLock:UndoService 依赖的 Db/SessionService 早于注册表存在,但装配顺序
-    /// 上注册表先构造,故后注;与 ToolDeps.engine/tasks 的 OnceLock 后注同范式)。
     /// 未注入(单元测试 ToolRegistry::new())时写工具不产快照,行为与旧版一致。
     undo: std::sync::OnceLock<Arc<crate::services::undo_service::UndoService>>,
     /// 工具定义快照缓存(2026-09-14 性能):`list_definitions` 此前每次调用都在锁内
     /// 全量 clone 每个工具定义再排序。该函数在请求热路径上(agent 模式每请求一次、
     /// custom 模式每 step 一次、任务策略每次 compile 一次),工具多时是无谓的重复开销。
     /// 改为「按需构建 + 写路径失效」:注册/注销时置 None,下次读取重建一次。
-    /// 失效点只有 register_external 与 unregister 两处,覆盖插件加载与 MCP 动态注册。
     definitions_cache: Mutex<Option<Arc<Vec<ToolDefinition>>>>,
 }
 
@@ -98,7 +88,6 @@ impl ToolRegistry {
         self.register_with_timeout(definition, execute, None);
     }
 
-    /// 带自定义执行超时的注册(批次 6.2 MCP 外部工具用,如 120s);
     /// timeout=None 与 register 完全一致(跟随注册表 tool_timeout,生产 30s),
     /// 既有调用方行为零变化。
     pub fn register_with_timeout(
@@ -107,18 +96,6 @@ impl ToolRegistry {
         execute: ToolExecutor,
         timeout: Option<Duration>,
     ) {
-        self.register_external(definition, execute, timeout, ToolOrigin::Builtin);
-    }
-
-    /// 带来源标记的注册:插件与 MCP 工具须经此登记 origin,
-    /// 否则三档授权模式会把外部工具误当作受沙箱约束的内置工具。
-    pub fn register_external(
-        &self,
-        definition: ToolDefinition,
-        execute: ToolExecutor,
-        timeout: Option<Duration>,
-        origin: ToolOrigin,
-    ) {
         let mut g = self.tools.lock().unwrap_or_else(|e| e.into_inner());
         g.insert(
             definition.name.clone(),
@@ -126,7 +103,6 @@ impl ToolRegistry {
                 definition,
                 execute,
                 timeout,
-                origin,
             },
         );
         drop(g);
@@ -134,65 +110,12 @@ impl ToolRegistry {
     }
 
     /// 失效工具定义快照(2026-09-14)。**所有写路径必须调用**——漏调会导致
-    /// 新注册的工具(插件/MCP)不下发给模型。当前写路径只有 register_external 与 unregister。
     fn invalidate_definitions_cache(&self) {
         *self
             .definitions_cache
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = None;
     }
-
-    /// 工具来源;未注册返回 None。裁决时用于区分沙箱内外的路径可信度。
-    pub fn origin_of(&self, name: &str) -> Option<ToolOrigin> {
-        self.tools
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(name)
-            .map(|t| t.origin)
-    }
-
-    /// 是否内置工具(受角色文件区沙箱约束)
-    pub fn is_builtin(&self, name: &str) -> bool {
-        self.origin_of(name) == Some(ToolOrigin::Builtin)
-    }
-
-    /// 按来源列出全部工具名(排序,确定性)。
-    /// 供插件 `sync_plugins` 做「注册表 ↔ 新集合」差集(R2 增删同步)与 MCP 注销台账核对;
-    /// 只读,不触碰定义快照缓存。
-    pub fn names_by_origin(&self, origin: ToolOrigin) -> Vec<String> {
-        let mut names: Vec<String> = self
-            .tools
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .values()
-            .filter(|t| t.origin == origin)
-            .map(|t| t.definition.name.clone())
-            .collect();
-        names.sort();
-        names
-    }
-}
-
-/// 实现 L1 的 [`crate::models::types::ToolRegistrar`] 窄接口：让 L3（`mcp/`）能经
-/// `&dyn ToolRegistrar` 注册工具，而**不必** `use crate::tools::...`（否则构成 L3→L2
-/// 越代依赖）。方法体直接委托到本结构体的同名固有方法，行为零变化。
-impl crate::models::types::ToolRegistrar for ToolRegistry {
-    fn register_external(
-        &self,
-        definition: ToolDefinition,
-        execute: ToolExecutor,
-        timeout: Option<Duration>,
-        origin: ToolOrigin,
-    ) {
-        ToolRegistry::register_external(self, definition, execute, timeout, origin);
-    }
-
-    fn unregister(&self, name: &str) {
-        ToolRegistry::unregister(self, name);
-    }
-}
-
-impl ToolRegistry {
     pub fn unregister(&self, name: &str) {
         self.tools
             .lock()
@@ -244,7 +167,6 @@ impl ToolRegistry {
 
     /// 生成给模型看的工具使用指南(自然语言清单:名称 + 一句话功能 + 何时调用)。
     /// 与 list_definitions() 同源(始终与实际注册工具同步),供 agent 系统提示词动态注入;
-    /// 调用时机对内置工具用静态映射,未知名(脚本插件工具)回退其 description。
     pub fn tool_guidance(&self) -> String {
         self.tool_guidance_for(&self.list_definitions())
     }
@@ -262,7 +184,6 @@ impl ToolRegistry {
         for d in &defs {
             let when = tool_when(&d.name);
             if when.is_empty() {
-                // 未知工具(脚本插件):无内置「何时调用」映射,仅列名称与功能描述
                 out.push_str(&format!("\n- {}:{}", d.name, d.description.trim()));
             } else {
                 out.push_str(&format!(
@@ -277,20 +198,19 @@ impl ToolRegistry {
     }
 
     /// 最终执行边界:查工具 → 权限裁决 → JSON.parse 参数 → 调用(async,带超时)。
-    /// 所有调用方都必须经过这里，避免 executor 或插件路径绕过授权。
     pub async fn execute(
         &self,
         name: &str,
         args_json: &str,
         ctx: ToolContext,
     ) -> Result<String, String> {
-        let tool = self
-            .get(name)
-            .ok_or_else(|| format!("未注册的工具:{name}。请先用 todo 工具查看可用能力,或改用已注册的工具名(区分大小写)"))?;
+        let tool = self.get(name).ok_or_else(|| {
+            format!("未注册的工具:{name}。请改用当前列出的酒馆工具名(区分大小写)")
+        })?;
         let decision = self.permissions.decide(name, &ctx);
         if !decision.allowed {
             return Err(format!(
-                "工具 \"{name}\" 未执行:{}。下一步:在授权弹窗中允许,或改用无需授权的只读工具(如 read/todo)",
+                "工具 \"{name}\" 未执行:{}。下一步:在授权弹窗中允许,或改用无需授权的只读工具(如 read)",
                 decision.reason
             ));
         }
@@ -333,9 +253,9 @@ impl ToolRegistry {
                 decision.reason
             ));
         }
-        let tool = self
-            .get(name)
-            .ok_or_else(|| format!("未注册的工具:{name}。请先用 todo 工具查看可用能力,或改用已注册的工具名(区分大小写)"))?;
+        let tool = self.get(name).ok_or_else(|| {
+            format!("未注册的工具:{name}。请改用当前列出的酒馆工具名(区分大小写)")
+        })?;
         self.run_tool(tool, args_json, ctx, identity).await
     }
 
@@ -371,7 +291,6 @@ impl ToolRegistry {
             None => None,
         };
         let fut = (tool.execute)(args, ctx);
-        // 单工具自定义超时(MCP 等慢外部工具)优先,否则跟随注册表档(生产 30s)
         let timeout = tool.timeout.unwrap_or(self.tool_timeout);
         let output = match tokio::time::timeout(timeout, fut).await {
             Ok(Ok(s)) => s,
@@ -386,7 +305,7 @@ impl ToolRegistry {
                     s.discard();
                 }
                 return Err(format!(
-                    "工具 \"{name}\" 执行超时({}s)。下一步:缩小参数范围(如减少读取量)后重试,或改用 agentgo 后台执行",
+                    "工具 \"{name}\" 执行超时({}s)。下一步:缩小参数范围(如减少读取量)后重试",
                     timeout.as_secs()
                 ));
             }

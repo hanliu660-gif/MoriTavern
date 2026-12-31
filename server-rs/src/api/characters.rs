@@ -38,9 +38,9 @@ pub async fn list(State(state): State<Arc<AppState>>) -> Response {
     let svc = state.characters.clone();
     // 阻塞任务失败(线程池 JoinError 等)返回 500,不 expect panic——
     // panic 会杀掉连接,前端只能看到「网络错误」,列表永远空白且无任何可读原因
-    match state.db_call(move || svc.list()).await {
-        Ok(chars) => Json(json!({ "characters": chars })).into_response(),
-        Err(e) => db_err(&e),
+    match state.db_call(move || svc.try_list()).await {
+        Ok(Ok(chars)) => Json(json!({ "characters": chars })).into_response(),
+        Ok(Err(e)) | Err(e) => db_err(&e),
     }
 }
 
@@ -51,8 +51,8 @@ pub async fn bookshelf(State(state): State<Arc<AppState>>) -> Response {
         .db_call(move || crate::services::branch_meta_service::compute_bookshelf_stats(&db))
         .await
     {
-        Ok(stats) => Json(json!({ "ok": true, "stats": stats })).into_response(),
-        Err(e) => db_err(&e),
+        Ok(Ok(stats)) => Json(json!({ "ok": true, "stats": stats })).into_response(),
+        Ok(Err(e)) | Err(e) => db_err(&e),
     }
 }
 
@@ -241,11 +241,19 @@ fn find_subsequence(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 }
 
 pub async fn get(State(state): State<Arc<AppState>>, Path(id): Path<String>) -> Response {
+    #[derive(serde::Serialize)]
+    struct Detail {
+        #[serde(flatten)]
+        character: crate::models::types::CharacterRecord,
+        script_authorization_generation: String,
+    }
     let svc = state.characters.clone();
-    let found = state.db_call(move || svc.get(&id)).await;
+    let found = state
+        .db_call(move || svc.get_with_script_generation(&id))
+        .await;
     match found {
-        Err(e) => db_err(&e),
-        Ok(Some(mut c)) => {
+        Err(e) | Ok(Err(e)) => db_err(&e),
+        Ok(Ok(Some((mut c, script_authorization_generation)))) => {
             // 角色卡内嵌插件检测(酒馆助手等):基于 data_raw 的 character_book
             if let Some(raw) = c.data_raw.as_ref() {
                 let plugins = crate::parsing::assistant::detect_card_plugins(raw);
@@ -255,9 +263,13 @@ pub async fn get(State(state): State<Arc<AppState>>, Path(id): Path<String>) -> 
                     Some(plugins)
                 };
             }
-            Json(c).into_response()
+            Json(Detail {
+                character: c,
+                script_authorization_generation,
+            })
+            .into_response()
         }
-        Ok(None) => err_status("角色卡不存在", StatusCode::NOT_FOUND),
+        Ok(Ok(None)) => err_status("角色卡不存在", StatusCode::NOT_FOUND),
     }
 }
 
@@ -518,10 +530,7 @@ pub async fn extract_single(
         tool_choice: crate::models::types::ToolChoice::None,
         connection_id: None,
         parallel_tool_calls: None,
-        step_budget: None,
-        semantic_guard: None,
         response_format: None,
-        focused_action: false,
         reasoning_effort: None,
     };
     let chunks = match conn.generate(&msgs, params, abort_rx).await {

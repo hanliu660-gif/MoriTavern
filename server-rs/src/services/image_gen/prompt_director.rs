@@ -260,31 +260,17 @@ pub async fn extract_character_dna(
         user.push_str("Extract visual DNA from the attached portrait.");
     }
 
-    let raw = if let Some(img) = avatar_ref {
-        match call_connector_with_images(
-            connector,
-            sys,
-            &user,
-            vec![img],
-            0.25,
-            1800,
-            cancel.clone(),
-        )
-        .await
-        {
-            Ok(text) => text,
-            Err(vision_err) => {
-                // 不锁死：若当前副 API 模型不支持视觉多模态输入，自动回退纯文本提炼
-                tracing::warn!(
-                    error = %vision_err,
-                    "图文双读提炼 DNA 失败，自动回退纯文本提炼"
-                );
-                call_connector_text(connector, sys, &user, 0.25, 1800, cancel).await?
-            }
-        }
-    } else {
-        call_connector_text(connector, sys, &user, 0.25, 1800, cancel).await?
-    };
+    // 图文请求可能已经计费。失败后不能再以纯文本自动提交同一角色。
+    let raw = call_connector_with_images(
+        connector,
+        sys,
+        &user,
+        avatar_ref.into_iter().collect(),
+        0.25,
+        1800,
+        cancel,
+    )
+    .await?;
     #[derive(Deserialize)]
     struct DnaDraft {
         #[serde(default)]
@@ -747,16 +733,16 @@ async fn call_connector_with_images(
         tool_choice: crate::models::types::ToolChoice::None,
         connection_id: None,
         parallel_tool_calls: None,
-        step_budget: None,
-        semantic_guard: None,
         response_format: Some(crate::models::types::ResponseFormat::Json),
-        focused_action: false,
         reasoning_effort: None,
     };
     let chunks = connector
+        .clone()
+        .into_single_request()
+        .map_err(|_| "无法准备辅助模型请求")?
         .generate(&messages, params, cancel)
         .await
-        .map_err(|e| format!("副 API 调用失败: {e}"))?;
+        .map_err(|_| "辅助模型调用失败，请检查连接、模型能力和调用记录。如需重试，请重新确认。")?;
 
     let mut out = String::new();
     for chunk in chunks {

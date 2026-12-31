@@ -6,11 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 fn make_temp_stage_dir(prefix: &str, fallback_parent: Option<&Path>) -> Result<PathBuf, String> {
-    let ts = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let leaf = format!("mori-kedai-{prefix}-{}-{ts}", std::process::id());
+    let leaf = format!("mori-kedai-{prefix}-{}", uuid::Uuid::new_v4());
     let primary = std::env::temp_dir().join(&leaf);
     match fs::create_dir_all(&primary) {
         Ok(()) => Ok(primary),
@@ -36,7 +32,9 @@ fn same_canonical_dir(a: &Path, b: &Path) -> bool {
 
 /// 探测本机原生 Kedai 安装目录（跳过当前 MoriTavern 自身的数据目录）
 pub fn detect_local_kedai_installs(current_data_dir: &Path) -> Vec<DetectedKedaiInstall> {
-    let mut candidates: Vec<(String, PathBuf)> = Vec::new();
+    let candidates: Vec<(String, PathBuf)> = Vec::new();
+    #[cfg(any(windows, target_os = "android"))]
+    let mut candidates = candidates;
 
     #[cfg(windows)]
     {
@@ -173,16 +171,13 @@ pub fn open_local_kedai_source(
     let src_db = data_dir.join("kedai.db");
     let stage = make_temp_stage_dir("local", Some(current_data_dir))?;
     let staged_db = stage.join("kedai.db");
-    fs::copy(&src_db, &staged_db).map_err(|e| format!("读取源 kedai.db 失败: {e}"))?;
-    // 同步拷贝同级 WAL / SHM，保证捕获未 checkpoint 的最新累计数据与消息
-    for suffix in ["-wal", "-shm"] {
-        let side = data_dir.join(format!("kedai.db{suffix}"));
-        if side.is_file() {
-            let _ = fs::copy(&side, stage.join(format!("kedai.db{suffix}")));
-        }
+    // 不能分三次读取运行中的数据库、WAL 和 SHM，否则可能来自不同提交。
+    if let Err(error) = crate::migration::snapshot_database(&src_db, &staged_db)
+        .and_then(|()| verify_sqlite_file(&staged_db))
+    {
+        let _ = fs::remove_dir_all(&stage);
+        return Err(error);
     }
-    // 验证确实是合法 SQLite 库
-    verify_sqlite_file(&staged_db)?;
 
     Ok(StagedKedaiSource {
         label: data_dir.to_string_lossy().to_string(),
@@ -309,9 +304,15 @@ pub fn open_uploaded_kedai_source(
     })
 }
 
-fn verify_sqlite_file(path: &Path) -> Result<(), String> {
+pub(super) fn verify_sqlite_file(path: &Path) -> Result<(), String> {
     let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(|e| format!("无法打开源 SQLite 数据库: {e}"))?;
+    let version: i32 = conn
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .map_err(|e| format!("无法读取源库版本: {e}"))?;
+    if version > crate::models::db::SCHEMA_VERSION {
+        return Err("来源资料库由更新版本写入，请升级 MoriTavern 后再导入。".into());
+    }
     let has_core_table: i64 = conn
         .query_row(
             "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('characters', 'sessions', 'messages', 'global_usage')",
@@ -425,8 +426,6 @@ pub fn scan_kedai_source(source: &StagedKedaiSource) -> Result<KedaiScanReport, 
         messages: count_table(&conn, "messages"),
         world_books: count_table(&conn, "world_books"),
         memory_entries: count_table(&conn, "memory_entries"),
-        skills: count_table(&conn, "skills"),
-        tasks: count_table(&conn, "tasks"),
         quick_replies: count_table(&conn, "quick_replies"),
         user_scripts: count_table(&conn, "user_scripts"),
         global_prompt_tokens: gp,
@@ -434,8 +433,6 @@ pub fn scan_kedai_source(source: &StagedKedaiSource) -> Result<KedaiScanReport, 
         global_total_tokens: gt,
         session_usage_rows: count_table(&conn, "session_usage"),
         session_usage_total_tokens: sum_column(&conn, "session_usage", "total_tokens"),
-        task_usage_rows: count_table(&conn, "task_usage"),
-        task_usage_total_tokens: sum_column(&conn, "task_usage", "total_tokens"),
         llm_requests_count: count_table(&conn, "llm_requests"),
         has_settings_json: has_settings,
         config_files,

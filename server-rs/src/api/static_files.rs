@@ -6,7 +6,7 @@ use axum::extract::{Path, State};
 use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde_json::json;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 pub(crate) async fn bootstrap(State(state): State<Arc<AppState>>) -> Response {
     Response::builder()
@@ -85,34 +85,57 @@ pub(crate) async fn image_file(
 /// 动态注入 `<script>` 走的是 script-src,不需要 'unsafe-eval'。
 /// 离线前端运行时（内联注入 /sandbox.html、/resource-frame.html 与 /render-frame.html，
 /// 对齐酒馆原生全局环境：真实 jQuery 3.7.1 + Lodash 4.17.21 + Vue 3 + js-yaml/YAML，零外网依赖且不放宽 CSP）。
-const VENDOR_JQUERY_JS: &str = include_str!("vendor_jquery.min.js");
-const VENDOR_LODASH_JS: &str = include_str!("vendor_lodash.min.js");
-const VENDOR_VUE_JS: &str = include_str!("vendor_vue.global.prod.js");
-const VENDOR_YAML_JS: &str = include_str!("vendor_yaml.min.js");
+struct FrameText {
+    len: usize,
+    data: &'static [u8],
+}
 
-fn inject_vendor_vue(template: &str) -> String {
-    let tag = format!(
-        "<script>globalThis.__VUE_PROD_DEVTOOLS__=false;globalThis.__VUE_OPTIONS_API__=true;globalThis.__VUE_PROD_HYDRATION_MISMATCH_DETAILS__=false;</script>\n\
-         <script>{VENDOR_JQUERY_JS}</script>\n\
-         <script>{VENDOR_LODASH_JS}\nif(window._&&!window.lodash)window.lodash=window._;</script>\n\
-         <script>{VENDOR_VUE_JS}</script>\n\
-         <script>{VENDOR_YAML_JS}\nif(window.jsyaml&&!window.YAML){{var __kdYaml=window.jsyaml;window.YAML={{parse:function(s,opts){{return __kdYaml.load(s,opts);}},stringify:function(v,opts){{return __kdYaml.dump(v,opts);}},load:__kdYaml.load,dump:__kdYaml.dump,loadAll:__kdYaml.loadAll,parseDocument:function(s,opts){{return {{toJS:function(){{return __kdYaml.load(s,opts);}},toJSON:function(){{return __kdYaml.load(s,opts);}}}};}}}};}}</script>\n\
-         <script>"
-    );
-    if let Some(pos) = template.find("<script>") {
-        let mut out = String::with_capacity(template.len() + tag.len() + 32);
-        out.push_str(&template[..pos]);
-        out.push_str(&tag);
-        out.push_str(&template[pos + "<script>".len()..]);
-        out
-    } else {
-        template.to_string()
+impl FrameText {
+    fn read(&self) -> Option<String> {
+        String::from_utf8(mori_embed::unpack(self.data, self.len)?).ok()
     }
 }
 
-pub(crate) async fn sandbox_document() -> Response {
-    const HTML: &str = include_str!("sandbox_template.html");
-    let body = inject_vendor_vue(HTML);
+include!(concat!(env!("OUT_DIR"), "/frames.rs"));
+
+// 三类宿主共用同一段离线脚本。首次打开时组装一次，避免每个请求都复制两次运行时。
+fn vendor_tag() -> Option<&'static str> {
+    static TAG: OnceLock<Option<String>> = OnceLock::new();
+    TAG.get_or_init(|| {
+        let jquery = JQUERY.read()?;
+        let lodash = LODASH.read()?;
+        let vue = VUE.read()?;
+        let yaml = YAML.read()?;
+        Some(format!(
+        "<script>globalThis.__VUE_PROD_DEVTOOLS__=false;globalThis.__VUE_OPTIONS_API__=true;globalThis.__VUE_PROD_HYDRATION_MISMATCH_DETAILS__=false;</script>\n\
+         <script>{jquery}</script>\n\
+         <script>{lodash}\nif(window._&&!window.lodash)window.lodash=window._;</script>\n\
+         <script>{vue}</script>\n\
+         <script>{yaml}\nif(window.jsyaml&&!window.YAML){{var __kdYaml=window.jsyaml;window.YAML={{parse:function(s,opts){{return __kdYaml.load(s,opts);}},stringify:function(v,opts){{return __kdYaml.dump(v,opts);}},load:__kdYaml.load,dump:__kdYaml.dump,loadAll:__kdYaml.loadAll,parseDocument:function(s,opts){{return {{toJS:function(){{return __kdYaml.load(s,opts);}},toJSON:function(){{return __kdYaml.load(s,opts);}}}};}}}};}}</script>\n\
+         <script>"
+    ))
+    })
+    .as_deref()
+}
+
+fn inject_vendor_vue(template: &str) -> Option<String> {
+    if let Some(pos) = template.find("<script>") {
+        let tag = vendor_tag()?;
+        let mut out = String::with_capacity(template.len() + tag.len());
+        out.push_str(&template[..pos]);
+        out.push_str(tag);
+        out.push_str(&template[pos + "<script>".len()..]);
+        Some(out)
+    } else {
+        Some(template.to_string())
+    }
+}
+
+// 只缓存被使用的原始模板。完整文档按请求组装，避免常驻三份相同运行时。
+fn frame_response(template: Option<&str>) -> Response {
+    let Some(body) = template.and_then(inject_vendor_vue) else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
@@ -122,6 +145,11 @@ pub(crate) async fn sandbox_document() -> Response {
         )
         .body(axum::body::Body::from(body))
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+pub(crate) async fn sandbox_document() -> Response {
+    static TEMPLATE: OnceLock<Option<String>> = OnceLock::new();
+    frame_response(TEMPLATE.get_or_init(|| SANDBOX.read()).as_deref())
 }
 
 /// GET /resource-frame.html — 角色卡远程资源界面宿主文档。
@@ -133,17 +161,8 @@ pub(crate) async fn sandbox_document() -> Response {
 /// DOM/localStorage/token。宿主经后端代理抓取作者页面 HTML 后 postMessage 投递,
 /// 本页用 DOM 重建(appendChild)触发脚本执行(document.write 会丢失 module script)。
 pub(crate) async fn resource_frame_document() -> Response {
-    const HTML: &str = include_str!("resource_frame_template.html");
-    let body = inject_vendor_vue(HTML);
-    Response::builder()
-        .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
-        .header(
-            header::CACHE_CONTROL,
-            "no-store, no-cache, must-revalidate, max-age=0",
-        )
-        .body(axum::body::Body::from(body))
-        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+    static TEMPLATE: OnceLock<Option<String>> = OnceLock::new();
+    frame_response(TEMPLATE.get_or_init(|| RESOURCE.read()).as_deref())
 }
 
 /// GET /render-frame.html — 消息渲染面板宿主文档(TH-render 等价物)。
@@ -154,17 +173,8 @@ pub(crate) async fn resource_frame_document() -> Response {
 /// 无 same-origin 的沙箱 iframe 里,断掉一切网络出口,与宿主完全隔离;面板内
 /// parent.postMessage 上报高度(kd-panel-resize)与事件(kd-panel-event)。
 pub(crate) async fn render_frame_document() -> Response {
-    const HTML: &str = include_str!("render_frame_template.html");
-    let body = inject_vendor_vue(HTML);
-    Response::builder()
-        .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
-        .header(
-            header::CACHE_CONTROL,
-            "no-store, no-cache, must-revalidate, max-age=0",
-        )
-        .body(axum::body::Body::from(body))
-        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+    static TEMPLATE: OnceLock<Option<String>> = OnceLock::new();
+    frame_response(TEMPLATE.get_or_init(|| RENDER.read()).as_deref())
 }
 
 /// SPA 回退:先匹配实际静态文件,未命中时 GET 非 /api/ 返回 index.html;否则 404 {"error":"Not Found"}
@@ -225,11 +235,28 @@ pub(crate) async fn spa_fallback(
     err_with_code(ErrorCode::NotFound, "Not Found", StatusCode::NOT_FOUND)
 }
 
+mod library_index;
+use library_index::library_index;
+
+async fn read_file_or_embedded(state: &AppState, rel: &str) -> Option<Vec<u8>> {
+    let bytes = read_static_asset(state, rel).await?;
+    if rel == "index.html" {
+        #[cfg(target_os = "linux")]
+        let bytes = library_index::with_illustrations(
+            state.config.web_dist.as_deref(),
+            &state.config.data_dir,
+            bytes,
+        );
+        return library_index(&state.config.data_dir, bytes);
+    }
+    Some(bytes)
+}
+
 /// 读取前端资源优先级：
 /// 1) 显式 KEDAI_WEB_DIST（开发/调试覆盖）；
 /// 2) 已校验且与当前主程序基线一致的前端热补丁（`<data_dir>/web-patches/active/`，1.4 MB 双端通用）；
-/// 3) 二进制编译期内嵌 `web/dist`（零开销兜底）。
-async fn read_file_or_embedded(state: &AppState, rel: &str) -> Option<Vec<u8>> {
+/// 3) 二进制内嵌的网页资源（按需展开单个文件）。
+async fn read_static_asset(state: &AppState, rel: &str) -> Option<Vec<u8>> {
     if !valid_static_relative_path(rel) {
         return None;
     }
@@ -608,6 +635,31 @@ mod resource_frame_tests {
     }
 
     #[test]
+    fn offline_documents_match_sources_and_reject_corrupt_data() {
+        use super::{
+            frame_response, FrameText, JQUERY, LODASH, RENDER, RESOURCE, SANDBOX, VUE, YAML,
+        };
+        for (file, src) in [
+            (JQUERY, include_str!("vendor_jquery.min.js")),
+            (LODASH, include_str!("vendor_lodash.min.js")),
+            (VUE, include_str!("vendor_vue.global.prod.js")),
+            (YAML, include_str!("vendor_yaml.min.js")),
+            (SANDBOX, include_str!("sandbox_template.html")),
+            (RESOURCE, TEMPLATE),
+            (RENDER, include_str!("render_frame_template.html")),
+        ] {
+            assert_eq!(file.read().as_deref(), Some(src));
+        }
+        let broken = FrameText {
+            len: 100,
+            data: b"broken",
+        };
+        let invalid = broken.read();
+        assert!(invalid.is_none());
+        assert_eq!(frame_response(invalid.as_deref()).status(), 500);
+    }
+
+    #[test]
     fn vendor_injection_adds_vue_flags_and_offline_yaml_across_all_three_templates() {
         use super::inject_vendor_vue;
         const SANDBOX: &str = include_str!("sandbox_template.html");
@@ -617,7 +669,7 @@ mod resource_frame_tests {
             ("resource_frame_template.html", TEMPLATE),
             ("render_frame_template.html", RENDER),
         ] {
-            let out = inject_vendor_vue(tpl);
+            let out = inject_vendor_vue(tpl).expect("离线脚本须能还原");
             let flags_pos = out
                 .find("globalThis.__VUE_PROD_DEVTOOLS__=false;globalThis.__VUE_OPTIONS_API__=true;globalThis.__VUE_PROD_HYDRATION_MISMATCH_DETAILS__=false;")
                 .unwrap_or_else(|| panic!("{name} 缺少 Vue/Pinia 编译期标志注入"));

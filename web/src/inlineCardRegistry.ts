@@ -252,6 +252,14 @@ export function extractBodyLoadUrl(text: string): string | null {
   return isSafeResourceUrl(url) ? url : null;
 }
 
+/** 正则替换仅在整页只做一次正文加载时才转交资源宿主，避免吞掉局部组件或作者的其他逻辑。 */
+export function extractStandaloneBodyLoadUrl(template: string): string | null {
+  if (!template.includes('.load')) return null;
+  const page = template.trim().replace(/^```(?:html)?[ \t]*\r?\n([\s\S]*)\r?\n```$/i, '$1').trim();
+  const match = /^<body>\s*<script>\s*\$\(\s*(['"])body\1\s*\)\s*\.load\s*\(\s*(['"])(https:\/\/[^'"<>\\\s{}]+)\2\s*\)\s*;?\s*<\/script>\s*<\/body>$/.exec(page);
+  return match && isSafeResourceUrl(match[3]) ? match[3] : null;
+}
+
 /** 构建「远程资源界面」卡片 HTML(隔离沙箱 iframe 壳 + 宽屏切换 + 新窗口打开) */
 export function buildRemoteResourceHtml(url: string, seed?: string): string {
   const id = seed ? `sv-res-${seed}` : `sv-res-${Date.now().toString(36)}${(remoteResSeq++).toString(36)}`;

@@ -40,6 +40,20 @@ describe('角色卡脚本授权', () => {
     expect(auth.isAuthorized('character-b', hash)).toBe(false);
   });
 
+  it('旧授权绑定原始角色，代次变化后相同内容不继承，损坏代次不解释为空', async () => {
+    const hash = await hashRegexScripts(scripts);
+    const generation = '00000000-1111-4000-8000-000000000001';
+    auth.grant('c', hash);
+    expect(auth.isAuthorized('c', hash, generation)).toBe(false);
+    auth.grant('c', hash, new Date(), generation);
+    expect(auth.isAuthorized('c', hash)).toBe(false);
+    expect(new LocalScriptAuthorizationStore(storage).isAuthorized('c', hash, generation)).toBe(true);
+    storage.setItem('kedai.character-script-authorizations.v1', JSON.stringify({
+      version: 1, grants: { c: { scriptHash: hash, authorizedAt: new Date().toISOString(), generation: null } },
+    }));
+    expect(auth.isAuthorized('c', hash)).toBe(false);
+  });
+
   it('脚本内容变化后原授权自动失效', async () => {
     const oldHash = await hashRegexScripts(scripts);
     auth.grant('character-a', oldHash);

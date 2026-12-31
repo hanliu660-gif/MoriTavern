@@ -9,9 +9,17 @@ export interface AuxApiConfig {
   preset_id?: string;
 }
 
+function checkedAux(res: { ok: boolean; config: AuxApiConfig }): AuxApiConfig {
+  if (res?.ok !== true || typeof res.config?.connection_id !== 'string' ||
+      typeof res.config.model_override !== 'string') {
+    throw new Error('副 API 设置回执不完整，请重试。');
+  }
+  return res.config;
+}
+
 export async function getAuxApiConfig(): Promise<AuxApiConfig> {
   const res = await request<{ ok: boolean; config: AuxApiConfig }>('/settings/aux-api');
-  return res.config ?? { connection_id: '', model_override: '', apply_preset_framing: true, preset_id: '' };
+  return checkedAux(res);
 }
 
 export async function saveAuxApiConfig(config: AuxApiConfig): Promise<AuxApiConfig> {
@@ -19,14 +27,24 @@ export async function saveAuxApiConfig(config: AuxApiConfig): Promise<AuxApiConf
     method: 'PUT',
     body: JSON.stringify(config),
   });
-  return res.config;
+  return checkedAux(res);
 }
 
 export type ConnectionFallbacksMap = Record<string, string[]>;
 
+function checkedFallbacks(res: { ok: boolean; fallbacks: ConnectionFallbacksMap }): ConnectionFallbacksMap {
+  if (res?.ok !== true || !res.fallbacks || typeof res.fallbacks !== 'object' ||
+      Array.isArray(res.fallbacks) || Object.values(res.fallbacks).some(
+        list => !Array.isArray(list) || list.some(value => typeof value !== 'string'),
+      )) {
+    throw new Error('备用地址回执不完整，请重试。');
+  }
+  return res.fallbacks;
+}
+
 export async function getConnectionFallbacks(): Promise<ConnectionFallbacksMap> {
   const res = await request<{ ok: boolean; fallbacks: ConnectionFallbacksMap }>('/settings/connection-fallbacks');
-  return res.fallbacks ?? {};
+  return checkedFallbacks(res);
 }
 
 export async function saveConnectionFallbacks(
@@ -36,5 +54,5 @@ export async function saveConnectionFallbacks(
     method: 'PUT',
     body: JSON.stringify({ fallbacks }),
   });
-  return res.fallbacks ?? {};
+  return checkedFallbacks(res);
 }

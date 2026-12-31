@@ -1,3 +1,4 @@
+import { libraryScopedKey } from '../libraryScope';
 // useTavernRuntimeHub.ts — 统一三运行时（sandbox / resource-frame / render-frame）宿主中枢（L2）。
 // 职责：
 //  1. 维护当前聊天下全部存活 iframe 的注册表（按 channel::nonce 索引，卸载自动清理）；
@@ -57,6 +58,8 @@ export interface RegisteredHubFrame {
   messageId?: number;
 }
 
+type ScriptPreset = StPresetDocument & { libraryId?: string };
+
 export interface TavernRuntimeHubOptions {
   scrollArea?: Ref<HTMLElement | null>;
   sessionId?: Ref<string | null>;
@@ -70,12 +73,12 @@ export interface TavernRuntimeHubOptions {
   worldBooks?: Ref<WorldBookRecord[]>;
   presetName?: Ref<string>;
   presetNames?: Ref<string[]>;
-  activePreset?: Ref<StPresetDocument | null | undefined>;
+  activePreset?: Ref<ScriptPreset | null | undefined>;
   modelName?: Ref<string>;
   globalRegexScripts?: Ref<RegexScript[]>;
   presetRegexScripts?: Ref<RegexScript[]>;
   characterRegexEnabled?: Ref<boolean>;
-  executeSlash?: (command: string) => Promise<SlashExecResult>;
+  executeSlash?: (command: string, stillHere: () => boolean) => Promise<SlashExecResult>;
   onMvuReplace?: (data: { stat_data?: unknown; display_data?: unknown }) => void;
   onRefreshMessage?: (messageId: number) => void;
 }
@@ -92,7 +95,7 @@ function safePlain<T>(value: T): T {
 }
 
 function cardGlobalsKey(characterId: string): string {
-  return `kedai.card-globals.${characterId}`;
+  return libraryScopedKey(`kedai.card-globals.${characterId}`);
 }
 
 function readStoredGlobals(characterId: string): Record<string, unknown> {
@@ -180,9 +183,11 @@ function slimPresetExtensions(rawExt: unknown): Record<string, unknown> {
   return out;
 }
 
-function presetDocToSnapshot(doc: StPresetDocument | null | undefined, fallbackName: string): TavernPresetSnapshot {
+function presetDocToSnapshot(doc: ScriptPreset | null | undefined, fallbackName: string): TavernPresetSnapshot {
   const s = doc?.sampling;
   return {
+    libraryId: doc?.libraryId,
+    prompt_order: doc?.prompt_order?.map(({ identifier, enabled }) => ({ identifier, enabled })),
     name: doc?.name || fallbackName || 'default',
     settings: {
       max_context: s?.openai_max_context ?? 200000,
@@ -203,6 +208,8 @@ function presetDocToSnapshot(doc: StPresetDocument | null | undefined, fallbackN
     prompts: (doc?.prompts ?? []).map((p) => ({
       id: p.identifier,
       name: p.name,
+      marker: p.marker,
+      system_prompt: p.system_prompt,
       enabled: p.enabled !== false,
       position: p.injection_position === 1
         ? { type: 'in_chat', depth: p.injection_depth ?? 4, order: p.injection_order ?? 100 }
@@ -259,9 +266,12 @@ export function useTavernRuntimeHub(opts: TavernRuntimeHubOptions = {}) {
 
   function registerFrame(rec: RegisteredHubFrame): () => void {
     const key = keyOf(rec.channel, rec.nonce);
-    frames.set(key, rec);
+    if (disposed) return () => {};
+    if (frames.has(key)) cleanupFrameOwnership(key);
+    const registration = { ...rec };
+    frames.set(key, registration);
     return () => {
-      if (frames.get(key) === rec) {
+      if (frames.get(key) === registration) {
         frames.delete(key);
         cleanupFrameOwnership(key);
       }
@@ -599,24 +609,74 @@ export function useTavernRuntimeHub(opts: TavernRuntimeHubOptions = {}) {
     }
   }
 
-  function applySlashVarUpdates(payload: {
-    session_vars?: Record<string, unknown>;
-    global_vars?: Record<string, unknown>;
-  }): void {
-    const deltaVars: Partial<TavernRuntimeSnapshot['variables']> = {};
-    if (payload.session_vars && typeof payload.session_vars === 'object') {
-      scopeVars.chat = { ...scopeVars.chat, ...safePlain(payload.session_vars) };
-      deltaVars.chat = scopeVars.chat;
-    }
-    if (payload.global_vars && typeof payload.global_vars === 'object') {
-      scopeVars.global = { ...scopeVars.global, ...safePlain(payload.global_vars) };
-      deltaVars.global = scopeVars.global;
-      const cid = opts.currentCharacterId?.value ?? '';
-      if (cid) writeStoredGlobals(cid, scopeVars.global);
-    }
-    if (Object.keys(deltaVars).length > 0) {
-      pushSyncDelta({ variables: deltaVars });
-    }
+  // 变量接口给出完整服务端快照，卡片和插件还可维护仅本地存在的字段。
+  // 仅删除前一次服务端持有、本次已清除的字段。等待期间的本地编辑优先。
+  type Vars = Record<string, unknown>;
+  type SlashVars = Pick<SlashExecResult, 'session_vars' | 'global_vars' | 'variables_changed'>;
+  let slashSequence = 0;
+  let latestSlash = 0;
+  const knownVars: Record<'chat' | 'global', Vars> = { chat: {}, global: {} };
+  function changed(a: Vars, b: Vars, key: string): boolean {
+    if (Object.hasOwn(a, key) !== Object.hasOwn(b, key)) return true;
+    return !Object.is(a[key], b[key]) && JSON.stringify(a[key]) !== JSON.stringify(b[key]);
+  }
+  function beginSlashVarUpdate() {
+    const sequence = ++slashSequence;
+    const cid = opts.currentCharacterId?.value ?? '';
+    const original = { chat: scopeVars.chat, global: scopeVars.global };
+    const stored = readStoredGlobals(cid);
+    return (payload: SlashVars) => {
+      if (disposed || sequence <= latestSlash) return;
+      latestSlash = sequence;
+      const deltaVars: Partial<TavernRuntimeSnapshot['variables']> = {};
+      for (const scope of ['chat', 'global'] as const) {
+        const value = scope === 'chat' ? payload.session_vars : payload.global_vars;
+        if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+        const snapshot = safePlain(value);
+        const prior = knownVars[scope];
+        knownVars[scope] = snapshot;
+        const local = scopeVars[scope];
+        const disk = scope === 'global' ? readStoredGlobals(cid) : {};
+        const next = new Map(Object.entries({ ...disk, ...local }));
+        // 重入后相同值写入或读取不改变服务器值。只补从未见过的缺项，
+        // 不能覆盖卡片自己的值，也不能恢复脚本已经主动删去的变量。
+        if (payload.variables_changed === false) {
+          let added = false;
+          for (const [key, item] of Object.entries(snapshot)) {
+            if (next.has(key) || Object.hasOwn(prior, key) || changed(original[scope], local, key) ||
+                (scope === 'global' && changed(stored, disk, key))) continue;
+            next.set(key, item);
+            added = true;
+          }
+          if (!added) continue;
+        } else {
+          const keys = new Set([...Object.keys(prior), ...Object.keys(snapshot)]);
+          if (scope === 'global') {
+            for (const key of [...Object.keys(stored), ...Object.keys(disk)]) {
+              if (changed(stored, disk, key)) keys.add(key);
+            }
+          }
+          for (const key of keys) {
+            if (changed(original[scope], local, key)) continue;
+            if (scope === 'global' && changed(stored, disk, key)) {
+              if (Object.hasOwn(disk, key)) next.set(key, disk[key]);
+              else next.delete(key);
+            } else if (Object.hasOwn(snapshot, key)) {
+              if (changed(prior, snapshot, key) || !next.has(key)) next.set(key, snapshot[key]);
+            } else if (!changed(prior, local, key)) {
+              next.delete(key);
+            }
+          }
+        }
+        scopeVars[scope] = Object.fromEntries(next);
+        deltaVars[scope] = scopeVars[scope];
+        if (scope === 'global' && cid) writeStoredGlobals(cid, scopeVars.global);
+      }
+      if (Object.keys(deltaVars).length) pushSyncDelta({ variables: deltaVars });
+    };
+  }
+  function applySlashVarUpdates(payload: SlashVars): void {
+    beginSlashVarUpdate()(payload);
   }
 
   /** 处理来自任一已注册 iframe 的 Phase 2 标准上行消息；命中返回 true */
@@ -626,6 +686,10 @@ export function useTavernRuntimeHub(opts: TavernRuntimeHubOptions = {}) {
   ): boolean {
     if (!data || typeof data.type !== 'string') return false;
     const sourceKey = keyOf(sender.channel, sender.nonce);
+    const owner = frames.get(sourceKey);
+    if (disposed || !owner || (sender.win && owner.win !== sender.win)) return false;
+    const stillHere = () => !disposed && frames.get(sourceKey) === owner && (!owner.frame || owner.frame.isConnected);
+    if (!stillHere()) return false;
 
     if (data.type === 'cross-event') {
       const name = typeof data.name === 'string' ? data.name : '';
@@ -682,7 +746,7 @@ export function useTavernRuntimeHub(opts: TavernRuntimeHubOptions = {}) {
       const command = typeof data.command === 'string' ? data.command : '';
       const targetWin = sender.win ?? frames.get(sourceKey)?.win;
       const sendReply = (ok: boolean, pipe: string, error?: string): void => {
-        if (!targetWin || !id) return;
+        if (!targetWin || !id || !stillHere()) return;
         try {
           targetWin.postMessage(
             { channel: sender.channel, nonce: sender.nonce, type: 'tavern-slash-result', id, ok, pipe, error },
@@ -696,11 +760,13 @@ export function useTavernRuntimeHub(opts: TavernRuntimeHubOptions = {}) {
         sendReply(false, '', '宿主未绑定 Slash 执行桥');
         return true;
       }
+      const apply = beginSlashVarUpdate();
       void opts
-        .executeSlash(command)
+        .executeSlash(command, stillHere)
         .then((res) => {
-          if (res.variables_changed) {
-            applySlashVarUpdates({ session_vars: res.session_vars, global_vars: res.global_vars });
+          if (!stillHere()) return;
+          if (res.ok && res.variables_changed) {
+            apply(res);
           }
           sendReply(res.ok, res.pipe, res.error);
         })
@@ -798,27 +864,40 @@ export function useTavernRuntimeHub(opts: TavernRuntimeHubOptions = {}) {
       }),
     );
   }
+  if (opts.activePreset) {
+    stopWatches.push(watch(opts.activePreset, () => {
+      presetStore.clear();
+      activePresetNameOverride = null;
+      regexOverrides.preset = null;
+      pushSyncDelta({ ...buildPresetState(), regexes: buildRegexSnapshot() });
+    }, { flush: 'sync' }));
+  }
+  // 必须在旧调用的 Promise 或消息帧进入事件队列之前撤销归属。
+  // 新卡片会重新注册，收到新上下文。旧窗口不能接收新角色和会话数据。
+  function releaseConversation() {
+    cleanupHostStyleBridge(opts.scrollArea?.value);
+    for (const key of frames.keys()) cleanupFrameOwnership(key);
+    frames.clear();
+    for (const name of Object.keys(sharedGlobals)) delete sharedGlobals[name];
+    sharedGlobalOwners.clear();
+    latestSlash = ++slashSequence;
+    knownVars.chat = {};
+    scopeVars.chat = {};
+    scopeVars.script = {};
+    scopeVars.extension = {};
+    chatWorldbookName = null;
+  }
+  if (opts.sessionId) {
+    stopWatches.push(watch(opts.sessionId, releaseConversation, { flush: 'sync' }));
+  }
   if (opts.currentCharacterId) {
-    stopWatches.push(
-      watch(opts.currentCharacterId, () => {
-        cleanupHostStyleBridge(opts.scrollArea?.value);
-        for (const k of Object.keys(sharedGlobals)) delete sharedGlobals[k];
-        sharedGlobalOwners.clear();
-        scopeVars.chat = {};
-        scopeVars.character = {};
-        chatWorldbookName = null;
-        regexOverrides.character = null;
-        const snap = buildSnapshot();
-        pushSyncDelta({
-          characterId: snap.characterId,
-          characterName: snap.characterName,
-          charAvatarPath: snap.charAvatarPath,
-          worldbooks: snap.worldbooks,
-          variables: snap.variables,
-          regexes: snap.regexes,
-        });
-      }),
-    );
+    stopWatches.push(watch(opts.currentCharacterId, () => {
+      releaseConversation();
+      knownVars.global = {};
+      scopeVars.global = {};
+      scopeVars.character = {};
+      regexOverrides.character = null;
+    }, { flush: 'sync' }));
   }
   if (opts.globalRegexScripts || opts.presetRegexScripts) {
     stopWatches.push(
@@ -876,8 +955,10 @@ export function useTavernRuntimeHub(opts: TavernRuntimeHubOptions = {}) {
     relayCrossEvent,
     broadcastLifecycleEvent,
     relayGlobalInit,
+    beginSlashVarUpdate,
     applySlashVarUpdates,
     setScopedRegexes,
+    currentScriptPreset: () => disposed ? null : opts.activePreset?.value,
     upsertPreset,
     selectPreset,
     getChatWorldbookName: () => chatWorldbookName,

@@ -15,10 +15,15 @@ pub struct MediaEntry {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct SyncManifest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bundle_object: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub media_objects: BTreeMap<String, String>,
+    #[serde(default, deserialize_with = "read_scope")]
+    pub included_scope: Option<SyncScope>,
     pub schema_version: u32,
     pub device_name: String,
     pub generated_at: String,
-    #[serde(default)]
     pub media: BTreeMap<String, MediaEntry>,
 }
 
@@ -36,6 +41,8 @@ pub struct SyncCharacter {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SyncMessage {
+    #[serde(default)]
+    pub source_id: Option<i64>,
     pub role: String,
     pub content: String,
     pub extra: String,
@@ -131,10 +138,16 @@ pub struct SyncSessionCompaction {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SyncBundle {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lan_manifest: Option<SyncManifest>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub lan_files: BTreeMap<String, String>,
+    #[serde(default)]
+    pub portable: super::portable::Portable,
     pub schema_version: u32,
     pub exported_at: String,
     pub device_name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "read_scope")]
     pub included_scope: Option<SyncScope>,
     #[serde(default)]
     pub characters: Vec<SyncCharacter>,
@@ -160,6 +173,17 @@ pub struct SyncBundle {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct SyncReport {
+    /// 本机真正写入或移除的角色，不能累计对端推送结果。
+    #[serde(default)]
+    pub script_authorization_reset_ids: Vec<String>,
+    #[serde(default)]
+    pub skipped_sessions: usize,
+    #[serde(default)]
+    pub conflicts: usize,
+    #[serde(default)]
+    pub remote_copies: usize,
+    #[serde(default)]
+    pub forks: usize,
     pub direction: String,
     #[serde(default)]
     pub mode: String,
@@ -172,6 +196,8 @@ pub struct SyncReport {
     #[serde(default)]
     pub usage_synced: bool,
     pub configs_updated: usize,
+    #[serde(default)]
+    pub configs_applied: bool,
     pub media_uploaded: usize,
     pub media_downloaded: usize,
     #[serde(default)]
@@ -198,15 +224,81 @@ pub fn encode_bundle_gz(bundle: &SyncBundle) -> Result<Vec<u8>, String> {
 }
 
 pub fn decode_bundle_bytes(bytes: &[u8]) -> Result<SyncBundle, String> {
-    if bytes.len() >= 2 && bytes[0] == 0x1f && bytes[1] == 0x8b {
+    let mut raw = Vec::new();
+    let json = if bytes.len() >= 2 && bytes[0] == 0x1f && bytes[1] == 0x8b {
         let mut dec = GzDecoder::new(bytes);
-        let mut raw = Vec::new();
         dec.read_to_end(&mut raw)
             .map_err(|e| format!("解压同步包失败: {e}"))?;
-        serde_json::from_slice(&raw).map_err(|e| format!("解析同步包 JSON 失败: {e}"))
+        raw.as_slice()
     } else {
-        serde_json::from_slice(bytes).map_err(|e| format!("解析同步包 JSON 失败: {e}"))
+        bytes
+    };
+    let value: serde_json::Value =
+        serde_json::from_slice(json).map_err(|_| "同步包 JSON 格式无效")?;
+    validate_wire(&value)?;
+    serde_json::from_value(value).map_err(|_| "同步包字段不完整或格式无效".into())
+}
+
+// 旧版没有便携区，只接受普通合并。新版必须明确区分「空集合」与「传输缺失」。
+pub(super) fn validate_wire(value: &serde_json::Value) -> Result<(), String> {
+    let Some(portable) = value.get("portable") else {
+        return Ok(());
+    };
+    if !portable.is_object()
+        || !value["included_scope"].is_object()
+        || [
+            "characters",
+            "sessions",
+            "world_books",
+            "quick_replies",
+            "user_scripts",
+            "config_files",
+            "global_usage",
+            "session_usage",
+            "memory_entries",
+            "session_compactions",
+        ]
+        .iter()
+        .any(|k| value.get(*k).is_none())
+    {
+        return Err("同步包缺少资料范围或必要字段，已停止同步".into());
     }
+    if portable["complete"] == true {
+        let mut ids = std::collections::HashSet::new();
+        for s in value["sessions"].as_array().ok_or("会话列表无效")? {
+            if s.get("session_vars").is_none() || s.get("assistant_vars").is_none() {
+                return Err("会话缺少变量信息，已停止同步".into());
+            }
+            for m in s["messages"].as_array().ok_or("消息列表无效")? {
+                if !ids.insert(m["source_id"].as_i64().ok_or("消息缺少来源编号")?) {
+                    return Err("消息来源编号重复".into());
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 // 真实局域网 IPv4 探测逻辑位于 lan_net.rs（已过滤 Clash TUN 198.18.0.0/15）
+
+// 配置文件允许历史缺省值。网络传来的范围必须完整，否则不能区分未选和已清空。
+fn read_scope<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<SyncScope>, D::Error> {
+    let Some(value) = Option::<serde_json::Value>::deserialize(d)? else {
+        return Ok(None);
+    };
+    for name in [
+        "characters_worldbooks",
+        "chats_and_usage",
+        "configs",
+        "memory",
+        "avatars",
+        "gallery_images",
+    ] {
+        if !value[name].is_boolean() {
+            return Err(serde::de::Error::custom("同步范围缺少必需项"));
+        }
+    }
+    serde_json::from_value(value)
+        .map(Some)
+        .map_err(serde::de::Error::custom)
+}

@@ -5,7 +5,7 @@
 // - 桌面端：跟随当前六大世界观与深/浅色的磨砂浮层（自动上下翻转、视口避让、>=10 项自动开启搜索过滤、支持 optgroup 与键盘导航）；
 // - 移动端：原生感底部抽屉 Sheet（大触控热区、自动提取字段标题、长文案完整折行、支持安卓返回键）；
 // - 选中后同步写入 select.selectedIndex 并派发标准 input + change 事件，100% 兼容既有 v-model / @change / 单测。
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 
 interface SelectRow {
   kind: 'group' | 'option';
@@ -19,7 +19,8 @@ interface SelectRow {
 
 const open = ref(false);
 const activeSelect = ref<HTMLSelectElement | null>(null);
-const rows = ref<SelectRow[]>([]);
+// 每次展开都重新快照，单个选项无需深层响应式代理。
+const rows = shallowRef<SelectRow[]>([]);
 const sheetTitle = ref('请选择');
 const query = ref('');
 const highlightIdx = ref(-1);
@@ -35,10 +36,11 @@ const searchRef = ref<HTMLInputElement | null>(null);
 let touchStartX = 0;
 let touchStartY = 0;
 let touchMoved = false;
+let trackingTouch = false;
 let lastTouchAt = 0;
 let lastOpenHandledAt = 0;
 
-const totalOptions = computed(() => rows.value.filter((r) => r.kind === 'option').length);
+const totalOptions = ref(0);
 const showSearch = computed(() => totalOptions.value >= 10);
 
 const filteredRows = computed<SelectRow[]>(() => {
@@ -184,9 +186,7 @@ function computePopoverPosition(sel: HTMLSelectElement, rowCount: number, hasSea
 }
 
 function clearSelectOpenAttr(sel: HTMLSelectElement | null): void {
-  if (sel && sel.isConnected) {
-    sel.removeAttribute('data-sv-select-open');
-  }
+  sel?.removeAttribute('data-sv-select-open');
 }
 
 function openFor(sel: HTMLSelectElement): void {
@@ -194,13 +194,15 @@ function openFor(sel: HTMLSelectElement): void {
     close(false);
     return;
   }
-  clearSelectOpenAttr(activeSelect.value);
   const items = snapshotOptions(sel);
-  if (items.filter((r) => r.kind === 'option').length === 0) return;
+  const count = items.reduce((n, row) => n + Number(row.kind === 'option'), 0);
+  if (!count) return;
 
+  clearSelectOpenAttr(activeSelect.value);
   narrow.value = window.innerWidth <= 767;
   activeSelect.value = sel;
   rows.value = items;
+  totalOptions.value = count;
   sheetTitle.value = inferSelectTitle(sel);
   query.value = '';
   sel.setAttribute('data-sv-select-open', 'true');
@@ -209,11 +211,12 @@ function openFor(sel: HTMLSelectElement): void {
   highlightIdx.value = selectedPos >= 0 ? selectedPos : items.findIndex((r) => r.kind === 'option' && !r.disabled);
 
   if (!narrow.value) {
-    computePopoverPosition(sel, items.length, items.filter((r) => r.kind === 'option').length >= 10);
+    computePopoverPosition(sel, items.length, showSearch.value);
   }
   open.value = true;
 
   void nextTick(() => {
+    if (!open.value || activeSelect.value !== sel) return;
     scrollActiveIntoView();
     if (!narrow.value && showSearch.value) {
       searchRef.value?.focus({ preventScroll: true });
@@ -227,6 +230,10 @@ function close(restoreFocus = false): void {
   open.value = false;
   activeSelect.value = null;
   query.value = '';
+  rows.value = [];
+  totalOptions.value = 0;
+  // 收起后模板不再读取筛选结果，主动刷新缓存，避免常驻组件保留上一批选项。
+  void filteredRows.value;
   if (restoreFocus && prev && prev.isConnected && !narrow.value) {
     prev.focus({ preventScroll: true });
   }
@@ -278,13 +285,30 @@ function isInsideOverlay(target: EventTarget | null): boolean {
   return Boolean(popoverRef.value?.contains(target) || sheetRef.value?.contains(target));
 }
 
+function stopTrackingTouch(): void {
+  if (!trackingTouch) return;
+  trackingTouch = false;
+  document.removeEventListener('touchmove', onTouchMove, true);
+  document.removeEventListener('touchend', stopTrackingTouch, true);
+  document.removeEventListener('touchcancel', stopTrackingTouch, true);
+}
+
 function onTouchStart(e: TouchEvent): void {
+  stopTrackingTouch();
+  touchMoved = false;
+  lastTouchAt = 0;
   const t = e.touches[0];
-  if (!t) return;
+  if (!t || !(e.target instanceof Element)) return;
+  // 标签点击也会转发到关联的选择框。普通正文滚动不需要跟踪每次移动。
+  const source = e.target.closest('select,label');
+  if (!findTargetSelect(source instanceof HTMLLabelElement ? source.control : source)) return;
   touchStartX = t.clientX;
   touchStartY = t.clientY;
-  touchMoved = false;
   lastTouchAt = Date.now();
+  trackingTouch = true;
+  document.addEventListener('touchmove', onTouchMove, { capture: true, passive: true });
+  document.addEventListener('touchend', stopTrackingTouch, { capture: true, passive: true });
+  document.addEventListener('touchcancel', stopTrackingTouch, { capture: true, passive: true });
 }
 
 function onTouchMove(e: TouchEvent): void {
@@ -292,6 +316,7 @@ function onTouchMove(e: TouchEvent): void {
   if (!t) return;
   if (Math.hypot(t.clientX - touchStartX, t.clientY - touchStartY) > 8) {
     touchMoved = true;
+    stopTrackingTouch();
   }
 }
 
@@ -407,30 +432,38 @@ function onResize(): void {
 function onDismissEvent(e: Event): void {
   if (!open.value) return;
   e.preventDefault();
+  if (e.type === 'kedai:back') e.stopImmediatePropagation();
   close(false);
 }
 
+watch(open, (active, _, onCleanup) => {
+  if (!active) return;
+  document.addEventListener('scroll', onDocScroll, true);
+  window.addEventListener('resize', onResize);
+  onCleanup(() => {
+    document.removeEventListener('scroll', onDocScroll, true);
+    window.removeEventListener('resize', onResize);
+  });
+}, { flush: 'sync' });
+
 onMounted(() => {
   document.addEventListener('touchstart', onTouchStart, { capture: true, passive: true });
-  document.addEventListener('touchmove', onTouchMove, { capture: true, passive: true });
   document.addEventListener('mousedown', onDocMouseDown, true);
   document.addEventListener('click', onDocClick, true);
   document.addEventListener('keydown', onDocKeyDown, true);
-  document.addEventListener('scroll', onDocScroll, true);
-  window.addEventListener('resize', onResize);
+  window.addEventListener('kedai:back', onDismissEvent, true);
   window.addEventListener('kedai:android-back', onDismissEvent);
   window.addEventListener('kedai:close-local-modals', onDismissEvent);
 });
 
 onBeforeUnmount(() => {
   clearSelectOpenAttr(activeSelect.value);
+  stopTrackingTouch();
   document.removeEventListener('touchstart', onTouchStart, true);
-  document.removeEventListener('touchmove', onTouchMove, true);
   document.removeEventListener('mousedown', onDocMouseDown, true);
   document.removeEventListener('click', onDocClick, true);
   document.removeEventListener('keydown', onDocKeyDown, true);
-  document.removeEventListener('scroll', onDocScroll, true);
-  window.removeEventListener('resize', onResize);
+  window.removeEventListener('kedai:back', onDismissEvent, true);
   window.removeEventListener('kedai:android-back', onDismissEvent);
   window.removeEventListener('kedai:close-local-modals', onDismissEvent);
 });

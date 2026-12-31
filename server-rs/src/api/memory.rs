@@ -85,10 +85,7 @@ pub async fn distill(
         tool_choice: ToolChoice::Auto,
         connection_id: None,
         parallel_tool_calls: None,
-        step_budget: None,
-        semantic_guard: None,
         response_format: None,
-        focused_action: false,
         reasoning_effort: None,
     };
     // 中止通道:HTTP 端点无 SSE 取消路径,恒 false(不中断)

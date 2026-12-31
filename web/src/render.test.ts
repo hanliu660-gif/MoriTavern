@@ -998,6 +998,51 @@ describe('buildInlineCardHtml', () => {
 });
 
 describe('renderScopedScripts:整页脚本卡的隔离文档路径', () => {
+  const remotePage = (code: string) => ['```', '<body>', '<script>', code, '</script>', '</body>', '```'].join('\r\n');
+  const url = 'https://cdn.example.org/cards/status.html?v=2';
+  const load = `$('body').load('${url}')`;
+  const renderPage = (template: string, mode: boolean | 'passive' = true) =>
+    renderScopedScripts('前言 <StartPage/> 后记', [{ ...pageScript()[0], replace_string: template }],
+      'remote', 0, { placement: 2, charName: 'status' }, mode);
+
+  it('已授权的正则只加载远程正文时，保留前后文并交给已有的域名确认流程', () => {
+    resetInlineCards();
+    for (const code of [load, `$("body") .load( "${url}" );`]) {
+      const result = renderPage(remotePage(code));
+      expect(result?.html).toContain('data-kd-resource-url="' + encodeURIComponent(url) + '"');
+      expect(result?.html).not.toContain('data-kd-inline-frame');
+      expect(result?.html).toContain('前言');
+      expect(result?.html).toContain('后记');
+      expect(result?.blocks).toHaveLength(0);
+      expect(inlineCardPayload(inlineCardNonce('remote-0'))).toBeUndefined();
+    }
+  });
+
+  it('未授权、已撤销及禁用的正则不能创建远程资源入口', () => {
+    for (const mode of ['passive', false] as const) {
+      expect(renderPage(remotePage(load), mode)?.html ?? '').not.toContain('data-kd-resource-url=');
+    }
+    expect(renderScopedScripts('<StartPage/>', [{
+      ...pageScript()[0], enabled: false, replace_string: remotePage(load),
+    }], 'remote', 0, { placement: 2 }, true)).toBeNull();
+  });
+
+  it('局部加载、混合页面、示例、动态地址和非 HTTPS 地址保留在内联文档中', () => {
+    for (const template of [
+      remotePage(load.replace('body', '#status')),
+      remotePage(`// ${load}`),
+      remotePage(`${load}; init()`),
+      remotePage(load).replace('<body>', '<body><button>菜单</button>'),
+      remotePage(load).replace('status', '{{char}}'),
+      remotePage(load).replace('status', '$0'),
+      remotePage(load).replace('https:', 'http:'),
+    ]) {
+      const html = renderPage(template)?.html;
+      expect(html).not.toContain('data-kd-resource-url=');
+      expect(html).toContain('data-kd-inline-frame');
+    }
+  });
+
   it('framePages 打开时产出 iframe 壳、文档登记待投递、不产生镜像脚本块', () => {
     resetInlineCards();
     const r = renderScopedScripts('正文 <StartPage/>', pageScript(), 'm7', 0, undefined, true);
@@ -1009,6 +1054,39 @@ describe('renderScopedScripts:整页脚本卡的隔离文档路径', () => {
     if (!payload) throw new Error('framePages 路径必须登记待投递文档');
     expect(payload.html).toContain('id="st"');
     expect(payload.html.startsWith('<!DOCTYPE html>')).toBe(true);
+  });
+
+  it('明确未授权或已撤销时整页脚本模板只显示静态预览，保留叙事和捕获内容', () => {
+    const card = { ...pageScript()[0], find_regex: '<StartPage>([^<]+)</StartPage>',
+      replace_string: PAGE_DOC.replace('档案', '<img src="https://images.invalid/fold.png" alt="封面">档案 $1') };
+    const launch = (allowed: boolean) => renderScopedScripts('这是旁白。<StartPage>海风</StartPage>', [card], 'm72', 0,
+      { placement: 2 }, allowed ? true : 'passive');
+    resetInlineCards();
+    for (const allowed of [false, true, false]) {
+      const result = launch(allowed);
+      if (!result) throw new Error('整页模板应匹配');
+      expect(result.html).toContain('这是旁白');
+      expect(result.blocks).toHaveLength(0);
+      if (allowed) {
+        expect(result.html).toContain('data-kd-inline-frame');
+        expect(inlineCardPayload(inlineCardNonce('m72-0'))?.html).toContain('档案 海风');
+      } else {
+        expect(result.html).toContain('data-kd-static-body');
+        expect(result.html).toContain('sandbox=""');
+        expect(result.html).toContain('default-src');
+        expect(result.html).not.toContain('allow-scripts');
+        expect(result.html).not.toContain('<img src="https://images.invalid');
+        expect(result.html).toContain('档案 海风');
+      }
+    }
+  });
+
+  it('普通插图仍按既有 HTML 兼容规则内联显示', () => {
+    const picture = { ...pageScript()[0],
+      replace_string: '<div><img src="https://images.invalid/plain.png" alt="普通图"></div>' };
+    const result = renderScopedScripts('<StartPage/>', [picture], 'm73', 0, { placement: 2 }, 'passive');
+    expect(result?.html).toContain('<img src="https://images.invalid/plain.png"');
+    expect(result?.html).not.toContain('data-kd-static-body');
   });
 
   it('framePages 关闭时维持原内联渲染(未授权 = 不动作者脚本)', () => {

@@ -45,6 +45,12 @@ function readStoredMotion(): MotionMode {
 /** 当前动效偏好: 'full'(各世界观专属物理动效) | 'reduced'(减弱动效/省电)。 */
 export const motionMode = ref<MotionMode>(readStoredMotion());
 
+// CSS 以外的平滑滚动和 Web Animations 也遵守两处减弱动效偏好。
+export function prefersReducedMotion(): boolean {
+  return motionMode.value === 'reduced' ||
+    (typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+}
+
 function applyMotionAttr(root: HTMLElement): void {
   if (motionMode.value === 'reduced') {
     root.setAttribute('data-motion', 'reduced');
@@ -82,6 +88,20 @@ function darkQuery(): MediaQueryList | null {
   }
 }
 
+// 与 theme-boot.js 使用同一种白名单格式，避免未落盘的上一份网页缓存反写安卓。
+function readAndroidChoice(): { palette:string; mode:ThemeMode } | null {
+  try {
+    const bridge = (window as Window & { KedaiSystemBars?: { getLaunchTheme?: () => string } }).KedaiSystemBars;
+    const pair = bridge?.getLaunchTheme?.().split('|');
+    if (!pair || pair.length !== 2) return null;
+    const [palette,mode] = pair;
+    if (resolvePaletteId(palette) !== palette) return null;
+    if (mode === 'light' || mode === 'dark' || mode === 'system') return {palette,mode};
+  } catch { /* 浏览器、旧壳和无法读取原生偏好的环境继续走原流程。 */ }
+  return null;
+}
+const androidChoice = readAndroidChoice();
+
 function readStored(): ThemeMode {
   try {
     const raw = localStorage.getItem(THEME_STORAGE_KEY);
@@ -97,7 +117,7 @@ function readStored(): ThemeMode {
 }
 
 /** 当前偏好。默认 'system'。 */
-export const themeMode = ref<ThemeMode>(readStored());
+export const themeMode = ref<ThemeMode>(androidChoice?.mode ?? readStored());
 
 /* ===== 配色方案(2026-11-03):与明暗模式正交的第二维 ===== */
 
@@ -112,8 +132,19 @@ function readStoredPalette(): string {
   }
 }
 
-/** 当前配色 id(默认 'default' = 构成主义纸面,不挂 data-palette)。 */
-export const paletteId = ref<string>(readStoredPalette());
+/** 当前配色 id(默认暮海)。 */
+export const paletteId = ref<string>(androidChoice?.palette ?? readStoredPalette());
+
+if (androidChoice) {
+  try {
+    if (localStorage.getItem(PALETTE_STORAGE_KEY) !== androidChoice.palette) {
+      localStorage.setItem(PALETTE_STORAGE_KEY,androidChoice.palette);
+    }
+    if (localStorage.getItem(THEME_STORAGE_KEY) !== androidChoice.mode) {
+      localStorage.setItem(THEME_STORAGE_KEY,androidChoice.mode);
+    }
+  } catch { /* 本地存储被禁用时仍使用上面读取的原生值。 */ }
+}
 
 /** 当前实际是否暗色('system' 下随系统变化)。UI 用它渲染选中态之外的派生显示。 */
 export const isDark = ref(false);
@@ -136,6 +167,21 @@ function syncAndroidSystemBars(dark: boolean): void {
     bars?.setDarkTheme?.(dark);
   } catch {
     /* 忽略非 Android 环境异常 */
+  }
+}
+
+/** 同步当前配色的实际底色，避免 Android 全面屏底部出现旧主题或白色衬底。 */
+export function syncAndroidSurfaceColor(reader?: Document): void {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  try {
+    const bars = (window as { KedaiSystemBars?: { setSurfaceColor?: (value: string) => void } }).KedaiSystemBars;
+    if (!bars?.setSurfaceColor) return;
+    const volume = reader ?? document.querySelector<HTMLIFrameElement>('iframe.mori-volume')?.contentDocument;
+    const doc = volume?.body?.dataset.skin ? volume : document;
+    const color = doc.defaultView?.getComputedStyle(doc.body).getPropertyValue('--bg').trim();
+    if (color) bars.setSurfaceColor(color);
+  } catch {
+    /* 非 Android 或主题样式尚未完成时静默跳过 */
   }
 }
 
@@ -178,9 +224,10 @@ export function applyTheme(): Promise<boolean> {
     root.removeAttribute('data-theme');
   }
 
-  // 2b. 配色与动效:默认世界观(glass)不挂属性(走 tokens.css 基底),其余挂 data-palette 并按需加载专属世界观 CSS
+  // 2b. 默认配色同样需要挂载插画和材质。
   applyPaletteAttr(root);
   applyMotionAttr(root);
+  syncAndroidSurfaceColor();
 
   // 3. 异步 Promise 结算后再做一次单一所有权收拢，彻底消除任何晚到微任务的覆盖竞态
   return promise.then((res) => {
@@ -191,23 +238,24 @@ export function applyTheme(): Promise<boolean> {
         root.setAttribute('data-theme', DARK_ATTR);
       }
       applyPaletteAttr(root);
+      syncAndroidSurfaceColor();
     }
     return res;
   });
 }
 
-/** 把 paletteId 落到 <html data-palette>;默认配色摘除属性。
- *  darkOnly 配色(纯黑)在浅色档下不挂载——它在浅色下没有定义,挂上去只会露出基底粉色,
- *  反而不如老实回落默认配色。切换动作由设置页负责强制到深色。 */
 function applyPaletteAttr(root: HTMLElement): void {
   const def = paletteById(paletteId.value);
-  const usable = def.id !== DEFAULT_PALETTE_ID && (!def.darkOnly || isDark.value);
-  if (usable) {
-    root.setAttribute('data-palette', def.id);
-  } else {
-    root.removeAttribute('data-palette');
-  }
-  void loadThemeWorldCss(usable ? def.id : DEFAULT_PALETTE_ID);
+  root.toggleAttribute('data-illustrated', !!def.artwork);
+  root.setAttribute('data-palette', def.id);
+  // 系统会在 WebView 启动前选择底色。传递明暗偏好，避免把跟随系统固化成当前值。
+  try {
+    const bars = (window as { KedaiSystemBars?: {
+      setLaunchTheme?: (palette: string, mode: ThemeMode) => void;
+    } }).KedaiSystemBars;
+    bars?.setLaunchTheme?.(def.id, themeMode.value);
+  } catch { /* 旧安卓壳不支持时，网页照常切换。 */ }
+  void loadThemeWorldCss();
 }
 
 /* ===== 「选纯黑时自动切深色」的记忆(2026-11-03) =====
@@ -280,6 +328,7 @@ export function setPalette(next: string): void {
     /* 存不下也不影响本次会话 */
   }
   if (typeof document !== 'undefined') applyPaletteAttr(document.documentElement);
+  syncAndroidSurfaceColor();
 }
 
 /** 写入偏好并立即生效(持久化失败不影响本次会话)。 */

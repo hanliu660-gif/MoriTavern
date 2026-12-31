@@ -28,7 +28,9 @@ import { useTavernRuntimeHub } from './useTavernRuntimeHub';
 
 const mocks = vi.hoisted(() => ({
   authorizedFetch: vi.fn(),
+  askConfirm: vi.fn(async () => true),
   listPresets: vi.fn(),
+  getPreset: vi.fn(),
   updatePreset: vi.fn(),
   activatePreset: vi.fn(),
   saveRegexScripts: vi.fn(),
@@ -36,12 +38,14 @@ const mocks = vi.hoisted(() => ({
   saveCharacterWorldEntries: vi.fn(),
 }));
 
+vi.mock('./useFeedback', () => ({ askConfirm: mocks.askConfirm }));
 vi.mock('../api/client', () => ({
   BASE: '/api',
   authorizedFetch: mocks.authorizedFetch,
 }));
 vi.mock('../api/presets', () => ({
   listPresets: mocks.listPresets,
+  getPreset: mocks.getPreset,
   updatePreset: mocks.updatePreset,
   activatePreset: mocks.activatePreset,
 }));
@@ -371,6 +375,82 @@ describe('Phase 5: tavernInjectedPrompts / tavernMacroLike / useTavernPhase5Host
     hub.dispose();
   });
 
+  it('角色书新增只发新增行及 added，由后端重分配 UID，拒绝和部分保存不多报', async () => {
+    const ctx = { characterId: 'c1', primaryName: '甲' };
+    const list = [{ comment: '乙', content: '乙' }, { comment: '丙', content: '丙' }];
+    const before = [{ id: 2, comment: '甲' }];
+    mocks.getCharacterWorldEntries.mockResolvedValue(before);
+    await expect(dispatchWorldbookRpc('lorebook-create', '甲', list, ctx)).resolves.toMatchObject({ ok: false, created: 0 });
+    await expect(dispatchWorldbookRpc('lorebook-delete', '甲', [2], ctx)).resolves.toMatchObject({ ok: false, deleted: 0 });
+    expect(mocks.saveCharacterWorldEntries).not.toHaveBeenCalled();
+    setHighPrivilegeScriptsEnabled(true);
+    mocks.saveCharacterWorldEntries.mockResolvedValue([{ id: 11, comment: '丙', content: '丙' }, ...before, { id: 10, comment: '其他写入' }]);
+    const created = await dispatchWorldbookRpc('lorebook-create', '甲', list, ctx);
+    expect(mocks.saveCharacterWorldEntries).toHaveBeenCalledWith('c1', [
+      expect.objectContaining({ id: 3 }), expect.objectContaining({ id: 4 }),
+    ], [], [3, 4]);
+    expect(created).toMatchObject({ created: 1, created_ids: [11] });
+    mocks.saveCharacterWorldEntries.mockResolvedValue(before);
+    expect(await dispatchWorldbookRpc('lorebook-delete', '甲', [2, 8], ctx)).toMatchObject({ deleted: 0 });
+    expect(mocks.saveCharacterWorldEntries).toHaveBeenLastCalledWith('c1', [], [2]);
+  });
+
+  it('两个桥同时提交相同新增或删除时只写入一次，撤销权限不得共用在途回执', async () => {
+    const ctx = { characterId: 'c1', primaryName: '甲' };
+    const before = [{ id: 2, comment: '乙' }];
+    mocks.getCharacterWorldEntries.mockResolvedValue(before);
+    mocks.saveCharacterWorldEntries.mockResolvedValue([...before, { id: 3, comment: '新条目', content: '新' }]);
+    setHighPrivilegeScriptsEnabled(true);
+    const result = await Promise.all([
+      dispatchWorldbookRpc('lorebook-create', '甲', [{ name: '新条目', content: '新' }], ctx),
+      dispatchWorldbookRpc('lorebook-create', '甲', [{ comment: '新条目', content: '新' }], ctx),
+    ]);
+    expect(result).toMatchObject([{ created: 1 }, { created: 1 }]);
+    expect(mocks.saveCharacterWorldEntries).toHaveBeenCalledTimes(1);
+    let finish!: (value: WorldBookEntry[]) => void;
+    mocks.saveCharacterWorldEntries.mockReturnValueOnce(new Promise<WorldBookEntry[]>(resolve => { finish = resolve; }));
+    const del = () => dispatchWorldbookRpc('lorebook-delete', '甲', [2], ctx);
+    const allowed = Promise.all([del(), del()]);
+    await vi.waitFor(() => expect(mocks.saveCharacterWorldEntries).toHaveBeenCalledTimes(2));
+    setHighPrivilegeScriptsEnabled(false);
+    const denied = del();
+    finish([]);
+    expect(await denied).toMatchObject({ ok: false, deleted: 0 });
+    expect(await allowed).toMatchObject([{ deleted: 1 }, { deleted: 1 }]);
+    expect(mocks.saveCharacterWorldEntries).toHaveBeenCalledTimes(2);
+  });
+
+  it('只含标题的无效新增不留隐藏行，含装饰器的有效正文原样写入', async () => {
+    const ctx = { characterId: 'c1', primaryName: '甲' };
+    setHighPrivilegeScriptsEnabled(true);
+    mocks.getCharacterWorldEntries.mockResolvedValue([]);
+    mocks.saveCharacterWorldEntries.mockResolvedValue([{ id: 1, comment: '有效', content: '内容' }]);
+    const list = [{ name: '空行' }, { name: '有效', content: '@@depth 1\n内容' }];
+    const result = await dispatchWorldbookRpc('lorebook-create', '甲', list, ctx);
+    expect(mocks.saveCharacterWorldEntries.mock.calls[0][1]).toMatchObject([{ comment: '有效', content: list[1].content }]);
+    expect(result).toMatchObject({ created: 1, created_ids: [1] });
+  });
+
+  it('会话书存储失败时新增和删除均不能返回成功，重读仍是原条目', async () => {
+    const hub = useTavernRuntimeHub({ sessionId: ref('s1') });
+    const ctx = { runtimeHub: hub };
+    const name = getOrCreateChatWorldbookHost('本地书', 's1', hub);
+    await dispatchWorldbookRpc('lorebook-create', name, [{ comment: '甲' }], ctx);
+    const before = await dispatchWorldbookRpc('lorebook-entries', name, null, ctx);
+    vi.stubGlobal('localStorage', {
+      getItem: localStorage.getItem.bind(localStorage),
+      setItem: () => { throw new Error('配额耗尽'); },
+    });
+    try {
+      await expect(dispatchWorldbookRpc('lorebook-create', name, [{ comment: '乙' }], ctx)).rejects.toThrow();
+      await expect(dispatchWorldbookRpc('lorebook-delete', name, [0], ctx)).rejects.toThrow();
+      expect(await dispatchWorldbookRpc('lorebook-entries', name, null, ctx)).toEqual(before);
+    } finally {
+      vi.unstubAllGlobals();
+      hub.dispose();
+    }
+  });
+
   it('useTavernRuntimeHub 自动清理帧级 injectPrompts/macroLike 并中继 refresh-message', () => {
     const onRefresh = vi.fn();
     const relayed: Array<{ type: string; name?: string; args?: unknown[] }> = [];
@@ -414,4 +494,46 @@ describe('Phase 5: tavernInjectedPrompts / tavernMacroLike / useTavernPhase5Host
     expect(applyHostMacroLikes('FOO')).toBe('FOO');
     hub.dispose();
   });
+});
+
+it('运行时写回按角色绑定取完整预设，保留精简快照省略的脚本、头像、图标和正则', async () => {
+  mocks.listPresets.mockResolvedValue({ active_id: 'global', character_bindings: { c: 'local' }, presets: [] });
+  const scripts = [{ id: 'a', name: '甲', content: '/* 脚本 */', icon: '🌱', enabled: true }];
+  const original = { avatar: 'a.png', extensions: { regex_scripts: [{ id: 'r' }], tavern_helper: { scripts, variables: { n: 1 } } } };
+  mocks.getPreset.mockResolvedValue({ id: 'local', document: { raw_extra: original } });
+  mocks.updatePreset.mockResolvedValue({});
+  const result = await replacePresetHost('in_use', { name: '甲', settings: {}, prompts: [], extensions: {
+    tavern_helper: { scripts: [{ id: 'a', name: '甲', enabled: true }], variables: { n: 2 } },
+  } }, undefined, undefined, 'c');
+  expect(result.ok).toBe(true);
+  expect(mocks.getPreset).toHaveBeenCalledWith('local');
+  expect(mocks.updatePreset).toHaveBeenLastCalledWith('local', expect.objectContaining({
+    document: expect.objectContaining({ raw_extra: {
+      ...original, extensions: { ...original.extensions, tavern_helper: { scripts, variables: { n: 2 } } },
+    } }),
+  }));
+});
+
+
+it('即使脚本已有运行许可，取消写入或切换后也不能修改预设和运行态', async () => {
+  vi.clearAllMocks();
+  mocks.listPresets.mockResolvedValue({ active_id: 'a', presets: [{ id: 'a', name: '这是原文' }, { id: 'b', name: '从未启用' }] });
+  mocks.askConfirm.mockResolvedValueOnce(false).mockResolvedValueOnce(false);
+  const changed = vi.fn();
+  const hub = useTavernRuntimeHub();
+  const select = vi.spyOn(hub, 'selectPreset');
+  const upsert = vi.spyOn(hub, 'upsertPreset');
+  const replaced = await replacePresetHost('in_use', {
+    name: '假名称', settings: {}, prompts: [{ id: 'main', role: 'system', content: '不保存' }],
+  }, hub, changed);
+  const loaded = await loadPresetHost('从未启用', hub, changed);
+  expect(mocks.askConfirm).toHaveBeenCalledTimes(2);
+  expect(mocks.askConfirm).toHaveBeenNthCalledWith(1, expect.objectContaining({ message: expect.stringContaining('这是原文') }));
+  expect(replaced.ok).toBe(false);
+  expect(loaded.loaded).toBe(false);
+  expect(mocks.updatePreset).not.toHaveBeenCalled();
+  expect(mocks.activatePreset).not.toHaveBeenCalled();
+  expect(changed).not.toHaveBeenCalled();
+  expect(select).not.toHaveBeenCalled();
+  expect(upsert).not.toHaveBeenCalled();
 });

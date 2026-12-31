@@ -1,19 +1,19 @@
 <script setup lang="ts">
+import { useDraftExit } from '../composables/useDraftExit';
+import ToolWindowHead from './reader/ToolWindowHead.vue';
 // 用户脚本管理模态框(阶段三 3c):ScriptTree 树形编辑。
 //   - 两级作用域:global(全应用)/ character(随角色卡 extensions.tavern_helper 导出)
 //   - 树形列表:顶层 script / folder;folder 内可再含 script(一层)
 //   - 编辑面板:名称/启用/内容(script)、图标/子脚本(folder)、按钮组(script)
 //   - 保存:全量 PUT /api/scripts/tree(角色脚本在下次消息生成后由后端执行)
-import { ref, computed, onMounted } from 'vue';
+import { ref, computed, defineAsyncComponent, onMounted } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useAppStore } from '../store';
+import { useCharacterEditor } from '../stores/characterEditor';
 import { isAndroid } from '../platform';
 import * as api from '../api';
-import { extractRegexScriptsFromImport, parseScriptTreeImport, stripByExportWith } from '../scriptTreeIO';
 import { openScriptPanel, reloadGlobalScripts } from '../composables/useGlobalTavernScripts';
 import { analyzeTavernScriptCapabilities } from '../utils/tavernScriptDetect';
-import { saveExportFile } from '../exportFile';
-import { reportExportSuccess } from '../composables/useExportFeedback';
 import { useDialogFocus } from '../composables/useDialogFocus';
 import { askConfirm } from '../composables/useFeedback';
 import {
@@ -22,7 +22,12 @@ import {
 } from '../utils/scriptPrivilege';
 import SkeletonBlock from './SkeletonBlock.vue';
 import ScriptsRegexTab from './ScriptsRegexTab.vue';
-import ScriptsMvuTab from './ScriptsMvuTab.vue';
+
+// 默认正则页同步挂载以便检查未保存草稿；确认切换到变量页后才加载树形视图。
+const ScriptsMvuTab = defineAsyncComponent({
+  loader: () => import('./ScriptsMvuTab.vue'),
+  loadingComponent: SkeletonBlock,
+});
 
 type ScriptsHubTab = 'regex' | 'mvu' | 'scripts';
 
@@ -30,7 +35,11 @@ const store = useAppStore();
 const { characters, currentCharacterId, regexScripts, presetRegexScripts, currentCharacter, mvuVariables } =
   storeToRefs(store);
 
-const activeTab = ref<ScriptsHubTab>('regex');
+const editorTarget = useCharacterEditor().take('scriptsOpen', currentCharacterId.value);
+const targetId = editorTarget.id;
+// 正则和 MVU 属于正在阅读的对话。从另一份角色档案进来时只打开该卡脚本。
+const fromOtherCharacter = targetId !== currentCharacterId.value;
+const activeTab = ref<ScriptsHubTab>(fromOtherCharacter ? 'scripts' : 'regex');
 const activeRegexCount = computed<number>(() => {
   const g = regexScripts.value.filter((r) => r.enabled).length;
   const p = presetRegexScripts.value.filter((r) => r.enabled).length;
@@ -43,11 +52,16 @@ const mvuGroupCount = computed<number>(() => {
   return Object.keys(stat).filter((k) => k !== '$meta').length;
 });
 
-const scope = ref<api.ScriptScope>(currentCharacterId.value ? 'character' : 'global');
+const scope = ref<api.ScriptScope>(targetId ? 'character' : 'global');
 /** 角色级脚本的目标角色(默认取当前选中角色) */
-const characterId = ref<string>(currentCharacterId.value ?? '');
+const characterId = ref<string>(targetId ?? '');
 const trees = ref<api.ScriptTree>([]);
 const loaded = ref(false);
+const loadFailed = ref(false);
+const scriptOwner = computed(() => characters.value.find(c => c.id === characterId.value));
+const canWriteTree = computed(() => loaded.value && !loadFailed.value && (scope.value === 'global' || !!characterId.value));
+const canOpenPanel = computed(() => scope.value === 'global' ||
+  (characterId.value === currentCharacterId.value && !store.chatUnavailable));
 const saving = ref(false);
 const msg = ref<{ kind: 'ok' | 'err'; text: string } | null>(null);
 /** 正在编辑的节点位置:folder=顶层索引(null=顶层 script),script=子脚本索引(null=节点本身是 folder/顶层 script) */
@@ -73,7 +87,6 @@ const imported = ref(false);
 const importFile = ref<HTMLInputElement | null>(null);
 
 const modalMask = ref<HTMLElement | null>(null);
-const isEmbedded = ref(false);
 const globalCount = ref<number | null>(null);
 const charCount = ref<number | null>(null);
 let autoSwitchedOnce = false;
@@ -87,13 +100,28 @@ function countScripts(tree: api.ScriptTree): number {
   return total;
 }
 
-function close(): void {
-  store.scriptsOpen = false;
+const regexTab = ref<InstanceType<typeof ScriptsRegexTab>>();
+let savedTree = '[]';
+const writing = () => saving.value || importing.value || !!regexTab.value?.busy;
+const treeDirty = () => JSON.stringify(trees.value) !== savedTree;
+const exitTool = useDraftExit('脚本与正则', writing, () => treeDirty() || !!regexTab.value?.dirty);
+const exitRegex = useDraftExit('正则', writing, () => !!regexTab.value?.dirty);
+const exitScope = useDraftExit('脚本', () => !loaded.value || writing(), treeDirty);
+
+function close() {
+  void exitTool(() => {
+    store.scriptsOpen = false;
+    editorTarget.back();
+  });
+}
+function changeTab(tab: ScriptsHubTab) {
+  if (tab !== activeTab.value) void exitRegex(() => { activeTab.value = tab; });
 }
 useDialogFocus(modalMask, close);
 
 async function load(allowAutoSwitch = false): Promise<void> {
   loaded.value = false;
+  loadFailed.value = false;
   msg.value = null;
   try {
     if (scope.value === 'character') {
@@ -101,7 +129,8 @@ async function load(allowAutoSwitch = false): Promise<void> {
         characterId.value ? api.getScriptTree('character', characterId.value) : Promise.resolve<api.ScriptTree>([]),
         api.getScriptTree('global').catch(() => null),
       ]);
-      const safeChar = Array.isArray(charTree) ? charTree : [];
+      if (!Array.isArray(charTree)) throw new Error('角色脚本数据格式不正确');
+      const safeChar = charTree;
       charCount.value = countScripts(safeChar);
       if (Array.isArray(globalTree)) {
         globalCount.value = countScripts(globalTree);
@@ -119,7 +148,8 @@ async function load(allowAutoSwitch = false): Promise<void> {
       api.getScriptTree('global'),
       characterId.value ? api.getScriptTree('character', characterId.value).catch(() => null) : Promise.resolve(null),
     ]);
-    const safeGlobal = Array.isArray(globalTree) ? globalTree : [];
+    if (!Array.isArray(globalTree)) throw new Error('全局脚本数据格式不正确');
+    const safeGlobal = globalTree;
     trees.value = safeGlobal;
     globalCount.value = countScripts(safeGlobal);
     if (Array.isArray(charTree)) {
@@ -128,21 +158,31 @@ async function load(allowAutoSwitch = false): Promise<void> {
       charCount.value = 0;
     }
   } catch (err) {
+    loadFailed.value = true;
     msg.value = { kind: 'err', text: `加载脚本失败:${(err as Error).message}` };
   } finally {
+    savedTree = JSON.stringify(trees.value);
     loaded.value = true;
   }
 }
 
-function switchScope(s: api.ScriptScope): void {
-  scope.value = s;
-  editing.value = null;
-  void load();
+function switchScope(next: api.ScriptScope, id = characterId.value): void {
+  if (next === scope.value && id === characterId.value) return;
+  void exitScope(() => {
+    scope.value = next;
+    characterId.value = id;
+    imported.value = false;
+    editing.value = null;
+    trees.value = [];
+    void load();
+  });
 }
 
-function onCharacterChange(): void {
-  editing.value = null;
-  void load();
+function onCharacterChange(event: Event) {
+  const select = event.target as HTMLSelectElement;
+  const id = select.value;
+  select.value = characterId.value;
+  switchScope('character', id);
 }
 
 // ===== 节点操作 =====
@@ -230,15 +270,17 @@ function removeButton(node: api.ScriptNode, i: number): void {
 
 // ===== 保存 =====
 async function save(): Promise<void> {
-  if (saving.value) return;
+  if (!canWriteTree.value || saving.value || importing.value) return;
   saving.value = true;
   msg.value = null;
   try {
+    const submitted = JSON.stringify(trees.value);
     await api.saveScriptTree(
       trees.value,
       scope.value,
       scope.value === 'character' ? characterId.value : undefined,
     );
+    savedTree = submitted;
     if (scope.value === 'global') {
       globalCount.value = countScripts(trees.value);
       await reloadGlobalScripts();
@@ -264,15 +306,6 @@ async function save(): Promise<void> {
 
 // ===== 导入导出(阶段六 6e) =====
 
-/** 强制所有脚本节点标记仅导出 data/button(全局勾选的导出语义) */
-function forceExportWith(tree: api.ScriptTree): api.ScriptTree {
-  const force = (n: api.ScriptTreeNode): api.ScriptTreeNode => {
-    if (n.type === 'folder') return { ...n, scripts: n.scripts.map(force) };
-    return { ...n, export_with: { data: true, button: true } };
-  };
-  return tree.map(force);
-}
-
 async function exportNow(): Promise<void> {
   if (exporting.value) return;
   if (scope.value === 'character' && !characterId.value) {
@@ -282,21 +315,19 @@ async function exportNow(): Promise<void> {
   exporting.value = true;
   msg.value = null;
   try {
-    const data = await api.getScriptTree(
-      scope.value,
-      scope.value === 'character' ? characterId.value : undefined,
-    );
-    // 仅 data/button:先强制标记 export_with,再按语义剥离 content/info(结构保留)
-    const out = onlyDataButton.value ? stripByExportWith(forceExportWith(data)) : data;
-    const fileName = `脚本树-${scope.value}${onlyDataButton.value ? '-仅data-button' : ''}.json`;
-    const res = await saveExportFile(fileName, JSON.stringify(out, null, 2));
-    if (res.saved) {
-      const label = `已导出 ${out.length} 个脚本节点${onlyDataButton.value ? '（仅 data/button）' : ''}`;
-      msg.value = {
-        kind: 'ok',
-        text: reportExportSuccess(res, label),
-      };
-      setTimeout(() => (msg.value = null), 6000);
+    // 导出范围和目标在点击时固定，等待服务期间的选项只影响下一次操作。
+    const source = scope.value;
+    const onlyData = onlyDataButton.value;
+    const [data, transfer] = await Promise.all([
+      api.getScriptTree(source, source === 'character' ? characterId.value : undefined),
+      import('./scriptTransfers'),
+    ]);
+    const label = await transfer.exportScripts(data, source, onlyData);
+    if (label) {
+      const result = { kind: 'ok' as const, text: label };
+      msg.value = result;
+      const current = msg.value;
+      setTimeout(() => { if (msg.value === current) msg.value = null; }, 6000);
     }
   } catch (err) {
     msg.value = { kind: 'err', text: `导出失败:${(err as Error).message}` };
@@ -309,7 +340,7 @@ function onImportPicked(e: Event): void {
   const input = e.target as HTMLInputElement;
   const file = input.files?.[0];
   input.value = '';
-  if (!file || importing.value) return;
+  if (!file || importing.value || !canWriteTree.value) return;
   void importNow(file);
 }
 
@@ -317,56 +348,14 @@ async function importNow(file: File): Promise<void> {
   importing.value = true;
   msg.value = null;
   try {
-    const text = await file.text();
-    const parsed: unknown = JSON.parse(text);
-    // 智能识别：玩家常把 SillyTavern 单条/多条「正则脚本 JSON」拖进本页，自动分流导入全局正则库
-    const regexItems = extractRegexScriptsFromImport(parsed);
-    if (regexItems && regexItems.length > 0) {
-      await store.ensureRegexScriptsLoaded();
-      const existing = store.regexScripts;
-      const seen = new Set(
-        existing.map(
-          (r) => `${(r.script_name ?? '').trim().toLowerCase()}\u0001${r.find_regex ?? ''}`,
-        ),
-      );
-      const added: unknown[] = [];
-      for (const rawItem of regexItems) {
-        const name = String(rawItem.script_name ?? rawItem.scriptName ?? '').trim().toLowerCase();
-        const find = String(rawItem.find_regex ?? rawItem.findRegex ?? '');
-        const key = `${name}\u0001${find}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        added.push(rawItem);
-      }
-      if (added.length === 0) {
-        msg.value = {
-          kind: 'ok',
-          text: `识别为正则脚本（${regexItems.length} 条），均已存在于全局正则库中，无需重复导入。`,
-        };
-      } else {
-        await store.saveRegexScripts([...existing, ...added]);
-        msg.value = {
-          kind: 'ok',
-          text: `识别为正则脚本，已自动导入 ${added.length} 条到全局正则库并立即生效（可在上方「正则」页签查看与开关）。`,
-        };
-      }
-      return;
+    const [text, transfer] = await Promise.all([file.text(), import('./scriptTransfers')]);
+    const result = await transfer.importScripts(JSON.parse(text), fromOtherCharacter, store);
+    if (result.nodes) {
+      trees.value = [...trees.value, ...result.nodes];
+      imported.value = true;
+      editing.value = null;
     }
-    const incoming = parseScriptTreeImport(parsed);
-    trees.value = [...trees.value, ...incoming];
-    imported.value = true;
-    editing.value = null;
-    const hasFetchHook = incoming.some((n) =>
-      n.type === 'script'
-        ? analyzeTavernScriptCapabilities(n.content, n.button?.buttons?.length ?? 0).hasFetchHook
-        : n.scripts.some((s) => s.type === 'script' && analyzeTavernScriptCapabilities(s.content).hasFetchHook),
-    );
-    msg.value = {
-      kind: 'ok',
-      text: `已导入 ${incoming.length} 个脚本节点（id 已自动重分配；点下方「保存导入的脚本」写入${
-        hasFetchHook ? '；已接入零密钥出站发包钩子桥，脚本绝不接触 API Key' : ''
-      }）`,
-    };
+    msg.value = { kind: result.kind, text: result.text };
   } catch (err) {
     msg.value = { kind: 'err', text: `导入失败:${(err as Error).message}` };
   } finally {
@@ -381,6 +370,7 @@ const editingCaps = computed(() =>
 );
 
 function launchPanelForNode(node: api.ScriptNode): void {
+  if (!canOpenPanel.value) return;
   if (!node.content.trim()) {
     msg.value = { kind: 'err', text: '脚本内容为空，无法打开控制面板' };
     return;
@@ -390,14 +380,14 @@ function launchPanelForNode(node: api.ScriptNode): void {
     name: node.name || '未命名脚本',
     content: node.content,
     info: node.info,
-    buttons: node.button?.buttons,
+    buttons: node.button?.enabled === false ? [] : node.button?.buttons,
     scope: scope.value,
   });
 }
 
 onMounted(() => {
-  isEmbedded.value = Boolean(modalMask.value?.closest('.sv-hub-inline-panel'));
-  void load(true);
+  void load(!fromOtherCharacter);
+  if (fromOtherCharacter) return;
   void store.ensureRegexScriptsLoaded();
   void store.loadPresetRegexScripts(currentCharacterId.value);
 });
@@ -405,29 +395,25 @@ onMounted(() => {
 
 <template>
   <div ref="modalMask" class="sv-modal-mask" @click.self="close">
-    <div class="sv-modal sv-scripts-modal">
-      <div class="sv-modal-head">
-        <h2 class="flex items-center gap-2">
-          <span class="sv-supreme pink" /> 脚本与正则
-        </h2>
-        <button class="sv-btn ghost sv-btn-square" @click="close">✕</button>
-      </div>
+    <div class="sv-modal sv-scripts-modal" role="dialog" aria-modal="true" aria-label="脚本与正则">
+      <ToolWindowHead title="脚本与正则" reader-title="正则与脚本" icon="code-xml" :disabled="saving || importing" @close="close" />
 
       <div class="sv-modal-body">
         <!-- 三页签总控：正则（默认首屏）/ MVU 变量 / 酒馆脚本 -->
-        <div class="sv-mode sv-scripts-tabs">
-          <button type="button" :class="{ active: activeTab === 'regex' }" @click="activeTab = 'regex'">
+        <p v-if="fromOtherCharacter" class="sv-note">{{ scope === 'global' ? '正在编辑全局脚本。' : '正在编辑「' + (scriptOwner?.chara_name || scriptOwner?.name || '所选角色') + '」的脚本。' }}要打开角色脚本面板、正则或 MVU 变量，请先进入对应角色的聊天。</p>
+        <div v-else class="sv-mode sv-scripts-tabs">
+          <button type="button" :class="{ active: activeTab === 'regex' }" @click="changeTab('regex')">
             正则（{{ activeRegexCount }}）
           </button>
-          <button type="button" :class="{ active: activeTab === 'mvu' }" @click="activeTab = 'mvu'">
+          <button type="button" :class="{ active: activeTab === 'mvu' }" @click="changeTab('mvu')">
             MVU 变量{{ mvuGroupCount > 0 ? `（${mvuGroupCount}）` : '' }}
           </button>
-          <button type="button" :class="{ active: activeTab === 'scripts' }" @click="activeTab = 'scripts'">
+          <button type="button" :class="{ active: activeTab === 'scripts' }" @click="changeTab('scripts')">
             酒馆脚本
           </button>
         </div>
 
-        <ScriptsRegexTab v-if="activeTab === 'regex'" />
+        <ScriptsRegexTab v-if="activeTab === 'regex'" ref="regexTab" />
         <ScriptsMvuTab v-else-if="activeTab === 'mvu'" />
 
         <template v-else>
@@ -459,7 +445,7 @@ onMounted(() => {
                   </label>
                 </div>
                 <div class="flex flex-wrap items-center gap-3">
-                  <button class="sv-btn primary sv-btn-sm" :disabled="importing" title="从本地 JSON 文件载入脚本树或 ST 正则" @click="importFile?.click()">
+                  <button class="sv-btn primary sv-btn-sm" :disabled="importing || !canWriteTree || saving" title="从本地 JSON 文件载入脚本树或 ST 正则" @click="importFile?.click()">
                     {{ importing ? '导入中…' : '导入脚本' }}
                   </button>
                   <button class="sv-btn ghost sv-btn-sm" :disabled="exporting" title="将当前作用域脚本树保存为本地 JSON 文件" @click="exportNow">
@@ -496,7 +482,7 @@ onMounted(() => {
               >角色卡{{ charCount !== null ? `（${charCount}）` : '' }}</button>
             </div>
             <div v-if="scope === 'character'" class="sv-stack" style="flex-direction: row; gap: var(--space-2); align-items: center">
-              <select class="sv-wb-select" :value="characterId" @change="characterId = ($event.target as HTMLSelectElement).value; onCharacterChange()">
+              <select class="sv-wb-select" :value="characterId" @change="onCharacterChange">
                 <option value="">选择角色…</option>
                 <option v-for="c in characters" :key="c.id" :value="c.id">{{ c.chara_name }}</option>
               </select>
@@ -507,10 +493,11 @@ onMounted(() => {
           <div class="sv-field">
             <div class="sv-field-label"><span class="sv-supreme red" /> 脚本树</div>
             <div class="sv-stack" style="flex-direction: row; gap: var(--space-2); margin-bottom: var(--space-2)">
-              <button class="sv-btn ghost sv-btn-sm" @click="newScript">＋ 新增脚本</button>
-              <button class="sv-btn ghost sv-btn-sm" @click="newFolder">＋ 新增文件夹</button>
+              <button class="sv-btn ghost sv-btn-sm" :disabled="!canWriteTree" @click="newScript">＋ 新增脚本</button>
+              <button class="sv-btn ghost sv-btn-sm" :disabled="!canWriteTree" @click="newFolder">＋ 新增文件夹</button>
             </div>
             <SkeletonBlock v-if="!loaded" :lines="3" />
+            <button v-else-if="loadFailed" class="sv-btn ghost sv-btn-sm" type="button" @click="load()">重试读取脚本</button>
             <div v-else-if="scope === 'character' && !characterId" class="sv-empty" style="padding: var(--space-4) var(--space-3)">
               <p style="font-size: 12px">请选择角色以查看/编辑其角色卡脚本。</p>
             </div>
@@ -548,7 +535,8 @@ onMounted(() => {
                         v-if="(sub as api.ScriptNode).content.trim()"
                         type="button"
                         class="sv-btn ghost sv-btn-sm"
-                        title="在独立隔离视口中打开该脚本控制面板"
+                        :disabled="!canOpenPanel"
+                      :title="canOpenPanel ? '在独立隔离视口中打开该脚本控制面板' : '请先进入对应角色的聊天'"
                         @click.stop="launchPanelForNode(sub as api.ScriptNode)"
                       >面板</button>
                       <button class="sv-btn ghost sv-btn-sm" @click.stop="deleteNode(i, j)">删</button>
@@ -568,7 +556,8 @@ onMounted(() => {
                       v-if="node.content.trim()"
                       type="button"
                       class="sv-btn ghost sv-btn-sm"
-                      title="在独立隔离视口中打开该脚本控制面板"
+                      :disabled="!canOpenPanel"
+                      :title="canOpenPanel ? '在独立隔离视口中打开该脚本控制面板' : '请先进入对应角色的聊天'"
                       @click.stop="launchPanelForNode(node)"
                     >面板</button>
                     <button class="sv-btn ghost sv-btn-sm" @click.stop="deleteNode(null, i)">删</button>
@@ -596,7 +585,7 @@ onMounted(() => {
                         <button
                           type="button"
                           class="sv-btn primary sv-btn-sm"
-                          :disabled="!editingNode.content.trim()"
+                          :disabled="!canOpenPanel || !editingNode.content.trim()"
                           @click="launchPanelForNode(editingNode)"
                         >打开控制面板</button>
                       </div>
@@ -648,11 +637,11 @@ onMounted(() => {
         </template>
       </div>
 
-      <div v-if="activeTab === 'scripts' || !isEmbedded" class="sv-modal-foot">
-        <button v-if="activeTab === 'scripts'" class="sv-btn primary" :disabled="saving" @click="save">
+      <div class="sv-modal-foot">
+        <button v-if="activeTab === 'scripts'" class="sv-btn primary" :disabled="saving || importing || !canWriteTree" @click="save">
           {{ saving ? '保存中…' : imported ? '保存导入的脚本' : '保存脚本' }}
         </button>
-        <button v-if="!isEmbedded" class="sv-btn ghost" @click="close">完成</button>
+        <button class="sv-btn ghost" @click="close">完成</button>
       </div>
     </div>
   </div>
@@ -692,29 +681,44 @@ onMounted(() => {
   gap: var(--space-3);
   min-height: 320px;
 }
-.sv-scripts-tree {
-  border: 2px solid var(--sv-line-strong);
-  background: var(--sv-surface-elevated);
-  padding: var(--space-2);
+/* 树和编辑区已经在同一组内，保留各自的滚动边界。 */
+.sv-scripts-tree,
+.sv-scripts-editor {
+  min-width: 0;
+  border: 1px solid var(--sv-line);
+  border-radius: var(--scene-control-radius);
   overflow-y: auto;
   max-height: 420px;
+}
+.sv-scripts-tree {
+  background: var(--sv-surface-elevated);
+  padding: var(--space-2);
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
 }
 .sv-scripts-editor {
-  border: 2px solid var(--sv-line-strong);
   background: var(--sv-surface-elevated);
-  padding: var(--space-2-5);
-  overflow-y: auto;
-  max-height: 420px;
+  padding: var(--space-3);
+}
+.sv-scripts-editor > .sv-field {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  box-shadow: none;
+}
+.sv-scripts-editor > .sv-field + .sv-field {
+  border-top: 1px solid var(--sv-line);
+  border-radius: 0;
+  padding-top: var(--space-3);
 }
 .sv-script-row {
   display: flex;
   align-items: center;
   gap: var(--space-1-5);
   padding: var(--space-1-5) var(--space-2);
-  border: 2px solid transparent;
+  border: 1px solid transparent;
+  border-radius: var(--scene-control-radius);
   background: transparent;
   cursor: pointer;
   font-size: 12px;
@@ -723,9 +727,9 @@ onMounted(() => {
   background: var(--sv-pink-light);
 }
 .sv-script-row.active {
-  background: var(--sv-ink);
-  border-color: var(--sv-ink);
-  color: var(--sv-white);
+  background: var(--sv-pink-light);
+  border-color: var(--scene-selected-line);
+  color: var(--sv-pink-deep);
 }
 .sv-script-row.sub {
   margin-left: 18px;

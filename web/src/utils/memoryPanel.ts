@@ -114,7 +114,7 @@ export function distillSuccessText(inserted: number): string {
 /** 蒸馏失败文案:未开启(后端 400 指引)→ 追加去设置开启的路径;其余错误原样带前缀 */
 export function distillErrorText(message: string): string {
   if (message.includes('未开启')) {
-    return `蒸馏失败:${message}。可到 设置 → 生成参数 打开「记忆蒸馏」后重试`;
+    return `蒸馏失败:${message}。请在「记忆与压缩 → 规则设置」中开启「允许提取跨会话记忆」后重试`;
   }
   return `蒸馏失败:${message}`;
 }

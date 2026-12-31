@@ -209,6 +209,7 @@ struct StatusCallOutput {
     text: String,
     tool_calls: Vec<ToolCallArgs>,
     usage: TokenUsage,
+    incomplete: bool,
 }
 
 /// 调连接器生成状态更新(拼接 Token 分块 + 收集工具调用与 TokenUsage;协议内容不流式转发给客户端)
@@ -225,8 +226,12 @@ async fn generate_status_call(
     let mut text = String::new();
     let mut tool_calls = Vec::new();
     let mut usage = TokenUsage::default();
+    let mut incomplete = false;
     for c in chunks {
         match c {
+            LlmStreamChunk::Finish { reason } => {
+                incomplete |= matches!(reason.as_str(), "length" | "content_filter" | "error");
+            }
             LlmStreamChunk::Token(t) => text.push_str(&t),
             LlmStreamChunk::ToolCall(mut call) if !call.name.is_empty() => {
                 if call.id.is_empty() {
@@ -259,6 +264,7 @@ async fn generate_status_call(
         text,
         tool_calls,
         usage,
+        incomplete,
     })
 }
 
@@ -279,6 +285,45 @@ fn status_call_connector(base: &Connector, mvu_model: Option<&str>) -> Connector
         None => base.clone(),
     }
 }
+
+/// 自动更新和手动预览使用完全相同的状态提示及工具协议。
+fn status_call_messages(
+    history: &[MessageRecord],
+    content: &str,
+    assistant_vars: &AssistantVars,
+    contract: Option<&crate::contracts::Contract>,
+    turn_id: u64,
+) -> Vec<LlmMessage> {
+    // P5:契约驱动裁剪的当前状态(无契约走整树兼容层)
+    let (state_text, _due) =
+        crate::contracts::build_state_prompt(contract, assistant_vars.tree(), turn_id);
+    // 自动识别首楼里的状态栏占位符:含占位符时提示模型占位符由前端渲染,状态文本仅走本轮气泡
+    let slot = find_first_message_status_slot(history);
+    let slot_hint = match &slot {
+        Some(s) if s.has_placeholder => "\n\n[首楼状态栏]\n开场白包含状态栏占位符 <StatusPlaceHolderImpl/>,由前端脚本渲染为动态状态栏,\
+             无需也不可写入首楼。状态变化时调用 update_status_bar 工具输出本轮状态栏文本(仅显示在本轮回复气泡)。"
+            .to_string(),
+        Some(_) => "\n\n[首楼状态栏]\n开场白无 <StatusPlaceHolderImpl/> 占位符:状态栏仅显示在本轮回复气泡。".to_string(),
+        None => "\n\n[首楼状态栏]\n会话无开场白:状态栏仅显示在本轮回复气泡。".to_string(),
+    };
+    // 专用 prompt:仅含当前状态、更新方式(工具)、首楼状态栏说明与正文;低温度提高遵循度
+    let system = format!(
+        "你是「变量状态更新分析器」。根据角色本轮回复,判断变量树是否还有未反映的状态变化,并更新状态栏。\n\n[当前状态](可能已包含本轮部分更新)\n{}\n\n[更新方式]\n\
+         通过调用工具完成更新,不要输出任何正文或标签:\n\
+         - update_variables:传入 JSON Patch 数组(支持 replace / delta / insert / remove / move,路径对应当前状态的键)\n\
+         - update_status_bar:传入状态栏文本(中文简要描述关键状态变化,条目间用「·」分隔,如「好感度 0→3 · 情绪:恐慌→稍安」)\n\
+         状态无变化且状态栏无需更新时,不调用任何工具。{}",
+        state_text,
+        slot_hint
+    );
+    let user = format!("角色的回复:\n{content}\n\n请分析并输出。");
+    vec![
+        LlmMessage::plain("system", &system),
+        LlmMessage::plain("user", &user),
+    ]
+}
+
+mod retry;
 
 /// 两步生成:「变量更新 + 状态栏」专用调用(角色卡有变量树时,正文之外总是追加一次)。
 /// 本次为 function calling 调用:模型通过工具在正文后更新 mvu 变量与首楼状态栏——
@@ -323,33 +368,7 @@ pub(super) async fn generate_mvu_status(
     if assistant_vars.is_empty() {
         return Ok((None, None, Vec::new(), Vec::new()));
     }
-    // P5:契约驱动裁剪的当前状态(无契约走整树兼容层)
-    let (state_text, _due) =
-        crate::contracts::build_state_prompt(contract, assistant_vars.tree(), turn_id);
-    // 自动识别首楼里的状态栏占位符:含占位符时提示模型占位符由前端渲染,状态文本仅走本轮气泡
-    let slot = find_first_message_status_slot(history);
-    let slot_hint = match &slot {
-        Some(s) if s.has_placeholder => "\n\n[首楼状态栏]\n开场白包含状态栏占位符 <StatusPlaceHolderImpl/>,由前端脚本渲染为动态状态栏,\
-             无需也不可写入首楼。状态变化时调用 update_status_bar 工具输出本轮状态栏文本(仅显示在本轮回复气泡)。"
-            .to_string(),
-        Some(_) => "\n\n[首楼状态栏]\n开场白无 <StatusPlaceHolderImpl/> 占位符:状态栏仅显示在本轮回复气泡。".to_string(),
-        None => "\n\n[首楼状态栏]\n会话无开场白:状态栏仅显示在本轮回复气泡。".to_string(),
-    };
-    // 专用 prompt:仅含当前状态、更新方式(工具)、首楼状态栏说明与正文;低温度提高遵循度
-    let system = format!(
-        "你是「变量状态更新分析器」。根据角色本轮回复,判断变量树是否还有未反映的状态变化,并更新状态栏。\n\n[当前状态](可能已包含本轮部分更新)\n{}\n\n[更新方式]\n\
-         通过调用工具完成更新,不要输出任何正文或标签:\n\
-         - update_variables:传入 JSON Patch 数组(支持 replace / delta / insert / remove / move,路径对应当前状态的键)\n\
-         - update_status_bar:传入状态栏文本(中文简要描述关键状态变化,条目间用「·」分隔,如「好感度 0→3 · 情绪:恐慌→稍安」)\n\
-         状态无变化且状态栏无需更新时,不调用任何工具。{}",
-        state_text,
-        slot_hint
-    );
-    let user = format!("角色的回复:\n{content}\n\n请分析并输出。");
-    let messages = vec![
-        LlmMessage::plain("system", &system),
-        LlmMessage::plain("user", &user),
-    ];
+    let messages = status_call_messages(history, content, assistant_vars, contract, turn_id);
     let mut p = params.clone();
     // G3:变量两步生成独立温度档。设置 mvu_temperature 非空时覆盖内置 0.3,
     // 允许与正文 default_temperature 解耦(变量调用单独降温度提高结构化遵循度)。

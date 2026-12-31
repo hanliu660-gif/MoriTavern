@@ -113,7 +113,7 @@ onMounted(() => {
               :disabled="busyId === b.id"
               @click="unbindToGlobal(b)"
             >
-              转为全局
+              转为全局（其他角色也可用）
             </button>
           </div>
         </div>

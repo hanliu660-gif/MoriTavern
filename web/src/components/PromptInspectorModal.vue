@@ -1,12 +1,15 @@
 <script setup lang="ts">
+import ToolWindowHead from './reader/ToolWindowHead.vue';
+import { useReaderMode } from './reader/readerMode';
 // 请求透视镜（Prompt Inspector）：顶栏一键直达，透明查看即将发给模型的完整消息树、
 // 世界书命中条目、当前 MVU 变量快照与自动脱敏的 JSON 请求体。
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useAppStore } from '../store';
 import * as api from '../api';
 import { authorizedFetch, BASE } from '../api/client';
 import { useDialogFocus } from '../composables/useDialogFocus';
+import { readTavernCalls } from '../composables/resourceFrameUtils';
 import { showToast } from '../composables/useFeedback';
 import {
   buildRedactedPayload,
@@ -28,7 +31,7 @@ const close = (): void => emit('close');
 useDialogFocus(modalMask, close);
 
 const store = useAppStore();
-const { currentSessionId, currentCharacterId, currentCharacterName, appMode, model, mvuVariables } =
+const { currentSessionId, currentCharacterId, currentCharacterName, model, mvuVariables } =
   storeToRefs(store);
 
 type InspectorTab = 'tree' | 'diag' | 'json';
@@ -64,7 +67,7 @@ const redactedJsonText = computed(() => {
   try {
     return JSON.stringify(
       buildRedactedPayload({
-        mode: sourceMode.value === 'st_preset' ? 'st_preset' : appMode.value,
+        mode: sourceMode.value,
         presetName: presetName.value || undefined,
         model: model.value || undefined,
         characterName: currentCharacterName.value || undefined,
@@ -91,7 +94,9 @@ function expandAll(openAll: boolean): void {
   expandedIdx.value = next;
 }
 
-async function loadCompatDiag(): Promise<void> {
+let request = 0;
+onBeforeUnmount(() => { request++; });
+async function loadCompatDiag(id = request): Promise<void> {
   try {
     const qs = new URLSearchParams();
     if (currentCharacterId.value) qs.set('character_id', currentCharacterId.value);
@@ -99,21 +104,19 @@ async function loadCompatDiag(): Promise<void> {
     qs.set('top', '30');
     const res = await authorizedFetch(`${BASE}/diagnostics/compat?${qs.toString()}`, undefined, false);
     if (res.ok) {
-      compatDiag.value = (await res.json()) as Record<string, unknown>;
+      const data = await res.json() as Record<string, unknown>;
+      if (id === request) compatDiag.value = data;
     }
   } catch {
-    compatDiag.value = null;
+    if (id === request) compatDiag.value = null;
   }
 }
 
 async function copyCompatDiag(): Promise<void> {
-  if (!compatDiag.value) await loadCompatDiag();
-  let localCallLog: unknown[];
-  try {
-    localCallLog = JSON.parse(localStorage.getItem('kedai.tavern-call-log') ?? '[]') as unknown[];
-  } catch {
-    localCallLog = [];
-  }
+  const id = request;
+  if (!compatDiag.value) await loadCompatDiag(id);
+  if (id !== request) return;
+  const localCallLog = readTavernCalls();
   const payload = {
     compat_diag: compatDiag.value,
     local_tavern_call_log: localCallLog.slice(-15),
@@ -139,7 +142,12 @@ const compatTelemetry = computed(() =>
 );
 
 async function loadInspector(): Promise<void> {
-  if (loading.value) return;
+  if (!props.open || loading.value || store.chatUnavailable) return;
+  const id = ++request;
+  const sessionId = currentSessionId.value;
+  const characterId = currentCharacterId.value;
+  const current = () => id === request && props.open && characterId === currentCharacterId.value &&
+    sessionId === currentSessionId.value && !store.chatUnavailable;
   loading.value = true;
   counting.value = false;
   errorMsg.value = '';
@@ -147,41 +155,36 @@ async function loadInspector(): Promise<void> {
   compatDiag.value = null;
   presetName.value = '';
   blocks.value = [];
-  void loadCompatDiag();
+  void loadCompatDiag(id);
   try {
     let loadedSt = false;
-    if (appMode.value !== 'task') {
-      try {
-        const cfg = await api.getPromptInject();
-        if (cfg.mode === 'st_preset' && cfg.st_preset) {
-          const preview = await api.previewPresetMessages({
-            sessionId: currentSessionId.value,
-            characterId: currentCharacterId.value,
-          });
-          sourceMode.value = 'st_preset';
-          presetName.value = preview.preset_name || 'ST 预设';
-          blocks.value = (preview.messages ?? []).map((m) => ({
-            index: m.index,
-            role: m.role || 'system',
-            sourceId: m.source_id || `msg-${m.index}`,
-            sourceName: m.source_name || m.source_id || m.kind || `消息 #${m.index + 1}`,
-            kind: m.kind || '',
-            depth: m.depth,
-            content: m.content ?? '',
-          }));
-          loadedSt = true;
-        }
-      } catch {
-        /* 回退常规层预览 */
+    try {
+      const cfg = await api.getPromptInject(characterId);
+      if (!current()) return;
+      if (cfg.mode === 'st_preset' && cfg.st_preset) {
+        const preview = await api.previewPresetMessages({ sessionId, characterId });
+        if (!current()) return;
+        sourceMode.value = 'st_preset';
+        presetName.value = preview.preset_name || '未命名预设';
+        blocks.value = (preview.messages ?? []).map((m) => ({
+          index: m.index,
+          role: m.role || 'system',
+          sourceId: m.source_id || `msg-${m.index}`,
+          sourceName: m.source_name || m.source_id || m.kind || `消息 #${m.index + 1}`,
+          kind: m.kind || '',
+          depth: m.depth,
+          content: m.content ?? '',
+        }));
+        loadedSt = true;
       }
+    } catch {
+      /* 回退常规层预览 */
     }
 
     if (!loadedSt) {
-      const preview = await api.getPromptPreview(
-        currentSessionId.value ?? undefined,
-        currentCharacterId.value ?? undefined,
-        appMode.value,
-      );
+      if (!current()) return;
+      const preview = await api.getPromptPreview(sessionId ?? undefined, characterId ?? undefined);
+      if (!current()) return;
       sourceMode.value = 'layers';
       warnings.value = (preview.warnings ?? []).map((w) => String(w));
       blocks.value = (preview.layers ?? []).map((l, idx) => {
@@ -208,12 +211,14 @@ async function loadInspector(): Promise<void> {
         }
       }),
     );
-    blocks.value = blocks.value.map((b, i) => ({ ...b, tokens: tokenList[i] }));
+    if (current()) blocks.value = blocks.value.map((b, i) => ({ ...b, tokens: tokenList[i] }));
   } catch (e: unknown) {
-    errorMsg.value = `读取请求预览失败：${e instanceof Error ? e.message : String(e)}`;
+    if (current()) errorMsg.value = `读取请求预览失败：${e instanceof Error ? e.message : String(e)}`;
   } finally {
-    loading.value = false;
-    counting.value = false;
+    if (id === request) {
+      loading.value = false;
+      counting.value = false;
+    }
   }
 }
 
@@ -227,15 +232,25 @@ async function copyJson(): Promise<void> {
 }
 
 watch(
-  () => props.open,
-  (isOpen) => {
-    if (isOpen) {
-      activeTab.value = 'tree';
-      void loadInspector();
+  [() => props.open, currentCharacterId, currentSessionId, () => store.chatRevision, () => store.chatUnavailable],
+  ([open, , , , unavailable]) => {
+    request++;
+    loading.value = false;
+    counting.value = false;
+    compatDiag.value = null;
+    blocks.value = [];
+    if (!open) return;
+    activeTab.value = 'tree';
+    if (unavailable) {
+      errorMsg.value = '会话尚未加载，恢复后会自动刷新预览。';
+      return;
     }
+    void loadInspector();
   },
   { immediate: true },
 );
+
+const reading = useReaderMode();
 </script>
 
 <template>
@@ -249,11 +264,12 @@ watch(
     @click.self="close"
   >
     <div class="sv-modal pi-modal">
+      <ToolWindowHead v-if="reading" title="请求预览" icon="scan-eye" @close="close" />
       <div class="sv-modal-head">
         <div>
-          <h3 class="sv-modal-title">请求透视镜（Prompt Inspector）</h3>
+          <h3 v-if="!reading" class="sv-modal-title">请求透视镜（Prompt Inspector）</h3>
           <p class="pi-sub">
-            透明查看即将发给模型的真实拼接顺序、世界书命中与 Token 分布 · 导出已自动脱敏
+            只读预览当前草稿的拼接顺序、世界书命中与 Token 分布。刷新不会发送消息。已发送的调用请看「问题排查」里的「调用记录」。
           </p>
         </div>
         <div class="pi-head-actions">
@@ -267,19 +283,19 @@ watch(
           <button
             type="button"
             class="sv-btn ghost sv-btn-sm"
-            :disabled="loading"
+            :disabled="loading || store.chatUnavailable"
             @click="loadInspector"
           >
             {{ loading ? '刷新中…' : '刷新预览' }}
           </button>
-          <button type="button" class="sv-icon-btn" aria-label="关闭请求透视镜" @click="close">✕</button>
+          <button v-if="!reading" type="button" class="sv-icon-btn" aria-label="关闭请求透视镜" @click="close">✕</button>
         </div>
       </div>
 
       <!-- 概览数字条 -->
       <div class="pi-summary-bar">
         <span class="pi-chip">
-          模式：<strong>{{ sourceMode === 'st_preset' ? `ST 预设 · ${presetName}` : '分层提示词' }}</strong>
+          {{ sourceMode === 'st_preset' ? '预设' : '模式' }}：<strong>{{ sourceMode === 'st_preset' ? presetName : '分层提示词' }}</strong>
         </span>
         <span class="pi-chip">消息块：<strong>{{ summary.totalBlocks }}</strong></span>
         <span class="pi-chip">

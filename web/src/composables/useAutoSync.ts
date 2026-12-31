@@ -5,6 +5,8 @@
 // 3. 失败不弹窗打断阅读，仅在云端配额满时给出轻提示。
 import { onBeforeUnmount, onMounted, watch } from 'vue';
 import { storeToRefs } from 'pinia';
+import { receiveSyncResult } from './refreshSyncedData';
+import { useLanReceipts } from './useLanReceipts';
 import { useAppStore } from '../store';
 import {
   getSyncConfig,
@@ -19,6 +21,7 @@ const POST_REPLY_DEBOUNCE_MS = 45_000;
 
 export function useAutoSync(): void {
   const store = useAppStore();
+  const observeLan = useLanReceipts(store);
   const { generating, lastError } = storeToRefs(store);
 
   let cachedCfg: SyncConfigView | null = null;
@@ -26,42 +29,50 @@ export function useAutoSync(): void {
   let pushTimer: ReturnType<typeof setTimeout> | null = null;
   let inFlight = false;
 
-  async function refreshCfg(): Promise<SyncConfigView | null> {
-    try {
-      const res = await getSyncConfig();
-      cachedCfg = res.config;
-      return cachedCfg;
-    } catch {
-      return cachedCfg;
-    }
+  let paused = false;
+  let generation = 0;
+
+  function pauseUntilConfirmed(): void {
+    paused = true;
+    generation++;
+    if (pushTimer) clearTimeout(pushTimer);
+    pushTimer = null;
+  }
+
+  function onConfirmed(ev: Event): void {
+    generation++;
+    paused = false;
+    onConfigUpdated(ev);
   }
 
   function hasTarget(cfg: SyncConfigView | null): 'cloud' | 'webdav' | null {
-    if (!cfg || !cfg.auto_sync_enabled) return null;
-    if (cfg.cloud_logged_in) return 'cloud';
-    if (cfg.webdav_url.trim()) return 'webdav';
+    if (!cfg || cfg.auto_sync_enabled !== true) return null;
+    if (cfg.cloud_logged_in === true) return typeof cfg.cloud_url === 'string' && cfg.cloud_url.trim() ? 'cloud' : null;
+    if (cfg.cloud_logged_in === false && typeof cfg.webdav_url === 'string' && cfg.webdav_url.trim()) return 'webdav';
     return null;
   }
 
   async function executeSilent(direction: 'pull' | 'push'): Promise<void> {
-    if (inFlight) return;
-    const cfg = cachedCfg ?? (await refreshCfg());
-    const target = hasTarget(cfg);
-    if (!target) return;
+    if (inFlight || paused) return;
     inFlight = true;
+    const started = generation;
     try {
-      const report =
+      // 以执行当下的服务端偏好为准，读取失败时绝不沿用旧范围。
+      const { config, lan } = await getSyncConfig();
+      if (lan) observeLan(lan);
+      if (paused || started !== generation) return;
+      cachedCfg = config;
+      const target = hasTarget(config);
+      if (!target) return;
+      const report = await receiveSyncResult(store, direction, async () =>
         target === 'cloud'
           ? (await runCloudSync(direction, 'merge')).report
-          : await runWebdavSync(direction, 'merge');
-      if (
-        direction === 'pull' &&
-        (report.characters_merged > 0 || report.sessions_merged > 0 || report.messages_merged > 0)
-      ) {
-        await store.loadCharacters().catch(() => {});
-        if (store.currentCharacterId) {
-          await store.selectCharacter(store.currentCharacterId).catch(() => {});
-        }
+          : runWebdavSync(direction, 'merge'));
+      if (report.remote_copies) {
+        showToast('远端不同版本已备份至本机 backups/sync-conflicts。', 'info');
+      }
+      if (report.conflicts || report.forks || report.skipped_sessions) {
+        showToast('同步时有冲突、分支或跳过的会话，请到「数据与备份」核对。', 'info');
       }
     } catch (e) {
       const msg = (e as Error)?.message || '';
@@ -78,6 +89,7 @@ export function useAutoSync(): void {
   function onConfigUpdated(ev: Event): void {
     const detail = (ev as CustomEvent<SyncConfigView>).detail;
     if (detail) {
+      generation++;
       cachedCfg = detail;
     }
   }
@@ -85,27 +97,28 @@ export function useAutoSync(): void {
   onMounted(() => {
     if (typeof window !== 'undefined') {
       window.addEventListener('mori:sync-config-updated', onConfigUpdated);
+      window.addEventListener('mori:sync-preferences-pending', pauseUntilConfirmed);
+      window.addEventListener('mori:sync-preferences-confirmed', onConfirmed);
     }
     startupTimer = setTimeout(() => {
-      void refreshCfg().then((cfg) => {
-        if (hasTarget(cfg)) {
-          void executeSilent('pull');
-        }
-      });
+      void executeSilent('pull');
     }, STARTUP_PULL_DELAY_MS);
   });
 
   onBeforeUnmount(() => {
     if (typeof window !== 'undefined') {
       window.removeEventListener('mori:sync-config-updated', onConfigUpdated);
+      window.removeEventListener('mori:sync-preferences-pending', pauseUntilConfirmed);
+      window.removeEventListener('mori:sync-preferences-confirmed', onConfirmed);
     }
+    pauseUntilConfirmed();
     if (startupTimer) clearTimeout(startupTimer);
     if (pushTimer) clearTimeout(pushTimer);
   });
 
   watch(generating, (isGen, wasGen) => {
     if (!wasGen || isGen || lastError.value) return;
-    if (!hasTarget(cachedCfg)) return;
+    if (paused || !hasTarget(cachedCfg)) return;
     if (pushTimer) clearTimeout(pushTimer);
     pushTimer = setTimeout(() => {
       void executeSilent('push');

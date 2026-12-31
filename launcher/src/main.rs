@@ -1,28 +1,15 @@
-// Kedai 图形启动器
-//
-// 存在意义:替代 start.ps1。本机 .ps1 无文件关联,双击不执行;且 PowerShell 启动器
-// 用 Start-Process 后立即打印 [OK] 就返回,从不校验进程是否真的活着——失败时窗口
-// 一闪而过,用户看不到任何原因。
-//
-// 本启动器的职责(顺序即优先级):
-//   1) 从 exe 位置定位项目根(不依赖工作目录,双击时 cwd 不可靠)
-//   2) 校验构建产物存在,缺失时给出「该跑哪条命令」的明确指引
-//   3) 迁移旧数据:桌面版数据目录在 %APPDATA%,与命令行版的 <root>\data 是两套,
-//      项目本身无迁移逻辑,直接启动会得到一个空库(角色全没、API Key 丢失)
-//   4) 探测 3001 端口:区分「Kedai 已在运行」与「被别的程序占用」
-//   5) 拉起桌面应用,并确认它真的活着 + 服务真的就绪,失败则弹窗报出可读原因
-//
-// 所有失败路径都以 MessageBox 呈现,不依赖控制台。
-
-// 测试构建需要控制台输出,故仅在非 test 时隐藏控制台窗口
+// MoriTavern 图形启动器。项目元数据与构建指纹由共用脚本核验。
+// 不迁移或修改用户资料，也不从调试目录选择替代程序。
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
 use std::io::{Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
+#[path = "../../src-tauri/src/path_identity.rs"]
+mod path_identity;
 #[path = "../../src-tauri/src/process_owner.rs"]
 pub mod process_owner;
 
@@ -31,24 +18,7 @@ pub mod process_owner;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-/// 派生控制台程序(sqlite3)的标准姿势:带 CREATE_NO_WINDOW。
-///
-/// 本启动器自身无控制台(GUI 子系统),不设该标志时每个子进程都会新开一个可见黑窗
-/// (2026-09-18,与后端 exec/desktop.rs 同源修复)。
-/// 例外:下方 build.ps1 那条 powershell 是**故意**要可见窗口(CREATE_NEW_CONSOLE,
-/// 用于呈现耗时数分钟的构建进度),故不经过本函数。
-fn hidden_command(program: &str) -> Command {
-    let mut c = Command::new(program);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        c.creation_flags(CREATE_NO_WINDOW);
-    }
-    c
-}
-
-// ---------------------------------------------------------------- Win32 绑定
-
+#[cfg(windows)]
 #[link(name = "user32")]
 extern "system" {
     fn MessageBoxW(hwnd: isize, text: *const u16, caption: *const u16, utype: u32) -> i32;
@@ -65,32 +35,33 @@ const ERROR_ALREADY_EXISTS: i32 = 183;
 
 const MB_OK: u32 = 0x0000;
 const MB_YESNO: u32 = 0x0004;
-const MB_YESNOCANCEL: u32 = 0x0003;
 const MB_ICONERROR: u32 = 0x0010;
-const MB_ICONWARNING: u32 = 0x0030;
 const MB_ICONINFO: u32 = 0x0040;
 const IDYES: i32 = 6;
-const IDNO: i32 = 7;
 
+#[cfg(windows)]
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
+#[cfg(windows)]
 fn msgbox(text: &str, caption: &str, flags: u32) -> i32 {
     unsafe { MessageBoxW(0, wide(text).as_ptr(), wide(caption).as_ptr(), flags) }
 }
 
+#[cfg(not(windows))]
+fn msgbox(text: &str, caption: &str, _: u32) -> i32 {
+    eprintln!("{caption}：{text}");
+    0
+}
+
 fn fail(text: &str) -> ! {
-    msgbox(text, "Kedai 启动失败", MB_OK | MB_ICONERROR);
+    msgbox(text, "MoriTavern 启动失败", MB_OK | MB_ICONERROR);
     std::process::exit(1);
 }
 
-fn warn(text: &str) {
-    msgbox(text, "Kedai 提示", MB_OK | MB_ICONWARNING);
-}
-
 fn confirm(text: &str) -> bool {
-    msgbox(text, "Kedai", MB_YESNO | MB_ICONINFO) == IDYES
+    msgbox(text, "MoriTavern", MB_YESNO | MB_ICONINFO) == IDYES
 }
 
 // ---------------------------------------------------------------- 单实例守卫
@@ -115,13 +86,12 @@ fn acquire_named_instance(_name: &str) -> bool {
 }
 
 fn acquire_single_instance() -> bool {
-    acquire_named_instance(r"Local\Kedai-Launcher-Singleton")
+    acquire_named_instance(r"Local\MoriTavern-Launcher-Singleton")
 }
 
 // ---------------------------------------------------------------- 项目根定位
 
-/// 从 exe 所在目录向上找项目根。判据与 server-rs 的 project_root() 保持一致:
-/// 同时存在 web\ 且存在 server-rs\ 或 data\。
+/// 从 exe 向上查找含前端、服务端及版本清单的源码目录。
 ///
 /// 双击启动时 cwd 是桌面或 System32,绝不能用 current_dir() 推断。
 fn locate_root() -> Option<PathBuf> {
@@ -129,7 +99,8 @@ fn locate_root() -> Option<PathBuf> {
     let mut dir = exe.parent()?.to_path_buf();
     for _ in 0..6 {
         let looks_like_root = dir.join("web").is_dir()
-            && (dir.join("server-rs").is_dir() || dir.join("data").is_dir());
+            && dir.join("server-rs").is_dir()
+            && dir.join("package.json").is_file();
         if looks_like_root {
             return Some(dir);
         }
@@ -146,9 +117,9 @@ fn locate_root() -> Option<PathBuf> {
 enum PortState {
     /// 端口空闲,可以启动
     Free,
-    /// 端口返回健康响应；此状态不证明进程属于 Kedai
+    /// 端口返回健康响应；此状态不证明进程属于 MoriTavern
     HealthyResponse,
-    /// 端口被别的程序占了(连得上但不是 Kedai)
+    /// 端口被别的程序占了(连得上但不是 MoriTavern)
     Occupied,
 }
 
@@ -201,9 +172,22 @@ fn probe_port(addr: SocketAddr) -> PortState {
 }
 
 /// 健康响应必须来自本次创建的子进程；相同端口上的其他响应不能替它报就绪。
-fn child_service_ready(addr: SocketAddr, pid: u32) -> std::io::Result<bool> {
-    Ok(probe_port(addr) == PortState::HealthyResponse
-        && process_owner::listener_owned_by(addr, pid)?)
+fn child_service_ready(addr: SocketAddr, pid: u32, expected: &Path) -> std::io::Result<bool> {
+    if probe_port(addr) != PortState::HealthyResponse
+        || !process_owner::listener_owned_by(addr, pid)?
+    {
+        return Ok(false);
+    }
+    #[cfg(windows)]
+    {
+        let child = process_owner::VerifiedProcess::open(pid, &[expected.to_path_buf()])?;
+        Ok(child.pid == pid)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = expected;
+        Ok(true)
+    }
 }
 
 /// 读 .env 里的 PORT(若存在)。启动器必须和服务端看同一个端口,
@@ -245,447 +229,131 @@ fn parse_port(content: &str) -> Option<u16> {
     None
 }
 
-// ---------------------------------------------------------------- 数据迁移
-
-/// 桌面应用把 DATA_DIR 强制指向 %APPDATA%\com.kedai.app\data(见 src-tauri/src/lib.rs),
-/// 而命令行版用 <root>\data。项目里没有任何跨目录迁移逻辑,于是第一次改用桌面版的人
-/// 会看到一个全新空库:角色卡全空、settings.json 里的 API Key 丢失、历史会话不见。
-///
-/// 这里只在目标目录「明显是全新的」时迁移,且迁移前把被覆盖的文件改名备份,可回滚。
-fn migrate_data_if_needed(root: &Path) {
-    let appdata = match std::env::var("APPDATA") {
-        Ok(v) if !v.trim().is_empty() => PathBuf::from(v),
-        _ => return,
-    };
-    let dst = appdata.join("com.kedai.app").join("data");
-    let src = root.join("data");
-
-    if !src.is_dir() {
-        return;
+// 只允许由 Portable.ps1 核过版本、源码、前端及程序指纹的当前便携版。
+// 路径始终从原生 PathBuf 拼接，不解析 PowerShell 打印的本地化路径。
+fn desktop_from_version(root: &Path, output: &[u8]) -> Option<PathBuf> {
+    let version = std::str::from_utf8(output)
+        .ok()?
+        .trim_end_matches(['\r', '\n']);
+    if version.is_empty()
+        || version.contains("..")
+        || version.ends_with('.')
+        || !version
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'+' | b'-'))
+    {
+        return None;
     }
-    // 源目录得真的有东西可搬
-    let src_db = src.join("kedai.db");
-    let src_settings = src.join("settings.json");
-    if !src_db.is_file() && !src_settings.is_file() {
-        return;
-    }
-    // 目标不存在 = 桌面版还没跑过,首次启动时由服务自己建即可,但我们提前搬更省事
-    if !dst.exists() && std::fs::create_dir_all(&dst).is_err() {
-        return;
-    }
-
-    if !looks_pristine(&dst) {
-        // 目标已有真实使用痕迹,绝不碰——用户可能已经在桌面版里积累了新数据
-        return;
-    }
-
-    let prompt = format!(
-        "检测到桌面版数据目录是空的,而命令行版有既有数据。\n\n\
-         桌面版和命令行版使用两个不同的数据目录,项目本身不会自动搬迁,\n\
-         直接启动会得到一个空白的 Kedai(角色卡为空、API Key 丢失)。\n\n\
-         来源:{}\n目标:{}\n\n是否现在迁移?(被覆盖的文件会先备份,可回滚)",
-        src.display(),
-        dst.display()
-    );
-    if !confirm(&prompt) {
-        return;
-    }
-
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-
-    // 目标可能已被空库跑过一次,留下属于那个空库的 WAL/SHM。
-    // 新主库覆盖上去后,这对陈旧的 WAL 会被回放到不匹配的库上导致损坏,必须先清掉。
-    for suffix in ["kedai.db-wal", "kedai.db-shm"] {
-        let _ = std::fs::remove_file(dst.join(suffix));
-    }
-
-    match copy_tree(&src, &dst, stamp) {
-        Ok(n) => {
-            // 数据库里的 avatar_path 存的是绝对路径,指向旧目录。
-            // 文件搬了但路径没改的话,一旦旧目录被删/移动,头像就全丢。
-            let note = match rewrite_avatar_paths(&dst, &src) {
-                Ok(0) => String::new(),
-                Ok(k) => format!("\n已修正 {k} 条头像路径。"),
-                Err(e) => format!("\n注意:头像路径未能自动修正({e}),头像可能显示不出来。"),
-            };
-            msgbox(
-                &format!(
-                    "已迁移 {n} 个文件到桌面版数据目录。{note}\n\n{}",
-                    dst.display()
-                ),
-                "Kedai 数据迁移完成",
-                MB_OK | MB_ICONINFO,
-            );
-        }
-        Err(e) => {
-            warn(&format!(
-                "数据迁移未能完成:{e}\n\n启动会继续,但桌面版可能显示为空白数据。"
-            ));
+    let core = version.split(['-', '+']).next()?;
+    let mut parts = core.split('.');
+    for _ in 0..3 {
+        let component = parts.next()?;
+        if component.is_empty() || !component.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
         }
     }
-}
-
-/// 把 characters.avatar_path 里的旧目录前缀改写为新目录。
-///
-/// 数据库存的是绝对路径,只搬文件不改库,头像会在旧目录消失后集体失效。
-/// 启动器刻意零依赖,不内嵌 sqlite,这里借用系统 sqlite3;没有它就如实报告,
-/// 让用户知道头像可能显示不出来,而不是留下一个沉默的坏状态。
-fn rewrite_avatar_paths(dst: &Path, old_root: &Path) -> Result<usize, String> {
-    let db = dst.join("kedai.db");
-    if !db.is_file() {
-        return Ok(0);
+    if parts.next().is_some() {
+        return None;
     }
-    let old = old_root.to_string_lossy().replace('\'', "''");
-    let new = dst.to_string_lossy().replace('\'', "''");
-    if old == new {
-        return Ok(0);
-    }
-
-    let sql = format!(
-        "UPDATE characters SET avatar_path = replace(avatar_path, '{old}', '{new}') \
-         WHERE avatar_path LIKE '{old}%'; SELECT changes();"
-    );
-
-    let out = hidden_command("sqlite3")
-        .arg(&db)
-        .arg(&sql)
-        .output()
-        .map_err(|_| "系统未提供 sqlite3 命令".to_string())?;
-
-    if !out.status.success() {
-        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
-    }
-    let n = String::from_utf8_lossy(&out.stdout)
-        .trim()
-        .lines()
-        .last()
-        .and_then(|l| l.trim().parse::<usize>().ok())
-        .unwrap_or(0);
-    Ok(n)
+    let exe = root
+        .join("dist")
+        .join(format!("MoriTavern-portable-{version}"))
+        .join("MoriTavern.exe");
+    exe.is_file().then_some(exe)
 }
 
-/// 目标目录是否「还没被真正用过」。
-/// 判据:没有 settings.json(用户一存设置就会生成),且 characters 下除内置角色外没有别的卡。
-fn looks_pristine(dst: &Path) -> bool {
-    if dst.join("settings.json").is_file() {
-        return false;
-    }
-    let chars = dst.join("characters");
-    if let Ok(entries) = std::fs::read_dir(&chars) {
-        for e in entries.flatten() {
-            let name = e.file_name().to_string_lossy().to_string();
-            if name != "builtin-system.json" {
-                return false;
-            }
-        }
-    }
-    true
+fn powershell_script(root: &Path, relative: &str) -> Command {
+    let mut command = Command::new("powershell.exe");
+    command
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+        ])
+        .arg(root.join(relative))
+        .current_dir(root);
+    command
 }
 
-/// 递归复制。已存在的目标文件先改名为 .bak-<stamp> 再覆盖,保证可回滚。
-/// 跳过日志与备份类文件,避免把陈年垃圾也搬过去。
-fn copy_tree(src: &Path, dst: &Path, stamp: u64) -> std::io::Result<usize> {
-    let mut count = 0usize;
-    std::fs::create_dir_all(dst)?;
-    for entry in std::fs::read_dir(src)? {
-        let entry = entry?;
-        let name = entry.file_name();
-        let name_str = name.to_string_lossy().to_string();
-
-        // 这些不该跨目录搬:日志属于各自实例,.bak/.verify 是开发残留。
-        //
-        // -wal/-shm 尤其危险:它们与特定的 kedai.db 强绑定。若把源库的 WAL 搬到
-        // 目标、或让目标残留的旧 WAL 遇上新主库,SQLite 会把不匹配的 WAL 回放到
-        // 主库上,直接损坏数据。只搬主库文件,让 SQLite 自己重建 WAL 才安全。
-        if name_str.ends_with(".log")
-            || name_str.starts_with(".verify")
-            || name_str.contains(".bak-")
-            || name_str.ends_with("-wal")
-            || name_str.ends_with("-shm")
-        {
-            continue;
-        }
-
-        let from = entry.path();
-        let to = dst.join(&name);
-        if from.is_dir() {
-            count += copy_tree(&from, &to, stamp)?;
-        } else {
-            if to.exists() {
-                let backup = dst.join(format!("{name_str}.bak-{stamp}"));
-                // 备份失败就跳过这个文件,宁可不迁也不做不可回滚的覆盖
-                if std::fs::rename(&to, &backup).is_err() {
-                    continue;
-                }
-            }
-            std::fs::copy(&from, &to)?;
-            count += 1;
-        }
-    }
-    Ok(count)
-}
-
-// ---------------------------------------------------------------- 产物定位
-
-struct Artifacts {
-    desktop: Option<PathBuf>,
-    server: Option<PathBuf>,
-    web_dist: bool,
-}
-
-fn find_artifacts(root: &Path) -> Artifacts {
-    let first_existing =
-        |cands: &[PathBuf]| -> Option<PathBuf> { cands.iter().find(|p| p.is_file()).cloned() };
-
-    // 便携目录产物(build-portable.ps1 的输出)优先:构建脚本结束时会删除
-    // src-tauri\target,那里的 exe 只是构建中间态,常态下不存在。
-    // Tauri 原始产物名取决于 [[bin]]/package name,作为回退保留。
-    let desktop = first_existing(&[
-        root.join("dist/Kedai-portable/Kedai.exe"),
-        root.join("src-tauri/target/release/mori-desktop.exe"),
-        root.join("src-tauri/target/release/kedai.exe"),
-    ]);
-    let server = first_existing(&[
-        root.join("dist/mori-server.exe"),
-        root.join("server-rs/target/release/mori-server.exe"),
-        root.join("src-tauri/target/release/mori-server.exe"),
-        root.join("server-rs/target/debug/mori-server.exe"),
-    ]);
-    let web_dist = root.join("web/dist/index.html").is_file();
-
-    Artifacts {
-        desktop,
-        server,
-        web_dist,
-    }
-}
-
-// ---------------------------------------------------------------- 新鲜度检测
-
-/// 递归取目录(含子文件)与单文件的最新修改时间;路径不存在跳过。
-fn latest_mtime(path: &Path, latest: &mut SystemTime) {
-    let meta = match std::fs::metadata(path) {
-        Ok(m) => m,
-        Err(_) => return,
-    };
-    if meta.is_dir() {
-        if let Ok(entries) = std::fs::read_dir(path) {
-            for e in entries.flatten() {
-                latest_mtime(&e.path(), latest);
-            }
-        }
-        return;
-    }
-    if let Ok(t) = meta.modified() {
-        if t > *latest {
-            *latest = t;
-        }
-    }
-}
-
-/// 产品源码(web/src、server-rs/src、src-tauri/src、构建脚本与配置)的最新修改时间。
-/// 与 start.ps1 的 Get-LatestSourceTime 扫描表保持一致。
-fn latest_source_mtime(root: &Path) -> SystemTime {
-    let mut latest = latest_web_source_mtime(root);
-    let rust = latest_rust_source_mtime(root);
-    if rust > latest {
-        latest = rust;
-    }
-    latest
-}
-
-/// 仅前端源码:决定 web/dist 的新鲜度。
-fn latest_web_source_mtime(root: &Path) -> SystemTime {
-    let paths = [
-        root.join("web/src"),
-        root.join("web/public"),
-        root.join("web/index.html"),
-        root.join("web/vite.config.ts"),
-        root.join("web/tsconfig.json"),
-        root.join("web/package.json"),
-    ];
-    latest_mtime_of(&paths)
-}
-
-/// 仅后端/壳源码与构建脚本:决定 mori-server / 便携版 exe 的新鲜度。
-/// 与前端分开比较,避免「改后端导致 web/dist 被误判过期」而触发全量构建。
-fn latest_rust_source_mtime(root: &Path) -> SystemTime {
-    let paths = [
-        root.join("server-rs/src"),
-        root.join("server-rs/build.rs"),
-        root.join("server-rs/Cargo.toml"),
-        root.join("server-rs/Cargo.lock"),
-        root.join("src-tauri/src"),
-        root.join("src-tauri/build.rs"),
-        root.join("src-tauri/tauri.conf.json"),
-        root.join("src-tauri/Cargo.toml"),
-        root.join("src-tauri/Cargo.lock"),
-        root.join("tools/build-portable.ps1"),
-        root.join("build.ps1"),
-    ];
-    latest_mtime_of(&paths)
-}
-
-fn latest_mtime_of(paths: &[PathBuf]) -> SystemTime {
-    let mut latest = UNIX_EPOCH;
-    for p in paths {
-        latest_mtime(p, &mut latest);
-    }
-    latest
-}
-
-/// 增量构建(debug 后端 + web/dist)是否已经覆盖当前源码。
-/// watch.ps1 / build.ps1 -Dev 只更新这两处,不产出便携版;启动器据此把「源码更新」
-/// 区分为「已有增量产物可看」而不是无脑弹全量重建。
-fn incremental_build_fresh(root: &Path) -> bool {
-    incremental_build_fresh_within(root, Duration::from_secs(120))
-}
-
-/// 带宽容窗口的版本(测试用 0 容忍做精确断言)。
-fn incremental_build_fresh_within(root: &Path, grace: Duration) -> bool {
-    let server_time = [
-        root.join("server-rs/target/debug/mori-server.exe"),
-        root.join("server-rs/target/release/mori-server.exe"),
-    ]
-    .iter()
-    .filter_map(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok())
-    .max();
-    let server_fresh = match server_time {
-        Some(t) => latest_rust_source_mtime(root)
-            .duration_since(t)
-            .map(|d| d <= grace)
-            .unwrap_or(true),
-        None => false,
-    };
-    let web_fresh =
-        match std::fs::metadata(root.join("web/dist/index.html")).and_then(|m| m.modified()) {
-            Ok(t) => latest_web_source_mtime(root)
-                .duration_since(t)
-                .map(|d| d <= grace)
-                .unwrap_or(true),
-            Err(_) => false,
-        };
-    server_fresh && web_fresh
-}
-
-/// 便携版产物是否比源码旧(超过 2 分钟宽容窗口,与 start.ps1 一致)。
-fn artifact_stale(root: &Path, exe: &Path) -> bool {
-    let src = latest_source_mtime(root);
-    let art = match std::fs::metadata(exe).and_then(|m| m.modified()) {
-        Ok(t) => t,
-        Err(_) => return true,
-    };
-    let grace = Duration::from_secs(120);
-    src.duration_since(art).map(|d| d > grace).unwrap_or(false)
-}
-
-// ---------------------------------------------------------------- 两版漂移检测
-
-/// 测试版与便携版的构建指纹是否不一致。
-/// mtime 检测只能发现「产物比源码旧」,发现不了「两版各自从不同的 web/dist 编译」
-/// (旧构建流程默认只刷新测试版,便携版会整体落后)。sidecar 指纹比对补上这个盲区。
-/// 任一 sidecar 缺失视为无法判定(不误报),仍由 mtime 检测兜底。
-fn versions_drifted(root: &Path, desktop: &Path) -> bool {
-    let test_exe = root.join("dist/mori-server.exe");
-    if !test_exe.is_file() || !desktop.is_file() {
-        return false;
-    }
-    match (sidecar_dist_hash(&test_exe), sidecar_dist_hash(desktop)) {
-        (Some(a), Some(b)) => a != b,
-        _ => false,
-    }
-}
-
-/// 读取 <exe>.build.json 的 dist_hash 字段。sidecar 由 tools/Write-BuildStamp.ps1
-/// 以紧凑扁平 JSON 写出;零依赖启动器不引入 JSON 库,按固定模式做子串提取。
-fn sidecar_dist_hash(exe: &Path) -> Option<String> {
-    let mut name = exe.file_name()?.to_os_string();
-    name.push(".build.json");
-    let sidecar = exe.with_file_name(name);
-    let content = std::fs::read_to_string(sidecar).ok()?;
-    extract_json_string(&content, "dist_hash")
-}
-
-fn extract_json_string(json: &str, key: &str) -> Option<String> {
-    let pat = format!("\"{key}\":\"");
-    let start = json.find(&pat)? + pat.len();
-    let rest = &json[start..];
-    let end = rest.find('"')?;
-    let val = &rest[..end];
-    if val.is_empty() {
-        None
-    } else {
-        Some(val.to_string())
-    }
-}
-
-/// 端口被旧 Kedai 实例占用时追加到启动决策弹窗的说明。
-///
-/// 旧实现在构建检测之前单独弹「是否结束旧实例」,紧接着再弹「启动测试版/重建/取消」,
-/// 一次双击看到两个弹窗。现在把接管说明并进同一条决策文案,只问一次。
-fn port_takeover_note(port: u16, port_busy: bool) -> String {
-    if port_busy {
-        format!(
-            "\n\n端口 {port} 已有服务响应。正式版会先核对程序路径与数据目录，核验通过才接管；\n\
-             增量测试版要求先手动关闭现有实例。"
-        )
-    } else {
-        String::new()
-    }
-}
-
-/// 端口被占用时是否仍需单独弹窗征询。
-/// 已经问过构建/启动决策(用户明确选择了要启动哪个版本)就不再二次提问——
-/// 正式版的身份核验与接管已在决策文案中说明。
-fn needs_port_confirmation(port_busy: bool, decision_shown: bool) -> bool {
-    port_busy && !decision_shown
-}
-
-/// 启动增量构建的测试版(浏览器)。start.ps1 -NoRebuild 会选中最新 debug/release 产物;
-/// 图形启动器只负责打开新的控制台窗口,生命周期由 start.ps1 自己管理。
-fn launch_incremental_test(root: &Path) -> bool {
-    let script = root.join("start.ps1");
-    if !script.is_file() {
-        return false;
-    }
+fn verified_desktop(root: &Path) -> Option<PathBuf> {
+    let mut command = powershell_script(root, "launcher/src/Portable.ps1");
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        Command::new("powershell")
-            .args([
-                "-NoProfile",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-                script.to_str().unwrap_or_default(),
-                "-NoRebuild",
-            ])
-            .current_dir(root)
-            .creation_flags(0x0000_0010) // CREATE_NEW_CONSOLE
-            .spawn()
-            .is_ok()
+        command.creation_flags(CREATE_NO_WINDOW);
     }
-    #[cfg(not(windows))]
-    {
-        Command::new("powershell")
-            .args([
-                "-NoProfile",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-                script.to_str().unwrap_or_default(),
-                "-NoRebuild",
-            ])
-            .current_dir(root)
-            .spawn()
-            .is_ok()
+    let output = command.arg("-ResolveDesktop").output().ok()?;
+    if !output.status.success() {
+        return None;
     }
+    desktop_from_version(root, &output.stdout)
 }
 
-// ---------------------------------------------------------------- 启动
+fn rebuild(root: &Path) -> bool {
+    let mut command = powershell_script(root, "build.ps1");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0000_0010); // CREATE_NEW_CONSOLE
+    }
+    command.status().is_ok_and(|s| s.success())
+}
+
+fn desktop_command(exe: &Path) -> Command {
+    let mut command = Command::new(exe);
+    // 即使项目的 .env 或开发终端设置了外部前端，也只使用正式内置界面或兼容补丁。
+    command
+        .current_dir(exe.parent().expect("便携程序目录"))
+        .env("KEDAI_WEB_DIST", "");
+    command
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum DesktopStartup {
+    Waiting,
+    Ready,
+    Closed,
+    StillStarting,
+}
+
+const STILL_STARTING: &str = "60 秒内还未检测到本机服务。\n\n\
+    如果正在选择或复制旧资料，请完成后等待酒馆加载。关闭这条提示不会中断操作。\n\n\
+    如果没有待处理的窗口，且长时间没有进入酒馆，请查看启动日志（如有）。\n\
+    %APPDATA%\\io.moritavern.client\\logs\\tauri-start-error.log";
+
+fn check_desktop_startup(
+    child: std::io::Result<Option<std::process::ExitStatus>>,
+    deadline_elapsed: bool,
+    service_ready: impl FnOnce() -> std::io::Result<bool>,
+) -> Result<DesktopStartup, String> {
+    // 旧资料选库在服务启动之前。用户取消时桌面程序会以 0 退出。
+    if let Some(status) = child.map_err(|e| format!("无法检查桌面程序的运行状态。{e}"))?
+    {
+        if status.success() {
+            return Ok(DesktopStartup::Closed);
+        }
+        let code = status
+            .code()
+            .map(|c| c.to_string())
+            .unwrap_or_else(|| "未知".into());
+        return Err(format!(
+            "桌面程序启动后意外退出（退出码 {code}）。\n\n\
+             请检查 Microsoft Edge WebView2 Runtime 是否已安装，原资料目录是否可访问。\n\
+             如有服务启动日志，可查看以下文件。\n\
+             %APPDATA%\\io.moritavern.client\\logs\\tauri-start-error.log"
+        ));
+    }
+    if service_ready().map_err(|e| format!("核对已启动实例的 TCP 归属失败。{e}"))? {
+        return Ok(DesktopStartup::Ready);
+    }
+    Ok(if deadline_elapsed {
+        DesktopStartup::StillStarting
+    } else {
+        DesktopStartup::Waiting
+    })
+}
 
 fn main() {
     // 单实例守卫:第二份启动器直接退出,避免双击/连点叠出两个检测弹窗。
@@ -696,225 +364,75 @@ fn main() {
     let root = match locate_root() {
         Some(r) => r,
         None => fail(
-            "找不到 Kedai 项目根目录。\n\n\
+            "找不到 MoriTavern 项目根目录。\n\n\
              启动器需要放在项目根目录下(与 web\\、server-rs\\ 同级),\n\
              或其 target\\release\\ 子目录中。\n\n\
-             请把 Kedai.exe 移回项目根目录后重试。",
+             请把启动器移回项目根目录后重试。",
         ),
     };
 
-    let data_dir = std::env::var("APPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| root.clone())
-        .join("com.kedai.app")
-        .join("data");
-    eprintln!("[信息] DATA_DIR={}", data_dir.display());
+    let desktop = match verified_desktop(&root) {
+        Some(path) => path,
+        None => {
+            if !confirm(
+                "未找到有效的当前版本，或源码比程序更新。\n\n是否运行 build.ps1 重新构建森屿便携版？\n取消后不会启动其他版本。"
+            ) {
+                return;
+            }
+            if !rebuild(&root) {
+                fail("重新构建失败，未启动旧版。请在项目目录运行 .\\build.ps1 检查原因。");
+            }
+            verified_desktop(&root).unwrap_or_else(|| fail(
+                "重建后程序或构建指纹仍未通过校验。\n请核对 package.json 版本及 dist 下对应版本的 MoriTavern.exe。"
+            ))
+        }
+    };
 
     let port = resolve_port(&root);
-    let addr: SocketAddr = match format!("127.0.0.1:{port}").parse() {
-        Ok(a) => a,
-        Err(_) => fail(&format!("端口配置非法:{port}")),
-    };
-
-    let art = find_artifacts(&root);
-
-    let desktop = match art.desktop {
-        Some(d) => d,
-        None => {
-            let hint = if art.server.is_some() && art.web_dist {
-                "后端和前端产物都在,只差桌面应用本身。"
-            } else {
-                "构建产物不完整。"
-            };
-            fail(&format!(
-                "未找到桌面应用产物 Kedai.exe(期望位于 dist\\Kedai-portable\\)。\n\n{hint}\n\n\
-                 请在项目根目录 {} 打开 PowerShell 执行:\n\n\
-                 npm install\n\
-                 .\\build.ps1\n\n\
-                 首次构建 Tauri 需要较长时间,请耐心等待完成。",
-                root.display()
-            ));
-        }
-    };
-
-    // 端口只探测不提问:端口接管与构建决策合并到同一个弹窗,一次启动最多问一次。
-    // 被别的程序占着的话,启动多少次都是白屏,直接报错(单一弹窗)。
-    let port_state = probe_port(addr);
-    if port_state == PortState::Occupied {
-        fail(&format!(
-            "端口 {port} 已被其它程序占用,Kedai 无法启动。\n\n\
-             该端口上有程序在响应,但它不是 Kedai 服务。\n\n\
-             解决办法(任选其一):\n\
-             1. 关掉占用该端口的程序;\n\
-             2. 在项目根目录的 .env 中改用别的端口,例如 PORT=3002\n\
-                (没有 .env 就复制 .env.example 为 .env)。\n\n\
-             查占用者:在 PowerShell 执行\n\
-             Get-Process -Id (Get-NetTCPConnection -LocalPort {port}).OwningProcess",
-        ));
-    }
-    let port_busy = port_state == PortState::HealthyResponse;
-
-    // 触发重建的三类原因:① 源码比产物新(mtime);② 两版构建指纹不一致(sidecar);
-    // ③ 源码更新已由增量构建(debug + web/dist)覆盖——此时不强迫全量重建,而是让用户
-    // 选择「启动增量测试版 / 重建便携版 / 直接启动当前便携版」。
-    // (与 start.ps1 的自动重建语义一致;直接双击 dist 内 exe 无此保障)。
-    let drifted = versions_drifted(&root, &desktop);
-    let stale = artifact_stale(&root, &desktop);
-    let mut launch_test = false;
-    let mut decision_shown = false;
-    let rebuild = if drifted || stale {
-        let note = port_takeover_note(port, port_busy);
-        let incremental = !drifted && stale && incremental_build_fresh(&root);
-        decision_shown = true;
-        if incremental {
-            let choice = msgbox(
-                &format!(
-                    "检测到源码更新已通过本地增量编译(debug 后端 + web/dist 已是最新)。\n\n\
-                     是否直接启动测试版(浏览器)?\n\n\
-                     选「是」:启动增量构建的测试版(数据目录与桌面版一致)\n\
-                     选「否」:重建便携版(前端 + Rust,数分钟)\n\
-                     选「取消」:直接启动当前便携版{note}"
-                ),
-                "Kedai",
-                MB_YESNOCANCEL | MB_ICONINFO,
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    match probe_port(addr) {
+        PortState::Free => {}
+        PortState::Occupied => fail(&format!(
+            "本机端口 {port} 已被其他程序占用。请先关闭占用程序，或在项目配置中选择其他端口。"
+        )),
+        PortState::HealthyResponse => {
+            msgbox(
+                &format!("本机端口 {port} 已有服务运行。请返回已打开的窗口。如需升级，请先保存草稿并退出原窗口。"),
+                "森屿酒馆 · 已有服务运行",
+                MB_OK | MB_ICONINFO,
             );
-            launch_test = choice == IDYES;
-            choice == IDNO
-        } else {
-            let prompt = if drifted {
-                "检测到测试版与便携版的构建指纹不一致(两版曾分开构建)。\n\n\
-                 是否现在自动重建并同步两版?(前端 + Rust 编译,首次或全量需数分钟)\n\n\
-                 选「是」开始重建并自动启动新版;选「否」直接启动当前便携版。"
-            } else {
-                "检测到源码比当前程序新。\n\n\
-                 是否现在自动重建?(前端 + Rust 编译,首次或全量需数分钟)\n\n\
-                 选「是」开始重建并自动启动新版;选「否」直接启动当前版本。"
-            };
-            confirm(&format!("{prompt}{note}"))
+            return;
         }
-    } else {
-        false
-    };
-
-    if rebuild {
-        // build.ps1 默认双端同步产出(测试版 + 便携版),重建即对齐指纹
-        let script = root.join("build.ps1");
-        #[cfg(windows)]
-        let status = {
-            use std::os::windows::process::CommandExt;
-            // 新控制台窗口呈现构建进度(启动器自身无控制台)
-            Command::new("powershell")
-                .args([
-                    "-NoProfile",
-                    "-ExecutionPolicy",
-                    "Bypass",
-                    "-File",
-                    script.to_str().unwrap_or_default(),
-                ])
-                .current_dir(&root)
-                .creation_flags(0x0000_0010) // CREATE_NEW_CONSOLE
-                .status()
-        };
-        #[cfg(not(windows))]
-        let status = Command::new("powershell")
-            .arg(script.to_str().unwrap_or_default())
-            .current_dir(&root)
-            .status();
-        match status {
-            Ok(s) if s.success() => {}
-            Ok(s) => fail(&format!(
-                "自动重建失败(退出码 {:?}),请在上面的构建窗口中查看错误。\n\
-                 修复后重新双击本启动器,或手动执行 .\\build.ps1。",
-                s.code()
-            )),
-            Err(e) => fail(&format!("无法启动构建脚本:{e}\n请手动执行 .\\build.ps1。")),
-        }
-        // 重建后产物路径不变(build.ps1 原地更新 dist\Kedai-portable\Kedai.exe)
     }
 
-    // 增量浏览器版不接管其他实例；正式版由壳按最终 AppConfig 核验并接管。
-    if launch_test && probe_port(addr) != PortState::Free {
-        fail(&format!(
-            "端口 {port} 已有实例运行，请先关闭它，再启动增量测试版；未结束任何现有进程。"
-        ));
-    }
-    if needs_port_confirmation(port_busy, decision_shown)
-        && !confirm(&format!(
-            "端口 {port} 已有服务响应。\n\n正式版将核对完整程序路径和数据目录，只有属于同一安装和数据目录的旧 Kedai 实例才会被接管。\n\n是否继续启动正式版？"
-        ))
-    {
-        fail("已取消启动，现有进程保持运行。");
-    }
-
-    if launch_test {
-        if !launch_incremental_test(&root) {
-            fail("无法启动测试版:请检查项目根 start.ps1 是否存在、是否可执行。");
-        }
-        return;
-    }
-
-    // 数据迁移必须发生在启动之前:服务一旦起来就会在空目录里建库并写入,
-    // 之后再迁就要面对「两边都有数据」的合并问题。
-    migrate_data_if_needed(&root);
-
-    // 工作目录设为项目根,让服务端的 dotenvy 能找到 .env
-    // (dotenvy 从 cwd 起向上搜,双击时 cwd 是桌面,.env 会被静默忽略)
-    let mut child = match Command::new(&desktop).current_dir(&root).spawn() {
+    let mut child = match desktop_command(&desktop).spawn() {
         Ok(c) => c,
         Err(e) => fail(&format!(
             "无法启动桌面应用:{e}\n\n路径:{}\n\n\
-             若提示被拒绝访问,请检查杀毒软件是否拦截,或以管理员身份重试。",
+             请检查程序是否完整，并确认具有启动权限。",
             desktop.display()
         )),
     };
 
-    // 核心:确认它真的活着。这正是 start.ps1 缺失的一步——
-    // Start-Process 成功不代表进程没有秒退。
     let deadline = Instant::now() + Duration::from_secs(60);
-    let mut service_ready = false;
-
-    while Instant::now() < deadline {
-        // 进程提前退出 = 启动失败,立刻报出退出码和日志位置
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                let code = status
-                    .code()
-                    .map(|c| c.to_string())
-                    .unwrap_or_else(|| "未知".into());
-                fail(&format!(
-                    "桌面应用启动后立即退出(退出码 {code})。\n\n\
-                     常见原因:\n\
-                     1. 缺少 WebView2 运行时——请安装 Microsoft Edge WebView2 Runtime;\n\
-                     2. 服务启动失败——查看日志:\n\
-                        %APPDATA%\\com.kedai.app\\logs\\tauri-start-error.log\n\
-                     3. 数据库损坏——检查 %APPDATA%\\com.kedai.app\\data\\kedai.db"
-                ));
+    loop {
+        match check_desktop_startup(child.try_wait(), Instant::now() >= deadline, || {
+            child_service_ready(addr, child.id(), &desktop)
+        }) {
+            Ok(DesktopStartup::Ready | DesktopStartup::Closed) => return,
+            Ok(DesktopStartup::Waiting) => std::thread::sleep(Duration::from_millis(400)),
+            Ok(DesktopStartup::StillStarting) => {
+                msgbox(STILL_STARTING, "森屿酒馆 · 等待启动", MB_OK | MB_ICONINFO);
+                return;
             }
-            Ok(None) => {}
-            Err(_) => break,
+            Err(error) => fail(&error),
         }
-
-        if child_service_ready(addr, child.id())
-            .unwrap_or_else(|error| fail(&format!("核对已启动实例的 TCP 归属失败：{error}")))
-        {
-            service_ready = true;
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(400));
-    }
-
-    if !service_ready {
-        // 进程还活着但服务没起来:窗口大概率是白屏,给出可查证的下一步
-        warn(&format!(
-            "桌面应用已启动,但 60 秒内后端服务仍未就绪。\n\n\
-             窗口可能显示为空白。请查看日志:\n\
-             %APPDATA%\\com.kedai.app\\logs\\\n\n\
-             其中 tauri-start-error.log 若存在,会记录服务启动失败的原因。\n\n\
-             服务地址:http://127.0.0.1:{port}/"
-        ));
     }
 }
 
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod portable_contract;

@@ -128,10 +128,7 @@ async fn run_phone_llm(
         tool_choice: crate::models::types::ToolChoice::None,
         connection_id: None,
         parallel_tool_calls: None,
-        step_budget: None,
-        semantic_guard: None,
         response_format: None,
-        focused_action: false,
         reasoning_effort: None,
     };
     let chunks = conn

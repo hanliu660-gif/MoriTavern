@@ -4,7 +4,6 @@ import { renderToString } from 'vue/server-renderer';
 import { createPinia, setActivePinia, type Pinia } from 'pinia';
 import { useAppStore } from '../store';
 import CallTracePanel from './CallTracePanel.vue';
-import type { TaskLlmCall } from '../api';
 
 // CallTracePanel 冒烟测试:项目无 jsdom / @vue/test-utils,沿用 settingsSections.test.ts 的
 // SSR 模式(createSSRApp + renderToString)。SSR 不触发 onMounted/watch,因此面板不会真正
@@ -31,30 +30,9 @@ async function render(setup?: (store: ReturnType<typeof useAppStore>) => void): 
   return renderToString(app);
 }
 
-function makeCall(over: Partial<TaskLlmCall> = {}): TaskLlmCall {
-  return {
-    id: 'c1',
-    task_id: 't1',
-    phase: 'step',
-    step_index: 2,
-    model: 'deepseek-chat',
-    prompt_summary: '提示词摘要',
-    response_summary: '响应摘要',
-    prompt_tokens: 10,
-    completion_tokens: 20,
-    reasoning_tokens: 0,
-    elapsed_ms: 1234,
-    status: 'ok',
-    created_at: '2026-08-28T00:00:00.000Z',
-    ...over,
-  };
-}
-
 describe('CallTracePanel(调用追踪内容,面板合并后为 AgentPanel「调用情况」tab 组件)', () => {
   it('聊天模式空态:渲染不炸,显示「暂无调用记录」', async () => {
-    const html = await render((store) => {
-      store.appMode = 'roleplay';
-    });
+    const html = await render(() => {});
     // 合并后不再自带面板头(「调用情况」标题由 AgentPanel tab 条提供)
     expect(html).not.toContain('sv-agent-panel-head');
     expect(html).toContain('推理链');
@@ -62,101 +40,8 @@ describe('CallTracePanel(调用追踪内容,面板合并后为 AgentPanel「调�
     expect(html).toContain('暂无调用记录');
   });
 
-  it('任务模式空态:显示「暂无调用记录」', async () => {
-    const html = await render((store) => {
-      store.appMode = 'task';
-      store.currentTaskId = 't1';
-      store.taskCalls = [];
-    });
-    expect(html).toContain('调用记录');
-    expect(html).toContain('暂无调用记录');
-  });
-
-  it('任务模式有记录:渲染阶段中文标签/模型/token/耗时/状态徽标', async () => {
-    const html = await render((store) => {
-      store.appMode = 'task';
-      store.currentTaskId = 't1';
-      store.taskCalls = [
-        makeCall(),
-        makeCall({ id: 'c2', phase: 'planner', step_index: null, status: 'error', elapsed_ms: 500 }),
-      ];
-    });
-    expect(html).toContain('调用记录');
-    // 步骤序号契约:后端落库 step_index 为 0 起,面板展示 +1(下标 2 → 步骤 #3)
-    expect(html).toContain('步骤 #3');
-    expect(html).toContain('规划');
-    expect(html).toContain('deepseek-chat');
-    expect(html).toContain('30'); // tokens 合计 10 + 20(SSR 插值锚点隔断「30 tokens」连续文本,分开断言)
-    expect(html).toContain('tokens');
-    expect(html).toContain('1.2s');
-    expect(html).toContain('500ms');
-    expect(html).toContain('正常');
-    expect(html).toContain('错误');
-    // 摘要默认收起,不渲染 <pre>
-    expect(html).not.toContain('提示词摘要');
-  });
-
-  it('P2:工具循环汇总行(agent/subagent)带「工具循环」徽标,单次调用行不带', async () => {
-    const html = await render((store) => {
-      store.appMode = 'task';
-      store.currentTaskId = 't1';
-      store.taskCalls = [
-        makeCall({ id: 'c1', phase: 'agent', step_index: 0 }),
-        makeCall({ id: 'c2', phase: 'subagent', step_index: null }),
-        makeCall({ id: 'c3', phase: 'step', step_index: 1 }),
-        makeCall({ id: 'c4', phase: 'planner', step_index: null }),
-      ];
-    });
-    // 只有 agent/subagent 两行是整轮工具循环的汇总;step/planner 仍是一次调用
-    expect(html.match(/>工具循环</g)).toHaveLength(2);
-  });
-
-  it('P2:失败且 0 token 显示「未记录」;非零失败与成功零用量照常显示数字', async () => {
-    const html = await render((store) => {
-      store.appMode = 'task';
-      store.currentTaskId = 't1';
-      store.taskCalls = [
-        makeCall({ id: 'c1', status: 'error', prompt_tokens: 0, completion_tokens: 0 }),
-        makeCall({ id: 'c2', status: 'error', prompt_tokens: 4, completion_tokens: 5 }),
-        makeCall({ id: 'c3', status: 'ok', prompt_tokens: 0, completion_tokens: 0 }),
-      ];
-    });
-    // 历史任务/超时丢弃的失败行不把「没拿到用量」伪装成真实 0 消耗
-    expect(html.match(/未记录/g)).toHaveLength(1);
-    expect(html).toContain('该次调用失败且未返回用量');
-    // 非零失败行与成功零用量行保持数字口径
-    expect(html).toContain('9 tokens');
-    expect(html.match(/0 tokens/g)).toHaveLength(1);
-  });
-
-  it('被调流程小结(二维批次 7b 收口):动态层次数与 token 单列,无动态调用时不显示', async () => {
-    const html = await render((store) => {
-      store.appMode = 'task';
-      store.currentTaskId = 't1';
-      store.taskCalls = [
-        makeCall(), // 入口层 step:不计入被调流程
-        makeCall({ id: 'c2', phase: 'call.d1', step_index: 0 }),
-        // 被调流程**内部**挂的静态子图:phase 仍是 subflow 前缀,但路径含 d 段 → 必须计入
-        makeCall({ id: 'c3', phase: 'subflow.d1.2', step_index: 1 }),
-      ];
-    });
-    expect(html).toContain('其中被调流程(对比模式)2 次调用');
-    expect(html).toContain('60'); // 两次各 10 + 20
-    // 被调流程的调用行走 call 分支的中文标签(不再裸露 `call.d1`)
-    expect(html).toContain('被调流程(调用#1 内)');
-    expect(html).not.toContain('call.d1');
-
-    const plain = await render((store) => {
-      store.appMode = 'task';
-      store.currentTaskId = 't1';
-      store.taskCalls = [makeCall()];
-    });
-    expect(plain).not.toContain('其中被调流程');
-  });
-
   it('聊天模式有推理链与工具调用时渲染对应内容', async () => {
     const html = await render((store) => {
-      store.appMode = 'roleplay';
       store.agent = {
         phase: 'executing',
         stepText: '正在调用工具',
@@ -165,127 +50,15 @@ describe('CallTracePanel(调用追踪内容,面板合并后为 AgentPanel「调�
         draft: '',
         chain: [{ at: 1, text: '规划完成', detail: '3 步' }],
         pendingTool: null,
-        toolCalls: [{ name: 'web_search', input: {}, output: '结果', status: 'done', risk: 'safe' }],
+        toolCalls: [{ name: 'memory_read', input: {}, output: '结果', status: 'done', risk: 'safe' }],
         flowProgress: null,
         retryable: false,
       };
     });
     expect(html).toContain('规划完成');
-    expect(html).toContain('web_search');
+    expect(html).toContain('memory_read');
     expect(html).toContain('safe');
     expect(html).toContain('完成');
   });
 
-  it('截断标记:finish_reason=length 渲染醒目「截断」徽标,stop/缺省不渲染', async () => {
-    const html = await render((store) => {
-      store.appMode = 'task';
-      store.currentTaskId = 't1';
-      store.taskCalls = [
-        makeCall({ id: 'c1', finish_reason: 'length' }),
-        makeCall({ id: 'c2', phase: 'planner', step_index: null, finish_reason: 'stop' }),
-        makeCall({ id: 'c3', phase: 'summarize', step_index: null }),
-      ];
-    });
-    // 仅 length 行带截断徽标(SSR 摘要默认收起,仅行内一处)
-    expect(html.match(/sv-badge trunc/g)).toHaveLength(1);
-    expect(html).toContain('截断');
-  });
-
-  it('步骤序号契约:step_index 0 起、面板展示 +1(首步行显示 步骤 #1,绝不出现 #0)', async () => {
-    const html = await render((store) => {
-      store.appMode = 'task';
-      store.currentTaskId = 't1';
-      store.taskCalls = [makeCall({ id: 'c1', step_index: 0 })];
-    });
-    expect(html).toContain('步骤 #1');
-    expect(html).not.toContain('步骤 #0');
-  });
-
-  it('阶段标签:team 汇总行 phase=summary 显示「汇总」,不落原始字符串', async () => {
-    const html = await render((store) => {
-      store.appMode = 'task';
-      store.currentTaskId = 't1';
-      store.taskCalls = [
-        makeCall({ id: 'c1', phase: 'summary', step_index: null }),
-        makeCall({ id: 'c2', phase: 'final_audit', step_index: null }),
-      ];
-    });
-    expect(html).toContain('汇总');
-    expect(html).toContain('终审');
-    // 未命中分支会原样渲染 phase 字符串;summary 已有专属分支,不应裸露
-    expect(html).not.toContain('>summary<');
-  });
-
-  it('进行中伪行(批次 R4):liveBuffers 非空时列表顶部出现伪行,阶段标签与步骤序号正确', async () => {
-    const html = await render((store) => {
-      store.appMode = 'task';
-      store.currentTaskId = 't1';
-      store.taskCalls = [makeCall({ id: 'c1', step_index: 0 })];
-      // key 契约:`${phase}:${step_index ?? ''}`(store.appendLiveDelta 同款)
-      store.liveBuffers = new Map([
-        ['step:1', '半截流式文本'],
-        ['planner:', '规划增量'],
-      ]);
-    });
-    expect(html).toContain('正在生成');
-    expect(html).toContain('流式中');
-    // 伪行复用阶段标签契约(step_index 0 起展示 +1);SSR 插值锚点会隔断连续文本,分段断言
-    expect(html).toContain('步骤 #2');
-    expect(html.match(/正在生成/g), '两条缓冲应各出一条伪行').toHaveLength(2);
-    // 伪行在正式行之前(列表顶部)
-    expect(html.indexOf('正在生成')).toBeLessThan(html.indexOf('步骤 #1'));
-    // 展开区默认收起:流式文本不渲染
-    expect(html).not.toContain('半截流式文本');
-  });
-
-  it('进行中伪行:无缓冲时不渲染;伪行消失后正式行仍在(llm_call 落库对齐)', async () => {
-    const html = await render((store) => {
-      store.appMode = 'task';
-      store.currentTaskId = 't1';
-      store.taskCalls = [makeCall({ id: 'c1', step_index: 0 })];
-      store.liveBuffers = new Map();
-    });
-    expect(html).not.toContain('正在生成');
-    expect(html).toContain('步骤 #1');
-  });
-});
-
-// 静态子图(二维批次 6b):嵌套调用按 phase=`subflow.<父下标链>` 归属,
-// 标签要能读出「从哪一步挂进来的」与「子图里的第几步」
-describe('CallTracePanel 静态子图阶段标签(二维批次 6b)', () => {
-  it('subflow.<父下标> 显示为「子流程(#父 内) #子步」,不裸露 phase 字符串', async () => {
-    const html = await render((store) => {
-      store.appMode = 'task';
-      store.currentTaskId = 't1';
-      store.taskCalls = [
-        makeCall({ id: 'c1', phase: 'subflow.1', step_index: 2 }),
-        makeCall({ id: 'c2', phase: 'subflow.1.0', step_index: 0 }),
-      ];
-    });
-    // 父下标与子下标都是 0 起,展示时 +1
-    expect(html).toContain('子流程(#2 内) #3');
-    // 再嵌一层:父链 #2›#1,叶子 #1
-    expect(html).toContain('子流程(#2›#1 内) #1');
-    // 未命中分支会原样渲染 phase;子图已有专属分支,不应裸露英文 phase
-    expect(html).not.toContain('subflow');
-  });
-
-  it('脏数据兜底:phase 的路径段非数字时原样回退,不渲染 #NaN', async () => {
-    const html = await render((store) => {
-      store.appMode = 'task';
-      store.currentTaskId = 't1';
-      store.taskCalls = [
-        // 裸 `subflow`(无路径段)
-        makeCall({ id: 'c1', phase: 'subflow', step_index: 0 }),
-        // `subflow.`(空路径段)
-        makeCall({ id: 'c2', phase: 'subflow.', step_index: 1 }),
-        // 手改 phase 出的非数字段
-        makeCall({ id: 'c3', phase: 'subflow.x', step_index: 2 }),
-      ];
-    });
-    expect(html).not.toContain('NaN');
-    expect(html).toContain('子流程 #1');
-    expect(html).toContain('子流程 #2');
-    expect(html).toContain('子流程(x 内) #3');
-  });
 });

@@ -1,16 +1,20 @@
 <script setup lang="ts">
 // 生图工作台 · 分页 3：画风预设库（含「吸收他人画风」：提示词 / PNG 元数据 / 视觉识图 / 当前角色卡立绘）& 角色外貌 DNA 档案库
-import { ref } from 'vue';
+import { onBeforeUnmount, ref } from 'vue';
+import { withImageSpendConfirmation } from '../../composables/useImageSpend';
 import { useAppStore } from '../../store';
 import {
   absorbImageStyle,
   extractCharacterDna,
   fetchDefaultImageStyles,
+  type CharacterDnaEntry,
   type ImageGenConfig,
 } from '../../api/imageGen';
 import { showToast } from '../../composables/useFeedback';
 
 const appStore = useAppStore();
+let disposed = false;
+onBeforeUnmount(() => { disposed = true; });
 const draft = defineModel<ImageGenConfig>('draft', { required: true });
 const emit = defineEmits<{ (e: 'dirty'): void }>();
 
@@ -21,6 +25,28 @@ const absorbImageDataUrl = ref('');
 const absorbImageName = ref('');
 const absorbing = ref(false);
 const restoringDefaults = ref(false);
+
+function removeStylePreset(index: number): void {
+  const cfg = draft.value;
+  const [removed] = cfg.style_presets.splice(index, 1);
+  if (cfg.active_style_id === removed?.id) cfg.active_style_id = cfg.style_presets[0]?.id ?? null;
+  emit('dirty');
+}
+
+function renameOutfit(person: CharacterDnaEntry, index: number, event: Event): void {
+  const outfit = person.outfits[index];
+  if (!outfit || !(event.target instanceof HTMLInputElement)) return;
+  const selected = !!outfit.name && outfit.name === person.active_outfit;
+  outfit.name = event.target.value;
+  if (selected) person.active_outfit = outfit.name;
+  emit('dirty');
+}
+
+function removeOutfit(person: CharacterDnaEntry, index: number): void {
+  const [removed] = person.outfits.splice(index, 1);
+  if (person.active_outfit === removed?.name) person.active_outfit = '';
+  emit('dirty');
+}
 
 function addStylePreset(): void {
   const id = `style-${Date.now()}`;
@@ -104,7 +130,11 @@ async function runAbsorbStyle(payload?: {
   }
   absorbing.value = true;
   try {
-    const res = await absorbImageStyle(body);
+    const { value: prompt } = absorbPromptText;
+    const { value: image } = absorbImageDataUrl;
+    const current = () => !disposed && absorbPromptText.value === prompt && absorbImageDataUrl.value === image;
+    const res = await withImageSpendConfirmation('style', () => absorbImageStyle(body), current);
+    if (!res || !current()) return;
     draft.value.style_presets.unshift(res.style);
     draft.value.active_style_id = res.style.id;
     absorbPromptText.value = '';
@@ -169,9 +199,13 @@ async function runExtractCurrentCharacterDna(): Promise<void> {
     showToast('请先在侧栏选中一个角色卡', 'info');
     return;
   }
+  if (extractingDna.value) return;
   extractingDna.value = true;
+  const id = appStore.currentCharacterId;
   try {
-    const dna = await extractCharacterDna(appStore.currentCharacterId);
+    const current = () => !disposed && id === appStore.currentCharacterId;
+    const dna = await withImageSpendConfirmation('dna', () => extractCharacterDna(id), current);
+    if (!dna || !current()) return;
     draft.value.character_dna.unshift(dna);
     emit('dirty');
     showToast(`已从「${dna.name}」自动提炼外貌 DNA 与服装！`, 'success');
@@ -246,20 +280,21 @@ async function runExtractCurrentCharacterDna(): Promise<void> {
           :class="{ active: draft.active_style_id === st.id }"
         >
           <div class="kd-ig-card-head">
-            <label class="kd-ig-check-inline">
+            <div class="kd-ig-check-inline">
               <input
                 type="radio"
                 name="active-style"
+                :aria-label="`启用画风 ${st.name}`"
                 :checked="draft.active_style_id === st.id"
                 @change="draft.active_style_id = st.id; emit('dirty')"
               />
-              <input v-model="st.name" type="text" class="sv-input kd-ig-mini-in" @input="emit('dirty')" />
-            </label>
+              <input v-model="st.name" type="text" aria-label="画风名称" class="sv-input kd-ig-mini-in" @input="emit('dirty')" />
+            </div>
             <button
               v-if="draft.style_presets.length > 1"
               type="button"
               class="kd-ig-del"
-              @click="draft.style_presets.splice(idx, 1); emit('dirty')"
+              @click="removeStylePreset(idx)"
             >删</button>
           </div>
           <div class="kd-ig-grid-2">
@@ -315,9 +350,9 @@ async function runExtractCurrentCharacterDna(): Promise<void> {
         </label>
         <div class="kd-ig-outfits">
           <div v-for="(o, oIdx) in d.outfits" :key="oIdx" class="kd-ig-outfit-row">
-            <input v-model="o.name" type="text" class="sv-input kd-ig-outfit-name" placeholder="#服装名" @input="emit('dirty')" />
+            <input :value="o.name" type="text" class="sv-input kd-ig-outfit-name" placeholder="#服装名" @input="renameOutfit(d, oIdx, $event)" />
             <input v-model="o.tags" type="text" class="sv-input kd-ig-outfit-tags" placeholder="服装标签…" @input="emit('dirty')" />
-            <button type="button" class="kd-ig-del" @click="d.outfits.splice(oIdx, 1); emit('dirty')">×</button>
+            <button type="button" class="kd-ig-del" aria-label="删除服装" @click="removeOutfit(d, oIdx)">×</button>
           </div>
           <button type="button" class="sv-btn ghost sv-btn-sm" @click="d.outfits.push({ name: `服装${d.outfits.length + 1}`, tags: '' }); emit('dirty')">+ 加一套服装</button>
         </div>
@@ -340,19 +375,30 @@ async function runExtractCurrentCharacterDna(): Promise<void> {
 .kd-ig-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2-5); }
 .kd-span-2 { grid-column: span 2; }
 .kd-ig-field { display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--text-xs); color: var(--sv-ink-soft); }
+.kd-ig-card, .kd-ig-inline, .kd-ig-style-item, .kd-ig-field,
+.kd-ig-check-inline, .kd-ig-stack input, .kd-ig-stack select {
+  min-width: 0;
+  max-width: 100%;
+}
+.kd-ig-stack .sv-btn { white-space: normal; overflow-wrap: anywhere; }
+.kd-ig-check-inline { flex: 1 1 0; }
+.kd-ig-check-inline input[type="radio"] { flex: none; }
 .kd-ig-mini-in, .kd-ig-mini-sel { width: auto; }
 .kd-ig-textarea { resize: vertical; width: 100%; box-sizing: border-box; }
 .kd-ig-check-inline { display: inline-flex; align-items: center; gap: var(--space-1-5); font-size: var(--text-xs); color: var(--sv-ink); cursor: pointer; }
 .kd-ig-file-btn { display: inline-flex; align-items: center; cursor: pointer; }
-.kd-ig-del { border: none; background: transparent; color: var(--sv-red); padding: var(--space-1) var(--space-1-5); font-size: var(--text-xs); cursor: pointer; }
+.kd-ig-del { min-height: 44px; min-width: 44px; border: none; background: transparent; color: var(--sv-red); padding: var(--space-1) var(--space-1-5); font-size: var(--text-xs); cursor: pointer; }
 .kd-ig-style-list { display: flex; flex-direction: column; gap: var(--space-2-5); }
 .kd-ig-style-item { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-2-5); border-radius: var(--radius); border: var(--bw-thin) solid var(--sv-line); background: var(--sv-bg); }
 .kd-ig-style-item.active { border-color: var(--sv-pink-deep); }
 .kd-ig-at { font-weight: 700; color: var(--sv-pink-deep); }
 .kd-ig-outfits { display: flex; flex-direction: column; gap: var(--space-1-5); }
-.kd-ig-outfit-row { display: grid; grid-template-columns: 120px 1fr auto; gap: var(--space-1-5); }
-@media (max-width: 767px) {
-  .kd-ig-grid-2 { grid-template-columns: 1fr; }
+.kd-ig-outfit-row { display: grid; grid-template-columns: minmax(0, 120px) minmax(0, 1fr) auto; gap: var(--space-1-5); }
+@container image-studio (max-width: 500px) {
+  .kd-ig-grid-2 { grid-template-columns: minmax(0, 1fr); }
+  .kd-ig-outfit-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .kd-ig-outfit-tags { grid-column: 1 / -1; }
+  .kd-ig-outfit-row .kd-ig-del { grid-column: 2; grid-row: 1; }
   .kd-span-2 { grid-column: auto; }
 }
 </style>

@@ -1,0 +1,7 @@
+<resources>
+    <!-- 系统切到夜间时，即使应用已退出也能解析到夜间配色。 -->
+    <style name="MoriLaunchDuskSystem" parent="MoriLaunchDuskDark" />
+    <style name="MoriLaunchGlassSystem" parent="MoriLaunchGlassDark" />
+    <style name="MoriLaunchWoodSystem" parent="MoriLaunchWoodDark" />
+    <style name="MoriLaunchSageSystem" parent="MoriLaunchSageDark" />
+</resources>

@@ -60,7 +60,7 @@ describe('C9: TavernHelper 脚本按钮注册表与事件派发', () => {
       },
     });
     const visible = visibleCardScriptButtonsOf(scripts);
-    expect(visible).toEqual([{ name: '📖 剧情控制台', visible: true, scriptName: '剧情逻辑' }]);
+    expect(visible).toEqual([{ name: '📖 剧情控制台', visible: true, scriptName: '剧情逻辑', scriptId: 's1' }]);
   });
 
   it('静态按钮与运行期动态 appendInexistentScriptButtons 合并去重并派发标准事件', () => {

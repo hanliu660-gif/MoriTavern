@@ -1,11 +1,19 @@
-// Kedai 前端静态产物内嵌与构建指纹 crate。
-// 生产发布版恒从编译期内嵌的 WEB_DIST 提供单文件零外置服务；
-// 仅在 debug 构建且显式设置 KEDAI_WEB_DIR 时允许从磁盘直读，供前端开发期 0 秒 Rust 重编热迭代。
-use include_dir::{include_dir, Dir};
+// 内嵌索引由构建脚本按 URL 排序。只展开当前请求的文件，避免一次性解包整个前端。
 
-static WEB_DIST: Dir<'static> = include_dir!("$CARGO_MANIFEST_DIR/../../web/dist");
+struct Asset {
+    key: &'static str,
+    size: usize,
+    data: &'static [u8],
+}
+static WEB_DIST: &[Asset] = include!(concat!(env!("OUT_DIR"), "/web_index.rs"));
 
-/// 读取前端静态文件(如 "index.html" / "assets/index-xxx.js")。
+impl Asset {
+    fn read(&self) -> Option<Vec<u8>> {
+        mori_embed::unpack(self.data, self.size)
+    }
+}
+
+/// 读取单个前端资源。调试版保留磁盘覆盖，发布版本无需外置目录。
 pub fn get_file(rel: &str) -> Option<Vec<u8>> {
     let norm = rel.trim_start_matches('/');
     let key = if norm.is_empty() { "index.html" } else { norm };
@@ -20,26 +28,28 @@ pub fn get_file(rel: &str) -> Option<Vec<u8>> {
         }
     }
 
-    WEB_DIST.get_file(key).map(|f| f.contents().to_vec())
+    // 与原来按 Path 查找时一致，允许 URL 中连续的分隔符。
+    let normalized;
+    let key = if key.contains("//") || key.ends_with('/') {
+        normalized = key
+            .split('/')
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join("/");
+        normalized.as_str()
+    } else {
+        key
+    };
+    let idx = WEB_DIST.binary_search_by(|file| file.key.cmp(key)).ok()?;
+    WEB_DIST[idx].read()
 }
 
-/// 返回首个内嵌 `assets/*` 相对路径(供缓存策略单测对拍)。
+/// 返回首个内嵌的 assets 路径，供静态路由校验缓存策略。
 pub fn first_asset_path() -> Option<String> {
-    fn walk(dir: &Dir<'_>) -> Option<String> {
-        for f in dir.files() {
-            let p = f.path().to_string_lossy().replace('\\', "/");
-            if p.starts_with("assets/") {
-                return Some(p);
-            }
-        }
-        for sub in dir.dirs() {
-            if let Some(hit) = walk(sub) {
-                return Some(hit);
-            }
-        }
-        None
-    }
-    walk(&WEB_DIST)
+    WEB_DIST
+        .iter()
+        .find(|a| a.key.starts_with("assets/"))
+        .map(|a| a.key.to_owned())
 }
 
 /// 前端产物内容指纹(FNV-1a 64-bit hex)。
@@ -115,5 +125,54 @@ mod tests {
         assert_ne!(h1, h2);
 
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn embedded_files_roundtrip_and_keep_original_fingerprint() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/dist");
+        assert_eq!(
+            super::dist_hash(),
+            format!("{:016x}", fnv_hash_dir_check(&dir))
+        );
+        let files = super::WEB_DIST;
+        assert!(files.windows(2).all(|pair| pair[0].key < pair[1].key));
+        for file in files {
+            let raw = std::fs::read(dir.join(file.key)).unwrap();
+            assert!(file.data.len() <= raw.len());
+            assert_eq!(file.read().as_deref(), Some(raw.as_slice()), "{}", file.key);
+        }
+        assert_eq!(super::get_file("/"), super::get_file("index.html"));
+        assert_eq!(super::get_file("missing/no-such-file"), None);
+        if let Some(p) = super::first_asset_path() {
+            assert!(super::get_file(&p).is_some());
+            assert_eq!(super::get_file(&p), super::get_file(&p.replace('/', "//")));
+        }
+    }
+
+    #[test]
+    fn corrupt_or_truncated_asset_is_never_served() {
+        let invalid = super::Asset {
+            key: "broken",
+            size: 42,
+            data: b"not zlib",
+        };
+        assert!(invalid.read().is_none());
+        if let Some(file) = super::WEB_DIST
+            .iter()
+            .find(|entry| entry.size > entry.data.len())
+        {
+            let short = super::Asset {
+                key: "short",
+                size: file.size,
+                data: &file.data[..file.data.len() - 1],
+            };
+            assert!(short.read().is_none());
+            let wrong = super::Asset {
+                key: "mismatch",
+                size: file.size + 1,
+                data: file.data,
+            };
+            assert!(wrong.read().is_none());
+        }
     }
 }

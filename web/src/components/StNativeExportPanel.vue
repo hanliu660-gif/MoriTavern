@@ -8,6 +8,7 @@ import type { PresetLibraryMeta, SessionWithCharacter } from '../api';
 import { saveBlobFile } from '../exportFile';
 import { reportExportSuccess } from '../composables/useExportFeedback';
 
+const emit = defineEmits<{ busy: [value: boolean] }>();
 const store = useAppStore();
 const { characters, worldBooks, currentCharacterId, currentSessionId } = storeToRefs(store);
 
@@ -21,12 +22,15 @@ const busyKey = ref('');
 const statusMsg = ref<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
 async function loadOptions(): Promise<void> {
-  if (characters.value.length === 0) await store.loadCharacters(false);
-  if (worldBooks.value.length === 0) await store.loadWorldBooks();
-  const [presetRes, sessRes] = await Promise.allSettled([
+  const [presetRes, sessRes, chars, books] = await Promise.allSettled([
     api.listPresets(),
     api.listAllSessions(),
+    characters.value.length ? undefined : store.loadCharacters(false),
+    worldBooks.value.length ? undefined : store.loadWorldBooks(),
   ]);
+  if ([presetRes, sessRes, chars, books].some(r => r.status === 'rejected')) {
+    statusMsg.value = { kind: 'err', text: '部分内容加载失败，请重新打开单项导出。' };
+  }
   if (presetRes.status === 'fulfilled') {
     presets.value = presetRes.value.presets;
     selectedPresetId.value = presetRes.value.active_id || presets.value[0]?.id || '';
@@ -35,7 +39,7 @@ async function loadOptions(): Promise<void> {
     sessions.value = sessRes.value;
   }
   selectedCharId.value = currentCharacterId.value || characters.value[0]?.id || '';
-  selectedSessionId.value = currentSessionId.value || sessions.value[0]?.id || '';
+  selectedSessionId.value = sessions.value.find(s => s.id === currentSessionId.value)?.id || sessions.value[0]?.id || '';
   selectedWbId.value = worldBooks.value[0]?.id || '';
 }
 
@@ -46,6 +50,7 @@ async function runDownload(
 ): Promise<void> {
   if (busyKey.value) return;
   busyKey.value = key;
+  emit('busy', true);
   statusMsg.value = null;
   try {
     const asset = await fetcher();
@@ -56,28 +61,28 @@ async function runDownload(
     statusMsg.value = { kind: 'err', text: `导出${label}失败：${(e as Error).message}` };
   } finally {
     busyKey.value = '';
+    emit('busy', false);
   }
 }
 
 onMounted(() => {
-  void loadOptions();
+  void loadOptions().catch(() => {
+    statusMsg.value = { kind: 'err', text: '部分内容加载失败，请重新打开单项导出。' };
+  });
 });
 </script>
 
 <template>
   <div class="stx-root">
-    <div class="sv-field-label">
-      <span class="sv-supreme yellow" /> SillyTavern 原生格式导出（可直接迁回酒馆）
+    <p class="sv-note">选择一项导出为酒馆兼容文件。会话的 JSONL 文件会保留备选回复。</p>
+    <div v-if="statusMsg" class="sv-feedback" :class="statusMsg.kind === 'err' ? 'err' : 'ok'">
+      {{ statusMsg.text }}
     </div>
-    <p class="sv-note stx-zero-margin">
-      以下 7 类导出均严格对齐 SillyTavern 原生格式：PNG 双写 V2/V3、.jsonl 保留 swipes、预设保留 12 锚点、Persona 绝不写入失效的 user-default.png。
-    </p>
-
     <div class="stx-grid">
       <!-- 1. 角色卡 -->
       <div class="stx-item">
-        <b>角色卡（PNG V2/V3）</b>
-        <select v-model="selectedCharId" class="sv-select sm">
+        <b>角色卡</b>
+        <select v-model="selectedCharId" aria-label="导出角色卡" class="sv-select sm">
           <option v-if="characters.length === 0" value="">暂无角色卡</option>
           <option v-for="c in characters" :key="c.id" :value="c.id">{{ c.chara_name || c.name }}</option>
         </select>
@@ -93,8 +98,8 @@ onMounted(() => {
 
       <!-- 2. 聊天记录 -->
       <div class="stx-item">
-        <b>聊天记录（.jsonl）</b>
-        <select v-model="selectedSessionId" class="sv-select sm">
+        <b>会话</b>
+        <select v-model="selectedSessionId" aria-label="导出会话" class="sv-select sm">
           <option v-if="sessions.length === 0" value="">暂无会话</option>
           <option v-for="s in sessions" :key="s.id" :value="s.id">
             {{ s.character_name || '角色' }} · {{ s.title || s.id.slice(0, 8) }}
@@ -106,14 +111,14 @@ onMounted(() => {
           :disabled="!selectedSessionId || !!busyKey"
           @click="runDownload('chat', '聊天 .jsonl', () => api.exportChatStJsonl(selectedSessionId))"
         >
-          {{ busyKey === 'chat' ? '导出中…' : '导出 .jsonl' }}
+          {{ busyKey === 'chat' ? '导出中…' : '导出 JSONL' }}
         </button>
       </div>
 
       <!-- 3. 世界书 -->
       <div class="stx-item">
-        <b>独立世界书（JSON）</b>
-        <select v-model="selectedWbId" class="sv-select sm">
+        <b>独立世界书</b>
+        <select v-model="selectedWbId" aria-label="导出世界书" class="sv-select sm">
           <option v-if="worldBooks.length === 0" value="">暂无独立世界书</option>
           <option v-for="w in worldBooks" :key="w.id" :value="w.id">{{ w.name }}</option>
         </select>
@@ -123,79 +128,80 @@ onMounted(() => {
           :disabled="!selectedWbId || !!busyKey"
           @click="runDownload('wb', '世界书 JSON', () => api.exportWorldBookStJson(selectedWbId))"
         >
-          {{ busyKey === 'wb' ? '导出中…' : '导出世界书' }}
+          {{ busyKey === 'wb' ? '导出中…' : '导出 JSON' }}
         </button>
       </div>
 
       <!-- 4. ST 预设 -->
       <div class="stx-item">
-        <b>ST 原生预设（OpenAI Settings）</b>
-        <select v-model="selectedPresetId" class="sv-select sm">
-          <option v-if="presets.length === 0" value="">暂无原生 ST 预设</option>
+        <b>预设</b>
+        <select v-model="selectedPresetId" aria-label="导出预设" class="sv-select sm">
+          <option v-if="presets.length === 0" value="">暂无预设</option>
           <option v-for="p in presets" :key="p.id" :value="p.id">{{ p.name }}</option>
         </select>
         <button
           type="button"
           class="sv-btn ghost sm"
           :disabled="!selectedPresetId || !!busyKey"
-          @click="runDownload('preset', 'ST 预设 JSON', () => api.exportPresetStJson(selectedPresetId))"
+          @click="runDownload('preset', '预设 JSON', () => api.exportPresetStJson(selectedPresetId))"
         >
-          {{ busyKey === 'preset' ? '导出中…' : '导出预设' }}
+          {{ busyKey === 'preset' ? '导出中…' : '导出 JSON' }}
         </button>
       </div>
 
       <!-- 5. 全局正则 -->
       <div class="stx-item">
-        <b>全局正则（ST 驼峰数组）</b>
-        <span class="sv-note stx-zero-margin">可直接导入酒馆「正则扩展」</span>
+        <b>全局正则</b>
+        <span class="sv-note stx-zero-margin">全部全局正则脚本</span>
         <button
           type="button"
           class="sv-btn ghost sm"
           :disabled="!!busyKey"
           @click="runDownload('regex', '全局正则 JSON', () => api.exportRegexScriptsStJson())"
         >
-          {{ busyKey === 'regex' ? '导出中…' : '导出正则' }}
+          {{ busyKey === 'regex' ? '导出中…' : '导出 JSON' }}
         </button>
       </div>
 
       <!-- 6. 快速回复 -->
       <div class="stx-item">
-        <b>快速回复（QR v2 JSON）</b>
-        <span class="sv-note stx-zero-margin">含完整 qrList 结构与开关状态</span>
+        <b>快速回复</b>
+        <span class="sv-note stx-zero-margin">保留顺序及启用状态</span>
         <button
           type="button"
           class="sv-btn ghost sm"
           :disabled="!!busyKey"
           @click="runDownload('qr', '快速回复 JSON', () => api.exportQuickRepliesStJson())"
         >
-          {{ busyKey === 'qr' ? '导出中…' : '导出 QR' }}
+          {{ busyKey === 'qr' ? '导出中…' : '导出 JSON' }}
         </button>
       </div>
 
       <!-- 7. 人设面具 -->
       <div class="stx-item">
-        <b>人设面具（Persona JSON）</b>
-        <span class="sv-note stx-zero-margin">支持酒馆 Persona Management 直接 Restore</span>
+        <b>人设面具</b>
+        <span class="sv-note stx-zero-margin">可在酒馆恢复人设面具</span>
         <button
           type="button"
           class="sv-btn ghost sm"
           :disabled="!!busyKey"
           @click="runDownload('persona', '人设面具 JSON', () => api.exportUserPersonaStJson())"
         >
-          {{ busyKey === 'persona' ? '导出中…' : '导出 Persona' }}
+          {{ busyKey === 'persona' ? '导出中…' : '导出 JSON' }}
         </button>
       </div>
     </div>
 
-    <div v-if="statusMsg" class="sv-feedback" :class="statusMsg.kind === 'err' ? 'err' : 'ok'">
-      {{ statusMsg.text }}
-    </div>
   </div>
 </template>
-
 <style scoped>
-.stx-root { display: flex; flex-direction: column; gap: var(--space-2-5); border-top: var(--bw-thin) solid var(--sv-line); padding-top: var(--space-3); }
-.stx-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: var(--space-2); }
-.stx-item { border: var(--bw-thin) solid var(--sv-line); border-radius: var(--radius-md); padding: var(--space-2-5); background: var(--sv-white); display: flex; flex-direction: column; gap: var(--space-2); font-size: var(--text-xs); }
-.stx-zero-margin { margin: 0; }
+.stx-root { display: grid; gap: 10px; }
+.stx-grid { display: grid; grid-template-columns: minmax(0, 1fr); }
+.stx-item { display: grid; align-items: center; grid-template-columns: 9em minmax(0, 1fr) 8em; gap: 10px; padding: 12px 0; border-bottom: 1px solid var(--sv-line); font-size: var(--text-sm); }
+.stx-item select { min-width: 0; max-width: 100%; }
+.stx-zero-margin, .sv-note { margin: 0; }
+@media (max-width: 680px) {
+  .stx-item { grid-template-columns: minmax(0,1fr) auto; gap: 6px; }
+  .stx-item b { grid-column: 1 / -1; }
+}
 </style>

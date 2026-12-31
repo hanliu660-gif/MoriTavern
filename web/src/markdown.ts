@@ -1,9 +1,9 @@
 // markdown.ts — 消息 Markdown 渲染(默认开启)
 // 兼容增强(P1-3): Showdown 图片尺寸 `=200x100`、`__underline__` → `<u>`、正文对话引号 `<q>`。
 import MarkdownIt, { type MarkdownIt as MarkdownItInstance, type Token } from 'markdown-it';
-import { parseUpdateVariable } from './mvu/parser';
+import { stripProtocolBlocks } from './utils/messageText';
+import { extractFallbackThinkBlocks, isSingleThinkBlock } from './utils/htmlCompat';
 
-const STATUS_VAR_RE = /<\/?\s*status_current_variable\s*>/gi;
 const IMG_DIM_RE = /(?:^|\s)=(\d+(?:%|px)?|\*)?x(\d+(?:%|px)?|\*)?(?=\s|$)/i;
 const CJK_UL_RE = /(?<![A-Za-z0-9_])__([^_\n](?:[^\n]*?[^_\n])?)__(?![A-Za-z0-9_])/g;
 const QUOTE_RE =
@@ -17,11 +17,7 @@ export function stripHtmlComments(text: string): string {
   return text.replace(/<!--[\s\S]*?-->/g, '').replace(/<!--[\s\S]*$/, '');
 }
 
-/** 剥离协议块/段标签:UpdateVariable 块 + status_current_variable 标签 */
-export function stripProtocolBlocks(text: string): string {
-  const t = parseUpdateVariable(text).cleaned;
-  return t.replace(STATUS_VAR_RE, '');
-}
+export { stripProtocolBlocks };
 
 function splitTextTokens(
   content: string,
@@ -189,6 +185,54 @@ export function renderMarkdown(text: string): string {
   if (!text) return '';
   const cleaned = stripProtocolBlocks(text);
   return cleaned.trim() ? ensureMd().render(cleaned) : '';
+}
+
+/** 只识别独立的开篇分析清单。先确认两段完整、相邻且第二段带剧情和面板，避免误折正文、示例或流式半包。 */
+export function leadingGameRecap(text: string): { raw: string; html: string } | null {
+  if (!text.includes('</game>')) return null;
+  const start = text.indexOf('<game>');
+  if (start < 0) return null;
+  const before = text.slice(0, start).trim();
+  if (before && !isSingleThinkBlock(before)) return null;
+  const end = text.indexOf('</game>', start);
+  if (end < 0) return null;
+  const raw = text.slice(start, end + 7);
+  const next = text.slice(end + 7).trimStart();
+  if (!next.startsWith('<game>') || next.includes('<game>', 6)) return null;
+  const close = next.indexOf('</game>');
+  if (close < 0 || !/^(?:\s*<StatusPlaceHolderImpl\s*\/?>)?\s*$/i.test(next.slice(close + 7))) return null;
+  const story = next.slice(6, close);
+  const options = story.indexOf('<options>');
+  const endOptions = story.indexOf('</options>', options);
+  const summary = story.indexOf('<summary>', endOptions);
+  if (options < 0 || !story.slice(0, options).trim() || endOptions < 0 ||
+      summary < 0 || !story.includes('</summary>', summary)) return null;
+
+  const body = raw.slice(6, -7).trim();
+  if (/[<>]|\x60{3}/.test(body)) return null;
+  const heading = /^【([^\r\n】]{1,32})】[ \t]*\r?\n/.exec(body)?.[1];
+  if (!heading || !/剧情.*(?:回顾|分析)/.test(heading)) return null;
+  if ((body.match(/^[-*][ \t]+\*\*[^*\r\n]+\*\*/gm) ?? []).length < 2) return null;
+  return {
+    raw,
+    html: `<details class="sv-think-fold sv-recap-fold"><summary>剧情回顾</summary>${renderMarkdown(body)}</details>`,
+  };
+}
+
+/** 关闭 HTML 或延迟渲染时仍折叠思考。分段走 html:false，只有宿主提供的折叠容器是 HTML。 */
+export function renderLightAssistantFolds(text: string): string | null {
+  if (!text.includes('<')) return null;
+  const blocks: string[] = [];
+  const store = (html: string) => {
+    blocks.push(html);
+    return `\0${blocks.length - 1}\0`;
+  };
+  let source = text.replace(/\0/g, '\uFFFD');
+  const recap = leadingGameRecap(source);
+  source = extractFallbackThinkBlocks(source, store, renderMarkdown);
+  if (recap) source = source.replace(recap.raw, () => store(recap.html));
+  if (!blocks.length) return null;
+  return source.split(/\0(\d+)\0/).map((part, i) => i % 2 ? blocks[Number(part)] : renderMarkdown(part)).join('');
 }
 
 export function renderInlineMarkdown(text: string): string {

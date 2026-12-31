@@ -3,7 +3,6 @@
 //   ① 点击必须恢复**该调用绑定的** snapshot_id(即使列表里有更新的同名快照,也不许猜);
 //   ② 绑定的快照已失效(不在列表)→ 不调用恢复 API,标记失效并解释;
 //   ③ 无绑定标识(旧记录)→ 按钮禁用,点击不发起任何恢复。
-// mock 手法同 ChatInput.test.ts(partial mock '../api')。
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
@@ -22,9 +21,13 @@ vi.mock('../api', async (importOriginal) => {
   const orig = await importOriginal<typeof import('../api')>();
   return {
     ...orig,
-    getCuStatus: vi.fn().mockResolvedValue({ stopped: false }),
     fetchHistory: vi.fn().mockResolvedValue([]),
+    fetchAgentTrace: vi.fn().mockResolvedValue(null),
+    getSessionTotalTokens: vi.fn().mockResolvedValue(0),
+    getGlobalTotalTokens: vi.fn().mockResolvedValue(0),
+    countTokens: vi.fn().mockResolvedValue(0),
     listUndoSnapshots: vi.fn(),
+    resolveToolAuthorization: vi.fn().mockResolvedValue(undefined),
     restoreUndoSnapshot: vi.fn(),
   };
 });
@@ -38,7 +41,7 @@ import AgentPanel from './AgentPanel.vue';
 function snap(id: string, label: string) {
   return {
     id,
-    tool_name: 'write',
+    tool_name: 'worldbook_update',
     label,
     anchor_message_id: 1,
     created_at: '2026-10-16T00:00:00.000Z',
@@ -50,7 +53,13 @@ function mountPanel(seed: () => void) {
   const store = useAppStore();
   store.currentSessionId = 's1';
   store.undoEnabled = true;
+  store.agentPanelOpen = true;
   seed();
+  const history = store.agent.toolCalls.map(call => ({
+    id: call.callId ?? 'record', name:call.name, input:call.input, output:call.output,
+    snapshot_id:call.snapshotId, duration_ms:1, created_at:'2026-12-30T01:02:03Z',
+  }));
+  vi.mocked(api.fetchAgentTrace).mockResolvedValue({ state:'idle', step_index:0, plan:[], tool_calls:history });
   const wrapper = mount(AgentPanel);
   return { store, wrapper };
 }
@@ -62,25 +71,24 @@ function undoButton(wrapper: ReturnType<typeof mount>) {
 beforeEach(() => {
   memStorage.clear();
   vi.clearAllMocks();
-  vi.mocked(api.getCuStatus).mockResolvedValue({ stopped: false });
   vi.mocked(api.fetchHistory).mockResolvedValue([]);
 });
 
 describe('AgentPanel「回退到此处」点击链路(批 D-1/D-2)', () => {
-  it('点击较早的 write:恢复该卡绑定的 snapshot_id,不选更新的同名快照', async () => {
+  it('点击较早的 worldbook_update:恢复该卡绑定的 snapshot_id,不选更新的同名快照', async () => {
     const { wrapper } = mountPanel(() => {
       const store = useAppStore();
       store.agent = {
         ...idleAgent(),
         toolCalls: [
-          { name: 'write', input: { path: 'a.md' }, status: 'done', callId: 'cA', snapshotId: 'snap-A' },
-          { name: 'write', input: { path: 'b.md' }, status: 'done', callId: 'cB', snapshotId: 'snap-B' },
+          { name: 'worldbook_update', input: { topic: '港口' }, status: 'done', callId: 'cA', snapshotId: 'snap-A' },
+          { name: 'worldbook_update', input: { topic: '灯塔' }, status: 'done', callId: 'cB', snapshotId: 'snap-B' },
         ],
       };
     });
     // 列表里 snap-B 更新(新→旧),但点击卡绑定的是 snap-A
-    vi.mocked(api.listUndoSnapshots).mockResolvedValue([snap('snap-B', '写入文件 b.md'), snap('snap-A', '写入文件 a.md')]);
-    vi.mocked(api.restoreUndoSnapshot).mockResolvedValue({ restored: '写入文件 a.md', restored_count: 2 });
+    vi.mocked(api.listUndoSnapshots).mockResolvedValue([snap('snap-B', '更新世界书词条 灯塔'), snap('snap-A', '更新世界书词条 港口')]);
+    vi.mocked(api.restoreUndoSnapshot).mockResolvedValue({ restored: '更新世界书词条 港口', restored_count: 2 });
 
     const buttons = wrapper.findAll('button.sv-ml-auto');
     expect(buttons, '两张写工具卡都应有回退按钮').toHaveLength(2);
@@ -98,10 +106,10 @@ describe('AgentPanel「回退到此处」点击链路(批 D-1/D-2)', () => {
       const store = useAppStore();
       store.agent = {
         ...idleAgent(),
-        toolCalls: [{ name: 'write', input: {}, status: 'done', callId: 'cA', snapshotId: 'snap-A' }],
+        toolCalls: [{ name: 'worldbook_update', input: {}, status: 'done', callId: 'cA', snapshotId: 'snap-A' }],
       };
     });
-    vi.mocked(api.listUndoSnapshots).mockResolvedValue([snap('snap-B', '写入文件 b.md')]);
+    vi.mocked(api.listUndoSnapshots).mockResolvedValue([snap('snap-B', '更新世界书词条 灯塔')]);
 
     await undoButton(wrapper).trigger('click');
     await flushPromises();
@@ -118,7 +126,7 @@ describe('AgentPanel「回退到此处」点击链路(批 D-1/D-2)', () => {
       const store = useAppStore();
       store.agent = {
         ...idleAgent(),
-        toolCalls: [{ name: 'write', input: {}, status: 'done', callId: 'cA' }],
+        toolCalls: [{ name: 'worldbook_update', input: {}, status: 'done', callId: 'cA' }],
       };
     });
     const btn = undoButton(wrapper);
@@ -137,16 +145,16 @@ describe('AgentPanel「回退到此处」点击链路(批 D-1/D-2)', () => {
       store.agent = {
         ...idleAgent(),
         toolCalls: [
-          { name: 'write', input: {}, status: 'done', callId: 'row-1', snapshotId: 'snap-1' },
-          { name: 'write', input: {}, status: 'done', callId: 'row-2', snapshotId: 'snap-2' },
+          { name: 'worldbook_update', input: {}, status: 'done', callId: 'row-1', snapshotId: 'snap-1' },
+          { name: 'worldbook_update', input: {}, status: 'done', callId: 'row-2', snapshotId: 'snap-2' },
         ],
       };
     });
     vi.mocked(api.listUndoSnapshots).mockResolvedValue([
-      snap('snap-2', '写入文件 b.md'),
-      snap('snap-1', '写入文件 a.md'),
+      snap('snap-2', '更新世界书词条 灯塔'),
+      snap('snap-1', '更新世界书词条 港口'),
     ]);
-    vi.mocked(api.restoreUndoSnapshot).mockResolvedValue({ restored: '写入文件 a.md', restored_count: 1 });
+    vi.mocked(api.restoreUndoSnapshot).mockResolvedValue({ restored: '更新世界书词条 港口', restored_count: 1 });
 
     const buttons = wrapper.findAll('button.sv-ml-auto');
     expect(buttons).toHaveLength(2);
@@ -166,7 +174,7 @@ describe('AgentPanel「回退到此处」点击链路(批 D-1/D-2)', () => {
       store.generating = true;
       store.agent = {
         ...idleAgent(),
-        toolCalls: [{ name: 'write', input: {}, status: 'done', callId: 'cA', snapshotId: 'snap-A' }],
+        toolCalls: [{ name: 'worldbook_update', input: {}, status: 'done', callId: 'cA', snapshotId: 'snap-A' }],
       };
     });
     const btn = undoButton(wrapper);
@@ -179,10 +187,10 @@ describe('AgentPanel「回退到此处」点击链路(批 D-1/D-2)', () => {
       const store = useAppStore();
       store.agent = {
         ...idleAgent(),
-        toolCalls: [{ name: 'write', input: {}, status: 'done', callId: 'cA', snapshotId: 'snap-A' }],
+        toolCalls: [{ name: 'worldbook_update', input: {}, status: 'done', callId: 'cA', snapshotId: 'snap-A' }],
       };
     });
-    vi.mocked(api.listUndoSnapshots).mockResolvedValue([snap('snap-A', '写入文件 a.md')]);
+    vi.mocked(api.listUndoSnapshots).mockResolvedValue([snap('snap-A', '更新世界书词条 港口')]);
     vi.mocked(api.restoreUndoSnapshot).mockRejectedValue(new Error('已恢复 1/2 条更新的快照'));
 
     await undoButton(wrapper).trigger('click');
@@ -197,11 +205,11 @@ describe('AgentPanel「回退到此处」点击链路(批 D-1/D-2)', () => {
       const store = useAppStore();
       store.agent = {
         ...idleAgent(),
-        toolCalls: [{ name: 'write', input: {}, status: 'done', callId: 'cA', snapshotId: 'snap-A' }],
+        toolCalls: [{ name: 'worldbook_update', input: {}, status: 'done', callId: 'cA', snapshotId: 'snap-A' }],
       };
     });
-    vi.mocked(api.listUndoSnapshots).mockResolvedValue([snap('snap-A', '写入文件 a.md')]);
-    vi.mocked(api.restoreUndoSnapshot).mockResolvedValue({ restored: '写入文件 a.md', restored_count: 1 });
+    vi.mocked(api.listUndoSnapshots).mockResolvedValue([snap('snap-A', '更新世界书词条 港口')]);
+    vi.mocked(api.restoreUndoSnapshot).mockResolvedValue({ restored: '更新世界书词条 港口', restored_count: 1 });
 
     await undoButton(wrapper).trigger('click');
     await flushPromises();
@@ -221,14 +229,14 @@ describe('AgentPanel「回退到此处」点击链路(批 D-1/D-2)', () => {
       store.agent = {
         ...idleAgent(),
         toolCalls: [
-          { name: 'write', input: {}, status: 'done', callId: 'cA', snapshotId: 'snap-A' },
-          { name: 'write', input: {}, status: 'done', callId: 'cB', snapshotId: 'snap-B' },
+          { name: 'worldbook_update', input: {}, status: 'done', callId: 'cA', snapshotId: 'snap-A' },
+          { name: 'worldbook_update', input: {}, status: 'done', callId: 'cB', snapshotId: 'snap-B' },
         ],
       };
     });
     // 列表新→旧:点较早的 snap-A 会连同更新的 snap-B 一起恢复
-    vi.mocked(api.listUndoSnapshots).mockResolvedValue([snap('snap-B', '写入文件 b.md'), snap('snap-A', '写入文件 a.md')]);
-    vi.mocked(api.restoreUndoSnapshot).mockResolvedValue({ restored: '写入文件 a.md', restored_count: 2 });
+    vi.mocked(api.listUndoSnapshots).mockResolvedValue([snap('snap-B', '更新世界书词条 灯塔'), snap('snap-A', '更新世界书词条 港口')]);
+    vi.mocked(api.restoreUndoSnapshot).mockResolvedValue({ restored: '更新世界书词条 港口', restored_count: 2 });
 
     const buttons = wrapper.findAll('button.sv-ml-auto');
     // buttons[0] = snap-A(较早),点击它会连同更新的 snap-B 一起恢复
@@ -245,12 +253,12 @@ describe('AgentPanel「回退到此处」点击链路(批 D-1/D-2)', () => {
       store.agent = {
         ...idleAgent(),
         toolCalls: [
-          { name: 'write', input: {}, status: 'done', callId: 'cA', snapshotId: 'snap-A' },
-          { name: 'write', input: {}, status: 'done', callId: 'cB', snapshotId: 'snap-B' },
+          { name: 'worldbook_update', input: {}, status: 'done', callId: 'cA', snapshotId: 'snap-A' },
+          { name: 'worldbook_update', input: {}, status: 'done', callId: 'cB', snapshotId: 'snap-B' },
         ],
       };
     });
-    vi.mocked(api.listUndoSnapshots).mockResolvedValue([snap('snap-B', '写入文件 b.md'), snap('snap-A', '写入文件 a.md')]);
+    vi.mocked(api.listUndoSnapshots).mockResolvedValue([snap('snap-B', '更新世界书词条 灯塔'), snap('snap-A', '更新世界书词条 港口')]);
     let resolveRestore!: (v: { restored: string; restored_count: number }) => void;
     vi.mocked(api.restoreUndoSnapshot).mockImplementation(
       () => new Promise((resolve) => { resolveRestore = resolve; }),
@@ -262,7 +270,7 @@ describe('AgentPanel「回退到此处」点击链路(批 D-1/D-2)', () => {
     await flushPromises();
     expect(buttons[0].attributes('disabled'), '回退在飞时其它卡也不得再点').toBeDefined();
 
-    resolveRestore({ restored: '写入文件 b.md', restored_count: 1 });
+    resolveRestore({ restored: '更新世界书词条 灯塔', restored_count: 1 });
     await flushPromises();
     expect(buttons[0].attributes('disabled'), '结束后应恢复可点').toBeUndefined();
   });
@@ -272,10 +280,10 @@ describe('AgentPanel「回退到此处」点击链路(批 D-1/D-2)', () => {
       const store = useAppStore();
       store.agent = {
         ...idleAgent(),
-        toolCalls: [{ name: 'write', input: {}, status: 'done', callId: 'cA', snapshotId: 'snap-A' }],
+        toolCalls: [{ name: 'worldbook_update', input: {}, status: 'done', callId: 'cA', snapshotId: 'snap-A' }],
       };
     });
-    vi.mocked(api.listUndoSnapshots).mockResolvedValue([snap('snap-A', '写入文件 a.md')]);
+    vi.mocked(api.listUndoSnapshots).mockResolvedValue([snap('snap-A', '更新世界书词条 港口')]);
     vi.mocked(api.restoreUndoSnapshot).mockRejectedValue(
       new ApiError(404, 'NOT_FOUND', undefined, '快照不存在或已被回退'),
     );
@@ -287,5 +295,72 @@ describe('AgentPanel「回退到此处」点击链路(批 D-1/D-2)', () => {
     expect(feedback.text()).not.toContain('回退失败');
     expect(feedback.classes()).not.toContain('err');
     expect(undoButton(wrapper).text()).toBe('已失效');
+  });
+});
+
+
+describe('酒馆确认绑定一次调用', () => {
+  function request(store: ReturnType<typeof useAppStore>, run = 'r1', session = 's1') {
+    store.onSseEvent({ type: 'tool_call', name: 'memory_write', input: { fact: '林海' }, call_id: 'c1' });
+    store.onSseEvent({ type: 'tool_authorization_required', name: 'memory_write', risk: 'sensitive',
+      reason: '写入记忆', run_id: run, call_id: 'c1', session_id: session });
+  }
+
+  it('已关闭诊断也会看到本轮的等待项，手动收起后普通事件不打扰', async () => {
+    const { store, wrapper } = mountPanel(() => {});
+    store.collapseAgentPanel();
+    store.callTraceOpen = true;
+    request(store);
+    await flushPromises();
+    expect(store.agentPanelOpen).toBe(true);
+    expect(store.callTraceOpen).toBe(false);
+    expect(wrapper.text()).toContain('仅允许本次');
+    store.collapseAgentPanel();
+    store.onSseEvent({ type: 'token', text: '后续' });
+    await flushPromises();
+    expect(store.agentPanelOpen).toBe(false);
+    wrapper.unmount();
+  });
+
+  it.each([['仅允许本次', 'once'], ['拒绝', 'deny']] as const)('点击%s只提交一次，第二轮同名调用需新决定', async (label, decision) => {
+    const { store, wrapper } = mountPanel(() => {});
+    request(store);
+    await flushPromises();
+    const button = wrapper.findAll('.tool-auth-btns button').find(b=>b.text() === label)!;
+    await button.trigger('click');
+    await flushPromises();
+    expect(api.resolveToolAuthorization).toHaveBeenCalledWith('memory_write', decision, 's1', 'r1', 'c1');
+    expect(wrapper.findAll('.tool-auth-btns button')).toHaveLength(0);
+    store.agent = idleAgent();
+    request(store, 'r2');
+    await flushPromises();
+    expect(wrapper.findAll('.tool-auth-btns button')).toHaveLength(2);
+    expect(api.resolveToolAuthorization).toHaveBeenCalledTimes(1);
+    wrapper.unmount();
+  });
+
+  it('异会话的审批事件不在本会话出现', async () => {
+    const { store, wrapper } = mountPanel(() => {});
+    request(store, 'r1', 's2');
+    await flushPromises();
+    expect(wrapper.findAll('.tool-auth-btns button')).toHaveLength(0);
+    wrapper.unmount();
+  });
+
+  it('查询回退快照时换出后切回相同会话，不提交旧操作', async () => {
+    const { store, wrapper } = mountPanel(() => {
+      useAppStore().agent = { ...idleAgent(), toolCalls: [
+        {name: 'worldbook_update', input: {}, status: 'done', callId:'cl', snapshotId: 'sn'},
+      ] };
+    });
+    let done!: (v: ReturnType<typeof snap>[]) => void;
+    vi.mocked(api.listUndoSnapshots).mockReturnValueOnce(new Promise(r => { done = r; }));
+    await undoButton(wrapper).trigger('click');
+    store.currentSessionId = 's2';
+    store.currentSessionId = 's1';
+    done([snap('sn','世界书')]);
+    await flushPromises();
+    expect(api.restoreUndoSnapshot).not.toHaveBeenCalled();
+    wrapper.unmount();
   });
 });

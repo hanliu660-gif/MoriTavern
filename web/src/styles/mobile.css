@@ -53,12 +53,12 @@
 /* ---------- 手机(<768px):抽屉 + 底部导航 + 真全面屏沉浸 ---------- */
 @media (max-width: 767px) {
   /* 底部四大金刚已整合进顶栏，--mobile-nav-h 归零以将整块底部空间交还正文与输入栏 */
-  :root { --mobile-nav-h: 0px; --safe-top: var(--kd-safe-top, env(safe-area-inset-top, 0px)); --safe-bottom: var(--kd-safe-bottom, env(safe-area-inset-bottom, 0px)); }
+  :root { --mobile-nav-h: 0px; }
   /* 手机全宽真全面屏：容器与通栏直角贴边，消除全局 [class*="sv-"] 的圆角切边 */
   .sv-frame-col, .sv-body, .sv-main, .sv-stage, .sv-canvas, .sv-topbar, .sv-inputbar, .sv-mobile-nav, .sv-drawer-backdrop, .sv-sidebar, .sv-agent-panel { border-radius: 0; }
   .sv-body { padding: 0; gap: 0; } .sv-main { border: 0; box-shadow: none; }
   /* 视口:顶部由 .sv-topbar 自吸收状态栏安全区以无缝穿透;软键盘弹起时收起底导航紧贴键盘 */
-  .sv-frame-col { min-width: 0; height: 100dvh; padding-top: 0; padding-bottom: calc(var(--mobile-nav-h) + var(--safe-bottom)); }
+  .sv-frame-col { min-width: 0; height: 100dvh; padding-top: 0; padding-bottom: var(--mobile-nav-h); }
   :root.kd-ime-open .sv-mobile-nav { display: none; } :root.kd-ime-open .sv-frame-col { padding-bottom: 0; }
 
   /* --- 左栏 → 左侧覆盖式抽屉 --- */
@@ -203,7 +203,7 @@
   .sv-stage .sv-scroll-top { top: auto; bottom: 54px; }
   .sv-stage .sv-scroll-label { display: none; }
 
-  .sv-inputbar { padding: var(--space-2) var(--space-3) var(--space-2-5); }
+  .sv-inputbar { padding: var(--space-2) var(--space-3) calc(var(--space-2-5) + var(--safe-bottom)); }
   .sv-inputbox { gap: var(--space-2); }
   .sv-inputbox textarea { font-size: 16px; min-height: 40px; padding: var(--space-2) var(--space-3); }
   /* 手机工具栏收敛为单行流畅排布：[模式胶囊] [模型选择] [快捷操作 + 内联发送] */
@@ -235,7 +235,6 @@
   .sv-modal-mask .sv-modal.lg,
   .sv-modal-mask .sv-modal.pm-edit,
   .sv-modal-mask .sv-modal.macros-modal,
-  .sv-modal-mask .sv-modal.sv-hub-modal,
   .sv-modal-mask .wb-modal,
   .sv-modal-wide {
     width: 100%;
@@ -248,7 +247,7 @@
     padding-top: var(--safe-top);
     /* ANDUI-1:底导航(z 53)恒盖在弹窗之上,Sheet 内容区必须让出导航高,
        否则页脚/末行落在导航之下不可点(实测:聊天记录「完成」860..900 整枚被盖、
-       契约编辑底部说明 849..899 被切)。与 .sv-agent-panel 的先例同一算式。 */
+       底部说明可能被切)。与 .sv-agent-panel 的先例同一算式。 */
     padding-bottom: calc(var(--mobile-nav-h) + var(--safe-bottom));
   }
   .sv-modal-body { padding: var(--space-4); }
@@ -261,63 +260,6 @@
      角色与「当前」标签溢出左块边界压到「打开/导出」按钮之下。
      竖排后标题拿到整行宽,操作按钮行独占下一行(四钮一行 231px < 可用宽)。 */
   .sv-modal-mask .sv-wb-row { flex-direction: column; align-items: stretch; }
-
-  /* --- 综合设置:左侧 180px 导航 + 内容双栏改为上下堆叠 ---
-     桌面双栏塞进 412px 会把内容区挤到视口外(实测截图确认)。
-     移动端改为两行导航条:第一行 = 一级功能域(横滑),第二行 = 当前域的分区/工具(横滑)。
-     注意 .sv-hub-nav 内除按钮外还有 .hub-sub 二级菜单与版本指纹块(DOM 顺序固定),
-     故用 flex-wrap + 二级块占满整行(flex-basis:100%),避免它们被挤成同排的畸形块。
-     二级菜单样式定义在 SettingsHub.vue 的 scoped 块内,此处需更高特异性(3 个类)才压得住。 */
-  .sv-hub-body { flex-direction: column; }
-  .sv-hub-nav {
-    width: 100%;
-    flex-shrink: 0;
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-1-5);
-    padding: var(--space-2-5);
-    max-height: none;
-    border-right: none;
-    border-bottom: 1px solid var(--sv-line-strong);
-    overflow: visible;
-  }
-  .sv-hub-nav-item {
-    flex: 0 0 auto;
-    width: auto;
-    margin-bottom: 0;
-    padding: var(--space-2) var(--space-3);
-    white-space: nowrap;
-  }
-  /* tab 内的序号/色点在窄条上冗余,隐藏以省宽度 */
-  .sv-hub-nav-item .sv-hub-nav-idx,
-  .sv-hub-nav-item .sv-supreme { display: none; }
-  /* 红斜线已改绝对定位(桌面端不再吃 14px 行宽);窄屏 tab 宽度只由文字撑开,
-     绝对定位的斜线会压在「连接与模型」上,故窄屏隐藏(2026-09-27 UIFIX-3) */
-  .sv-hub-nav-item.active::after { display: none; }
-
-  /* 二级项:整行铺开并横向滚动 */
-  .sv-hub-body .sv-hub-nav .hub-sub {
-    flex-basis: 100%;
-    flex-direction: row;
-    gap: var(--space-1-5);
-    margin: 2px 0 0;
-    padding-left: 0;
-    border-left: none;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-  .sv-hub-body .sv-hub-nav .hub-sub::-webkit-scrollbar { display: none; }
-  .sv-hub-body .sv-hub-nav .hub-sub-item {
-    flex: 0 0 auto;
-    width: auto;
-    white-space: nowrap;
-    padding: var(--space-1-5) var(--space-2-5);
-  }
-  /* 版本/构建指纹块在窄屏占两行且非操作项,隐藏(桌面仍可见) */
-  .sv-hub-nav > div:not(.hub-sub) { display: none; }
-
-  .sv-hub-content { flex: 1; min-height: 0; overflow-y: auto; }
-  .sv-hub-modal { width: 100%; }
 
   /* --- 设置面板表单行:窄屏堆叠(修输入框塌缩 / 下拉截断 / 横向溢出) ---
      根因:.sv-input/.sv-select 的 `flex:1` 即 basis 0%,与同行的长中文说明
@@ -377,7 +319,7 @@
 
   /* --- 执行流程步骤行:grid → flex-wrap ---
      原 6 列 auto grid 最小内容宽合计约 350px > 可用约 282px,行盒溢出 →
-     .sv-hub-content 的 overflow-y:auto 使另一轴计算为 auto → 横向滚动,最右列
+     .sectionBody 的 overflow-y:auto 使另一轴计算为 auto → 横向滚动,最右列
      ✕ 被推出视口;grid 轨道缩到 min-content → select 只剩箭头、无 nowrap 的中文
      按钮缩成 1 字宽竖排(「生成」竖排)。 */
   .flow-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1-5); }
@@ -421,25 +363,5 @@
     height: 26px;
   }
 
-  /* --- 任务模式:空态与卡片的最小宽度在窄屏放宽,避免横向溢出 --- */
-  .sv-task-empty { min-width: 0; }
-  .sv-taskboard { padding: var(--space-3); }
-  /* 任务详情内的操作按钮行改纵向堆叠,避免按钮被挤出视口 */
-  /* ANDUI-4:任务中部不再被压缩(抽屉整滚)。
-     根因:中部 wrapper(Sidebar.vue 的 flex-1 min-h-0)与 .sv-task-scroll(flex-1 min-h-0)
-     双重可缩 → 表单(438px,min-height:auto 不缩)+标题头(36px)吃满中部 474px,
-     列表实测被压成 12px(clientH;scrollHeight 148,3 条任务),后两条全不可见。
-     UIP-4 的「抽屉整滚」意图要求滚动落在抽屉(aside, overflow-y:auto)上,故中部改
-     grow-不缩:空间富余时仍撑满(页脚恒固定),内容超高时抽屉整滚(foot 随后可达,
-     底部让位见上文本文件的 .sv-sidebar 规则)。钩子只挂任务模式,roleplay 不受影响。 */
-  .sv-side-body-task { flex: 1 0 auto; }
-  /* UIP-4:手机上任务中部维持「抽屉整滚 + 列表内滚」既有形态——侧栏本身即滚动抽屉,
-     中部再开内滚动会形成嵌套滚动(内层先滚、页脚常驻不可达);还原列表内部滚动。 */
-  .sv-task-scroll { overflow-y: visible; }
-  .sv-task-scroll .sv-task-list {
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
-  }
 }
 

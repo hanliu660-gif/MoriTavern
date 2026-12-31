@@ -23,7 +23,6 @@ export interface RecommendedSetting {
   desc: string;
 }
 
-/** 动态智能体检项：区分角色扮演 vs 任务模式，并标明当前是否已达标 */
 export interface SmartRecommendationItem {
   id: string;
   /** 对应的 RuntimeSettingsPatch 键；缓存护盾项为 null（走专用 /api/diagnostics/cache-guard） */
@@ -39,8 +38,6 @@ export interface SmartRecommendSnapshot {
   cacheGuardEnabled: boolean;
   mvuVarsPosition: string;
   maxContextTokens: number;
-  authorizationMode: string;
-  maxToolRounds: number;
 }
 
 /** 兼容保留的静态推荐项（移除了会把大窗口砍小的 64K 项） */
@@ -52,16 +49,10 @@ export const RECOMMENDED_SETTINGS: RecommendedSetting[] = [
     desc: 'mvu 状态块放到最新用户消息尾部，变量更新不污染 system + 早期历史，前缀缓存友好',
   },
   {
-    key: 'authorization_mode',
-    label: '授权模式：宽松',
-    value: 'loose',
-    desc: '严格=读/写/删文件都需授权；宽松=读/写放行、删需授权；放行=仅系统路径写删需授权',
-  },
-  {
     key: 'max_tool_rounds',
-    label: '聊天 AGENT 工具轮次上限 32',
+    label: '酒馆工具轮次上限 32',
     value: 32,
-    desc: '聊天 AGENT 模式工具循环轮次上限（默认 32）；任务模式已取消默认轮次限制',
+    desc: '限制一轮回复中工具的连续调用次数，默认 32 轮',
   },
   {
     key: 'max_context_tokens',
@@ -71,12 +62,10 @@ export const RECOMMENDED_SETTINGS: RecommendedSetting[] = [
   },
 ];
 
-/** 按当前模式实时体检，只给出真正相关的建议，并标明已达标项 */
+/** 实时检查酒馆上下文，只给出真正相关的建议，并标明已达标项 */
 export function buildSmartRecommendations(
-  appMode: 'roleplay' | 'task',
   snap: SmartRecommendSnapshot,
 ): SmartRecommendationItem[] {
-  if (appMode === 'roleplay') {
     const ctxK = Math.round((snap.maxContextTokens || 0) / 1024);
     return [
       {
@@ -106,37 +95,6 @@ export function buildSmartRecommendations(
         currentHint: ctxK > 0 ? `当前 ${ctxK}K` : '未设置',
       },
     ];
-  }
-  const ctxK = Math.round((snap.maxContextTokens || 0) / 1024);
-  return [
-    {
-      id: 'authorization_mode',
-      settingKey: 'authorization_mode',
-      value: 'loose',
-      label: '任务授权模式：宽松',
-      desc: '读/写自动放行，仅删除文件需人工确认，减少反复弹窗打断',
-      alreadyOptimal: snap.authorizationMode !== 'strict',
-      currentHint: `当前：${snap.authorizationMode || '未设'}`,
-    },
-    {
-      id: 'max_tool_rounds',
-      settingKey: 'max_tool_rounds',
-      value: 32,
-      label: '聊天 AGENT 工具轮次上限 ≥ 32',
-      desc: '避免复杂多步工具调用过早触达轮次上限',
-      alreadyOptimal: snap.maxToolRounds >= 32,
-      currentHint: `当前 ${snap.maxToolRounds} 轮`,
-    },
-    {
-      id: 'max_context_tokens',
-      settingKey: 'max_context_tokens',
-      value: 131072,
-      label: '上下文窗口至少 128K',
-      desc: '代码检索与长任务输出更从容（不会缩减已有的更大窗口）',
-      alreadyOptimal: snap.maxContextTokens >= 131072,
-      currentHint: ctxK > 0 ? `当前 ${ctxK}K` : '未设置',
-    },
-  ];
 }
 
 /** 勾选项合并为设置 patch:仅含勾选键,值取推荐值(按数组顺序,重复键后者覆盖) */

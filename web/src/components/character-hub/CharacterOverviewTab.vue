@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 角色档案中心 · 页签 4「概览」：
 // 展示角色元信息、作者笔记、人设/开场白预览，并支持就地编辑保存
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import type { CharacterRecord } from '../../api';
 import { useAppStore } from '../../store';
 import { showToast } from '../../composables/useFeedback';
@@ -25,7 +25,9 @@ const draftDesc = ref('');
 const draftFirstMes = ref('');
 const draftAlts = ref<string[]>([]);
 
-const merged = computed(() => props.detail ?? props.character);
+const merged = computed(() => props.detail?.id === props.character.id ? props.detail : props.character);
+let editVersion = 0;
+onBeforeUnmount(() => { ++editVersion; });
 
 const extraField = (key: string): string => {
   const raw = merged.value.data_raw as Record<string, unknown> | null | undefined;
@@ -41,6 +43,7 @@ const personality = computed(() => extraField('personality'));
 const scenario = computed(() => extraField('scenario'));
 
 function startEdit(): void {
+  ++editVersion;
   const c = merged.value;
   draftName.value = c.chara_name || '';
   draftDesc.value = c.description || '';
@@ -54,7 +57,8 @@ function cancelEdit(): void {
 }
 
 async function saveEdit(): Promise<void> {
-  if (saving.value) return;
+  if (!editing.value || saving.value) return;
+  const version = editVersion;
   saving.value = true;
   try {
     await store.updateCharacterPrompt(props.character.id, {
@@ -63,21 +67,26 @@ async function saveEdit(): Promise<void> {
       first_mes: draftFirstMes.value,
       alternate_greetings: draftAlts.value.map((s) => s.trim()).filter(Boolean),
     });
+    if (version !== editVersion) return;
     editing.value = false;
     showToast('角色设定已保存', 'success');
     emit('updated');
   } catch (e: unknown) {
+    if (version !== editVersion) return;
     showToast(`保存失败：${e instanceof Error ? e.message : String(e)}`, 'error');
   } finally {
-    saving.value = false;
+    if (version === editVersion) saving.value = false;
   }
 }
 
 watch(
   () => props.character.id,
   () => {
+    ++editVersion;
     editing.value = false;
+    saving.value = false;
   },
+  { flush: 'sync' },
 );
 </script>
 
@@ -98,7 +107,7 @@ watch(
     </div>
 
     <template v-if="editing">
-      <div class="kd-ov-form">
+      <div class="kd-ov-form" :inert="saving" :aria-busy="saving">
         <label class="kd-ov-field">
           <span class="kd-ov-label">角色名称</span>
           <input v-model="draftName" type="text" class="sv-input" />

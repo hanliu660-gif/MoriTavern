@@ -24,7 +24,6 @@ const status = {
   root: 'D:\\Kedai-Data',
   data_dir: 'D:\\Kedai-Data\\data',
   images_dir: 'D:\\Kedai-Data\\outputs\\images',
-  task_records_dir: 'D:\\Kedai-Data\\task-records',
   imports_dir: 'D:\\Kedai-Data\\imports',
   default_drive: 'D',
   drives: [{ letter: 'C' }, { letter: 'D' }],
@@ -41,15 +40,30 @@ beforeEach(() => {
 });
 
 describe('DataLocationSection(设置 · 数据位置)', () => {
-  it('展示当前根与四个子目录', async () => {
+  it('展示当前根与三个子目录', async () => {
     vi.mocked(api.getDataLocation).mockResolvedValue(status);
     const wrapper = mount(DataLocationSection, { props: { show: true } });
     await flushPromises();
     expect(wrapper.text()).toContain('D:\\Kedai-Data');
     expect(wrapper.text()).toContain('D:\\Kedai-Data\\data');
     expect(wrapper.text()).toContain('outputs\\images');
-    expect(wrapper.text()).toContain('task-records');
+    expect(wrapper.text()).not.toContain('任务记录');
     expect(wrapper.text()).toContain('imports');
+  });
+
+  it('固定目录折叠展示，不提供无效的盘符选择或迁移', async () => {
+    vi.mocked(api.getDataLocation).mockResolvedValue({
+      ...status, managed: false, root: null, drives: [], data_dir: '/instance/data',
+    });
+    const wrapper = mount(DataLocationSection);
+    await flushPromises();
+    const details = wrapper.get('details');
+    expect(details.attributes('open')).toBeUndefined();
+    expect(details.text()).toContain('/instance/data');
+    expect(wrapper.text()).not.toContain('未选择');
+    expect(wrapper.text()).not.toContain('更改位置');
+    expect(wrapper.text()).not.toContain('盘符');
+    expect(api.selectDataLocation).not.toHaveBeenCalled();
   });
 
   it('更改位置 → 确认 → 调 API → 请求重启', async () => {

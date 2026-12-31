@@ -27,22 +27,19 @@ export interface MacroExpandResult {
 /**
  * 综合导出件(bundle v1;与后端 `import_export::ImportBundleEnvelope` 对齐)。
  * 顶层只放元信息,全部内容进 `sections`(未知段键天然可忽略,前向兼容规则清晰);
- * 段序契约由后端具名结构体锁定:preset_entries → flows → prompts → skills → regex_scripts → plugins。
+ * 段序契约由后端具名结构体锁定:preset_entries → prompts → regex_scripts。
  */
 export interface KedaiImportBundle {
   /** 版本键;导入侧 `> 1` 拒绝(「文件由更新版本导出」) */
   kedai_import_bundle: number;
   exported_at: string;
   generator: { app: string; version: string };
-  /** 导出方模式(仅供人工识别;导入取段一律以本机当前模式为准) */
-  app_mode: string;
-  /** 6 段载荷(段缺省 = 该段不导入;`task` 导出天然不含 ①⑥) */
   sections: Record<string, unknown>;
 }
 
 /**
  * 综合导入的**逐段回执**(§2.1.4):`ok | skipped | failed`,一段 failed 不阻断其余段。
- * `section` 为段键(如 'flows'),`summary` 面向用户。
+ * `section` 为段键(如 'prompts'),`summary` 面向用户。
  */
 export interface ImportSectionResult {
   section: string;

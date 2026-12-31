@@ -1,49 +1,45 @@
 <script setup lang="ts">
-// 根组件:左侧功能区 + 中间消息区 + 右侧 Agent 抽屉 + 启动动画
+// 酒馆主入口。阅读器负责角色、消息与设置返回栈。
 // 弹窗懒加载(前端性能优化):模态弹窗组件统一在 web/src/modals.ts 注册表声明,
 // 首屏 bundle 不再包含其实现,首次打开对应弹窗时才加载 chunk;
 // <Transition name="sv-modal"> 包裹与开合过渡语义不变(由注册表 v-for 派生)。
-import { defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { paletteId, prefersReducedMotion } from './theme';
+import { defineAsyncComponent, nextTick, onMounted, onUnmounted, provide, ref, watch } from 'vue';
 import { useAppStore } from './store';
 import { getDataDirs } from './api/diagnostics';
 import { lazyModal } from './asyncModal';
-import { lazyMain } from './asyncMain';
+import { desktopCloseHandler } from './desktopClose';
+import { showToast } from './composables/useFeedback';
+import { requestTopDialogClose } from './composables/useDialogFocus';
 import { MODALS, MODAL_FLAGS } from './modals';
-import { shouldShowOnboarding } from './onboarding';
+import { consumeTutorialLink, shouldShowOnboarding } from './onboarding';
 import { markFirstScreenReady } from './bootReady';
-import { inTauri } from './platform';
+import { inTauri, isAndroidTauri, isDesktop } from './platform';
 import { useExternalLinks } from './composables/useExternalLinks';
 import { useKeepAlive } from './composables/useKeepAlive';
 import { useReplyNotify } from './composables/useReplyNotify';
 import { useAutoSync } from './composables/useAutoSync';
 import { usePlaytimeTracker } from './composables/usePlaytimeTracker';
-import { initSafeModeGuard } from './composables/useSafeMode';
+import { finishSafeBoot, initSafeModeGuard } from './composables/useSafeMode';
 import { useUserPersona } from './composables/useUserPersona';
 import { ensureTtsLoaded, toggleSpeakMessage, useTtsPlayer } from './composables/useTtsPlayer';
 import { registerImageSlotsSyncHandler, useImageGenStore } from './stores/imageGen';
-import { showToast } from './composables/useFeedback';
-import Sidebar from './components/Sidebar.vue';
-import AgentPanel from './components/AgentPanel.vue';
+import ReaderEntrance from './components/ReaderEntrance.vue';
 import SplashScreen from './components/SplashScreen.vue';
+import { readerBreakpoint } from './components/reader/opening';
+import { readerDocument } from './components/reader/startOpening';
+import { stopReaderMotion } from './components/reader/openingScene';
 import SplitDataDirsHint from './components/SplitDataDirsHint.vue';
+import { createPluginBridge, PLUGINS } from './extensions/bootstrap';
 import FeedbackHost from './components/FeedbackHost.vue';
 import GlobalSelectEnhancer from './components/GlobalSelectEnhancer.vue';
+import DataLoadNotice from './components/DataLoadNotice.vue';
 import SafeModeBanner from './components/SafeModeBanner.vue';
-
-// 主区两模式(UIVIS-3/UI-C2):此前是静态 import,首屏 bundle 里含着任务台的整块实现;
-// 改为按模式懒加载 + 统一的加载骨架,chunk 未到位时主区不再是纯空白。
-// 注意:两者仍由 <Transition mode="out-in"> 切换,key 保持不变(切换语义不变)。
-const ChatWindow = lazyMain(() => import('./components/ChatWindow.vue'));
-const TaskBoard = lazyMain(() => import('./components/TaskBoard.vue'));
 
 // 音频播放器:右下角浮层,非首屏(默认收起为开关按钮),一并懒加载。
 // 它是常驻浮层而非模态弹窗,故不进 modals.ts 注册表。
 const AudioPlayer = lazyModal(() => import('./components/AudioPlayer.vue'), '音频播放器', 'audioOpen');
-/** 移动端酒馆快捷工具箱抽屉（懒加载，首屏零体积） */
-const MobileToolboxSheet = defineAsyncComponent(() => import('./components/MobileToolboxSheet.vue'));
-/** 自定义快捷栏管理弹窗 & 扩展小挂件弹窗（按需懒加载，首屏零体积） */
-const QuickBarManagerModal = defineAsyncComponent(() => import('./components/QuickBarManagerModal.vue'));
-const ExtensionWidgetModal = defineAsyncComponent(() => import('./components/ExtensionWidgetModal.vue'));
+const QuickBarManagerModal = lazyModal(() => import('./components/QuickBarManagerModal.vue'), '快捷栏管理', 'quickBarManager');
 /** 老用户升级后的数据位置强制弹窗(新用户由教程第二步选择;教程打开时本组件让位)。 */
 const DataLocationGate = defineAsyncComponent(() => import('./components/DataLocationGate.vue'));
 /** 全栈生图全屏灯箱 / 局部重绘画板 / 划词浮标（全部异步懒加载，首屏零体积） */
@@ -51,19 +47,48 @@ const ImageLightbox = defineAsyncComponent(() => import('./components/image-gen/
 const ImageInpaintModal = defineAsyncComponent(() => import('./components/image-gen/ImageInpaintModal.vue'));
 const SelectionIllustPill = defineAsyncComponent(() => import('./components/image-gen/SelectionIllustPill.vue'));
 
+const Volume = defineAsyncComponent(() => import('./components/reader/Volume.vue'));
 const store = useAppStore();
+const loadStudioRoom = () => import('./components/extensions/StudioRoom.vue');
+const plugins = createPluginBridge(store, loadStudioRoom);
+provide(PLUGINS, plugins);
+const pluginLayer = plugins.host;
+const editor = plugins.editor;
+const StudioRoom = defineAsyncComponent(loadStudioRoom);
+const PluginSurface = defineAsyncComponent(() => import('./components/extensions/view/PluginSurface.vue'));
+const PluginMediaPicker = defineAsyncComponent(() => import('./components/extensions/picker/PluginMediaPicker.vue'));
+const reading = ref(true);
+// 仅在安卓冷启动时保留独立收尾层，不能延长主界面的 inert 状态。
+const androidReader = !store.splashDone && isAndroidTauri;
+const opening = ref(androidReader);
+// 安全模式直接交给真实阅读页，避免工具栏改变视口后飞行动画落点错位。
+const safeBoot = initSafeModeGuard();
+const animateOpening = !safeBoot && androidReader && window.innerWidth < readerBreakpoint && !prefersReducedMotion();
+// 只跟随本次会话恢复。开屏超时、动画结束都不能代替这条信号。
+const restoringChat = ref(androidReader || isDesktop);
+const readerMounted = ref(false);
+const readerUnavailable = ref(false);
+// 木屋白天的胡桃木顶栏仍需浅色图标。
+watch(() => paletteId.value === 'lodge', darkHeader => {
+  const bars = (window as { KedaiSystemBars?: { setDarkHeader?: (value: boolean) => void } }).KedaiSystemBars;
+  bars?.setDarkHeader?.(darkHeader);
+}, { immediate: true });
+provide('readerMode', reading);
+
+function retireWindow(el: Element) {
+  el.setAttribute('inert', '');
+}
 const imgStore = useImageGenStore();
-const toolboxOpen = ref(false);
 const quickBarManagerOpen = ref(false);
-const quickWidgetOpen = ref(false);
-const quickWidgetId = ref<string | null>(null);
-initSafeModeGuard();
+const quickBarVisited = ref(false);
+const quickBarAttempt = ref(0);
 useReplyNotify();
 useAutoSync();
-usePlaytimeTracker();
+const detachReaderActivity = usePlaytimeTracker();
 
 /** 壳事件监听的注销句柄(listen 返回的 unlisten;未注册成功时为 null) */
 let unlistenCloseRequested: (() => void) | null = null;
+let released = false;
 
 /** 动态 flag 访问的统一收口:ModalDecl.flag 是运行期字符串,无法静态索引 store,
  *  故只在此处做一次类型放宽(而非每个使用点各自断言);合法 flag 集合由
@@ -84,21 +109,15 @@ const narrowViewport = typeof window !== 'undefined' && typeof window.matchMedia
 /** 收起全部移动端抽屉(遮罩点击、切换模式、打开设置时调用)。
  *  Agent 面板走 hideAgentPanel(程序性退让,不置用户主动抑制标记,不锁死后续自动展开)。 */
 function closeDrawers(): void {
-  store.sidebarOpen = false;
-  toolboxOpen.value = false;
   store.hideAgentPanel();
 }
 
 /** 收起所有覆盖在主界面/设置之上的其他模态与浮层（保留新手引导与退出确认）。
  *  返回 true 表示实际关闭了至少一个其他界面，供手机底栏「设置」键判断是“收掉上层界面并直达设置”还是“再次点击收起设置”。 */
-function closeTransientModals(opts: { keepSettings?: boolean } = {}): boolean {
+function closeTransientModals(): boolean {
   let closedAny = false;
   if (quickBarManagerOpen.value) {
     quickBarManagerOpen.value = false;
-    closedAny = true;
-  }
-  if (quickWidgetOpen.value) {
-    quickWidgetOpen.value = false;
     closedAny = true;
   }
   if (imgStore.inpaintTarget) {
@@ -111,7 +130,6 @@ function closeTransientModals(opts: { keepSettings?: boolean } = {}): boolean {
   }
   for (const key of MODAL_FLAGS) {
     if (key === 'onboardingOpen' || key === 'exitConfirmOpen') continue;
-    if (opts.keepSettings && key === 'settingsOpen') continue;
     if (storeFlags[key]) {
       storeFlags[key] = false;
       closedAny = true;
@@ -129,48 +147,13 @@ function closeTransientModals(opts: { keepSettings?: boolean } = {}): boolean {
   return closedAny;
 }
 
-/** 底部导航抽屉互斥开合:开一个时收起另一个以及遮挡的全屏模态,避免两层抽屉/全屏页叠加。
- *  Agent 抽屉走 toggleAgentPanel(收起时记抑制,生成不会再自动弹);左栏为程序性退让。 */
-function toggleDrawer(which: 'sidebar' | 'agent'): void {
-  closeTransientModals();
-  if (which === 'sidebar') {
-    const next = !store.sidebarOpen;
-    store.hideAgentPanel();
-    store.sidebarOpen = next;
-  } else {
-    store.sidebarOpen = false;
-    store.toggleAgentPanel();
-  }
-}
-
-/** 顶栏手机按钮事件回调（替代已移除的底部四大金刚导航栏） */
-function onNavSidebar(): void {
-  toolboxOpen.value = false;
-  toggleDrawer('sidebar');
-}
-function onNavToolbox(): void {
-  store.sidebarOpen = false;
-  store.hideAgentPanel();
-  toolboxOpen.value = !toolboxOpen.value;
-}
-function onNavAgent(): void {
-  toolboxOpen.value = false;
-  toggleDrawer('agent');
-}
+/** 阅读器入口统一处理导航弹窗的互斥。 */
 function onNavSettings(): void {
-  toolboxOpen.value = false;
   openSettingsFromNav();
 }
 function onOpenQuickBarManager(): void {
-  toolboxOpen.value = false;
+  quickBarVisited.value = true;
   quickBarManagerOpen.value = true;
-}
-function onOpenWidget(ev: Event): void {
-  const id = (ev as CustomEvent<string>).detail;
-  if (!id || typeof id !== 'string') return;
-  toolboxOpen.value = false;
-  quickWidgetId.value = id;
-  quickWidgetOpen.value = true;
 }
 function onOpenNamedModal(ev: Event): void {
   const flag = (ev as CustomEvent<string>).detail;
@@ -185,8 +168,9 @@ function onOpenNamedModal(ev: Event): void {
  *  3) 若当前已在综合设置且无上层遮挡 → 再次点击即收起综合设置，与左侧三键交互统一。 */
 function openSettingsFromNav(): void {
   closeDrawers();
-  const closedOthers = closeTransientModals({ keepSettings: true });
-  store.settingsOpen = closedOthers ? true : !store.settingsOpen;
+  const closedOthers = closeTransientModals();
+  if (closedOthers || !store.settingsOpen) store.openSettingsIndex();
+  else store.requestSettingsClose();
 }
 
 /** 底部导航音频开关:开合音频播放器并收起抽屉 */
@@ -196,44 +180,13 @@ function toggleAudio(): void {
 }
 
 /**
- * 请求退出应用(Android 侧:发 kedai://exit-app,壳收到后结束进程)。
- * 桌面侧不使用本函数(桌面退出走壳的窗口关闭流程 + ExitGuard 兜底)。
- */
-async function requestExit(): Promise<void> {
-  try {
-    const { emit } = await import('@tauri-apps/api/event');
-    await emit('kedai://exit-app');
-  } catch (e) {
-    // 事件送不出去时如实告知,而不是留一个点了没反应的退出
-    console.warn('[kedai] 退出请求发送失败', e);
-    showToast('退出请求发送失败，请手动关闭应用', 'error');
-  }
-}
-
-/**
- * Android 返回键处理(桌面端不触发)。
- *
- * 曾有的问题:壳的初始 URL 是 about:blank,导航到 http://127.0.0.1:<port>/ 后
- * WebView 历史里有两条记录,系统返回键会退回 about:blank —— 表现为整页白屏且无法恢复。
- *
- * 处理顺序(符合 Android 习惯):
- *   0) **退出确认弹窗已打开 → 直接退出**(2026-09-17 新增:对齐桌面 ExitGuard 的
- *      「再按一次即退出」兜底;此前弹窗开着时再按返回键只是关掉弹窗,想退出必须
- *      重新按两次,且没有任何提示告诉用户「再按一次就能退」);
- *   1) 有其它打开的弹窗 → 关掉最上层的那个(MODAL_FLAGS 按渲染逆序,先关最上层);
- *   2) 有打开的抽屉 → 收起;
- *   3) 都没有 → 弹出退出确认弹窗(与桌面端「关闭窗口」同一个弹窗,两平台语义一致;
- *      此前是直接退出,误触返回键即丢未保存内容)。
- *
- * 注意第 0 步必须在逆序循环**之前**:exitConfirmOpen 本身也在 MODAL_FLAGS 里,
- * 若先进循环就只会关掉弹窗(旧行为)。
- *
- * 注册本监听后,壳不再自行处理返回键(见 AppPlugin 的 hasListener 分支)。
+ * Android 系统返回一次只收起一层。退出提示本身也可取消，
+ * 只有弹窗中的退出按钮可以发出退出请求。
+ * 壳已将系统返回交给本监听处理，避免 WebView 退回空白页。
  */
 async function handleAndroidBack(): Promise<void> {
-  // 0) 退出确认已打开:第二次返回键 = 确认退出(与桌面二次关闭同语义)
   if (store.exitConfirmOpen) {
-    void requestExit();
+    store.cancelExit();
     return;
   }
   // 0.5) 顶层全屏生图浮层(局部涂抹重绘 > 摄影展灯箱),优先于底部弹窗关闭
@@ -251,10 +204,7 @@ async function handleAndroidBack(): Promise<void> {
     window.dispatchEvent(ev);
     if (ev.defaultPrevented) return;
   }
-  if (quickWidgetOpen.value) {
-    quickWidgetOpen.value = false;
-    return;
-  }
+  if (requestTopDialogClose()) return;
   if (quickBarManagerOpen.value) {
     quickBarManagerOpen.value = false;
     return;
@@ -267,7 +217,11 @@ async function handleAndroidBack(): Promise<void> {
       return;
     }
   }
-  if (toolboxOpen.value || store.sidebarOpen || store.agentPanelOpen) {
+  if (store.settingsOpen) {
+    store.requestSettingsClose();
+    return;
+  }
+  if (store.agentPanelOpen) {
     closeDrawers();
     return;
   }
@@ -280,29 +234,29 @@ async function handleAndroidBack(): Promise<void> {
   store.exitConfirmOpen = true;
 }
 
-/**
- * 监听壳下发的「用户点了窗口关闭」(仅桌面)。
- *
- * 这是本仓库前端第一处 `listen`(其余原生桥都是「前端 emit → 原生执行」单向):
- * 关闭确认要出前端至上主义样式,而 Tauri 的 window.dialog() 是 Windows MessageBox,
- * 外观不受前端 CSS 影响,故改为「壳 prevent_close + 下发事件 → 前端自绘弹窗」。
- * 必须在 onUnmounted 注销:否则热更新/重挂载会累积监听器,一次关闭弹出多个确认框。
- */
+// 窗口关闭时先处理工作台草稿。常规退出、取消和原生兜底各有独立的确认。
 async function registerCloseRequestListener(): Promise<void> {
   if (!inTauri) return;
   try {
-    const { listen } = await import('@tauri-apps/api/event');
-    unlistenCloseRequested = await listen('kedai://close-requested', () => {
-      store.exitConfirmOpen = true;
-    });
-  } catch (e) {
-    // 非桌面平台或 API 不可用时静默忽略:桌面壳另有二次关闭兜底,窗口仍关得掉
-    console.debug('[kedai] 关闭确认事件监听未注册', e);
+    const { listen, emit } = await import('@tauri-apps/api/event');
+    if (released) return;
+    const handleClose = desktopCloseHandler(
+      plugins,
+      () => emit('kedai://close-cancelled'),
+      () => { if (!released) store.exitConfirmOpen = true; },
+      () => { if (!released) showToast('工作台尚未保存，请检查草稿后再退出。', 'error'); },
+    );
+    const off = await listen('kedai://close-requested', handleClose);
+    if (released) off();
+    else unlistenCloseRequested = off;
+  } catch {
+    console.debug('关闭确认事件监听未注册');
   }
 }
 
 /** 注销壳事件监听(存在才注销;未注册成功时为 null) */
 function unregisterCloseRequestListener(): void {
+  released = true;
   const off = unlistenCloseRequested;
   unlistenCloseRequested = null;
   if (!off) return;
@@ -332,6 +286,11 @@ async function retryModalLoad(): Promise<void> {
   const err = store.modalLoadError;
   if (!err) return;
   store.modalLoadError = null;
+  if (err.flag === 'quickBarManager') {
+    quickBarAttempt.value++;
+    onOpenQuickBarManager();
+    return;
+  }
   store.cancelSettingsReturn();
   storeFlags[err.flag] = false;
   await nextTick();
@@ -345,12 +304,6 @@ function reloadPage(): void {
   if (typeof window !== 'undefined') window.location.reload();
 }
 
-/** 数据加载失败后的手动重试:重新拉角色列表(内部会级联恢复会话与历史) */
-async function retryDataLoad(): Promise<void> {
-  store.dataLoadError = null;
-  await store.loadCharacters();
-}
-
 /** Tauri(桌面/exe)环境检测:WebView2 中 location.hash 赋值会触发导航事件,
  * 深链接仅服务浏览器场景;桌面端跳过 hash 写入与清理(见 platform.ts)。 */
 
@@ -358,7 +311,7 @@ async function retryDataLoad(): Promise<void> {
  *  内部自行 onMounted 注册 / onUnmounted 注销捕获阶段委托。 */
 useExternalLinks();
 
-/** 长任务前台服务保活(仅 Android):生成/任务进行中启停,防止切后台被冻结 */
+/** 生成回复期间前台服务保活(仅 Android),防止切后台被冻结 */
 useKeepAlive();
 
 function shouldOpenSettings(): boolean {
@@ -370,7 +323,7 @@ function shouldOpenSettings(): boolean {
 }
 
 function onHashChange(): void {
-  if (shouldOpenSettings()) store.settingsOpen = true;
+  if (shouldOpenSettings()) store.openSettingsIndex();
 }
 
 function runAfterIdle(task: () => void): void {
@@ -415,69 +368,74 @@ onMounted(() => {
   // 全栈生图消息插画槽位同步回调先注册（零 I/O 开销）
   registerImageSlotsSyncHandler((sessionId, messageId, slots) => {
     store.setMessageGeneratedImages(sessionId, messageId, slots);
+  }, (messageId) => {
+    const target = messageId === undefined ? undefined : store.messages.find(m => m.id === messageId);
+    const swipe = target?.extra?.swipe_id;
+    return {
+      characterId: store.currentCharacterId,
+      sessionId: store.currentSessionId,
+      revision: store.chatRevision,
+      message: target && { content: target.content, swipe_index: typeof swipe === 'number' ? swipe : 0 },
+    };
   });
 
   // P0 核心首屏加载：仅拉取首屏必需的角色/会话、设置与用户面具，其余网络与副功能延后到揭幕后
-  const p0Settings = store.loadSettings().then(() => {
-    if (store.appMode === 'task') {
-      void store.loadTasks().then(() => store.restoreSelectedTask());
-      void store.loadGlobalTaskUsage();
-      store.startTaskEvents();
-    }
-  });
-  const p0Loads = [store.loadCharacters(), p0Settings, useUserPersona().ensureLoaded()];
+  const p0Settings = store.loadSettings();
+  const characters = store.loadCharacters().finally(() => { restoringChat.value = false; });
+  const p0Loads = [characters, p0Settings, useUserPersona().ensureLoaded()];
   void Promise.allSettled(p0Loads).then((results) => {
+    // 阅读页恢复会话时会清理临时抽屉，首次链接在恢复完成后再打开。
+    onHashChange();
     const failed = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
     if (failed.length > 0) {
       console.error(`[kedai] 首屏核心加载 ${failed.length}/${p0Loads.length} 项失败`, failed.map((f) => f.reason));
     }
     void nextTick(() => {
-      if (typeof requestAnimationFrame === 'function') {
-        requestAnimationFrame(() => markFirstScreenReady());
-      } else {
+      const ready = () => {
         markFirstScreenReady();
-      }
+        finishSafeBoot();
+        void plugins.afterReady();
+      };
+      // 桌面壳显示前可能暂停动画帧。此时 DOM 已更新，阅读页还会单独等输入区挂载。
+      if (!isDesktop && typeof requestAnimationFrame === 'function') requestAnimationFrame(ready);
+      else ready();
     });
   });
 
   if (store.splashDone) {
     runDeferredBootTasks();
   }
-  if (shouldOpenSettings()) store.settingsOpen = true;
   // Android 真全面屏安全区兜底同步（与 theme-boot.js 双保险）
   try {
     const bars = (window as { KedaiSystemBars?: { getInsetsJson?: () => string } }).KedaiSystemBars;
     if (bars?.getInsetsJson) {
-      const ins = JSON.parse(bars.getInsetsJson()) as { top?: number; bottom?: number; imeOpen?: boolean };
+      const ins = JSON.parse(bars.getInsetsJson()) as { top?: number; right?: number; bottom?: number; left?: number; imeOpen?: boolean };
       if (typeof ins.top === 'number' && typeof ins.bottom === 'number') {
-        document.documentElement.style.setProperty('--kd-safe-top', `${ins.top}px`);
-        document.documentElement.style.setProperty('--kd-safe-bottom', `${ins.bottom}px`);
+        for (const side of ['top', 'right', 'bottom', 'left'] as const) {
+          if (typeof ins[side] === 'number') document.documentElement.style.setProperty('--kd-safe-' + side, ins[side] + 'px');
+        }
         document.documentElement.classList.toggle('kd-ime-open', Boolean(ins.imeOpen));
       }
     }
   } catch { /* 非 Android 静默跳过 */ }
   window.addEventListener('hashchange', onHashChange);
   window.addEventListener('kedai:toggle-audio', toggleAudio);
-  window.addEventListener('kedai:nav-sidebar', onNavSidebar);
-  window.addEventListener('kedai:nav-toolbox', onNavToolbox);
-  window.addEventListener('kedai:nav-agent', onNavAgent);
   window.addEventListener('kedai:nav-settings', onNavSettings);
   window.addEventListener('kedai:open-quickbar-manager', onOpenQuickBarManager);
-  window.addEventListener('kedai:open-widget', onOpenWidget);
   window.addEventListener('kedai:open-modal', onOpenNamedModal);
   void registerBackButton();
   void registerCloseRequestListener();
 });
 
 onUnmounted(() => {
+  plugins.release();
+  finishSafeBoot();
+  const reader = readerDocument();
+  if (reader) stopReaderMotion(reader);
   window.removeEventListener('hashchange', onHashChange);
   window.removeEventListener('kedai:toggle-audio', toggleAudio);
-  window.removeEventListener('kedai:nav-sidebar', onNavSidebar);
-  window.removeEventListener('kedai:nav-toolbox', onNavToolbox);
-  window.removeEventListener('kedai:nav-agent', onNavAgent);
   window.removeEventListener('kedai:nav-settings', onNavSettings);
   window.removeEventListener('kedai:open-quickbar-manager', onOpenQuickBarManager);
-  window.removeEventListener('kedai:open-widget', onOpenWidget);
   window.removeEventListener('kedai:open-modal', onOpenNamedModal);
   unregisterCloseRequestListener();
 });
@@ -486,20 +444,11 @@ watch(
   () => store.settingsOpen,
   (open) => {
     if (inTauri) return;
-    if (open) {
-      window.location.hash = 'settings';
-    } else if (window.location.hash === '#settings') {
+    // 阅读目录使用自己的返回栈。不要在分区打开时再次触发首页深链接。
+    if (!open && window.location.hash === '#settings') {
       // 关闭时清除残留 hash(replaceState 不触发导航),避免刷新/重启后强制重开设置
       history.replaceState(null, '', window.location.pathname + window.location.search);
     }
-  },
-);
-
-/** 移动端:选中角色后自动收起角色库抽屉(角色已切好,继续占屏反而挡住对话) */
-watch(
-  () => store.currentCharacterId,
-  () => {
-    if (narrowViewport?.matches) store.sidebarOpen = false;
   },
 );
 
@@ -531,39 +480,39 @@ watch(
  *
  * 挂点选 splash 之后而不是 onMounted:`splashDone` 是**纯内存态**(uiPrefs 里不持久化),
  * 每次启动都会重放,故这里是天然的「每次启动判一次」位置;教程也因此不与启动动画叠加。
- * 与设置深链接(`#settings`)同日出现时**教程优先**:它在 modals.ts 里声明在 settingsOpen
- * 之后 = 渲染在上层,展开态盖住设置,用户看完教程再露出设置。
+ * 与设置深链接(`#settings`)同日出现时**教程优先**:教程在阅读器上层渲染，展开态盖住设置,用户看完教程再露出设置。
  */
 watch(
   () => store.splashDone,
   (done) => {
     if (!done) return;
     runDeferredBootTasks();
-    if (shouldShowOnboarding(localStorage)) store.onboardingOpen = true;
+    const replay = !inTauri && consumeTutorialLink(window.location.href, path =>
+      window.history.replaceState(window.history.state, '', path));
+    if (replay || shouldShowOnboarding(localStorage)) store.onboardingOpen = true;
   },
   { once: true },
 );
 </script>
 
 <template>
-  <SafeModeBanner />
   <!-- 启动动画 -->
-  <SplashScreen v-if="!store.splashDone" />
+  <SplashScreen
+    v-if="!store.splashDone || opening"
+    :desktop="isDesktop" :waiting-for-reader="!readerMounted && !readerUnavailable"
+    :reader="androidReader" :themed="animateOpening" @finished="opening = false" />
 
   <!-- 主界面:启动动画期间也预挂载/预绘制,splash 只负责遮住它;
        否则 glass 主题的整套重型图层会在揭幕瞬间才首次挂载,形成启动卡顿。
        inert + aria-hidden 防止键盘/读屏在 splash 期间进入主界面。 -->
   <div
-    class="sv-frame-col sv-app-enter"
+    class="sv-frame-col sv-app-enter reader-mode"
     :inert="!store.splashDone"
     :aria-hidden="!store.splashDone"
   >
+    <SafeModeBanner />
     <!-- 全局错误条:数据加载失败(角色/会话/历史)与弹窗懒加载失败,均可重试 -->
-    <div v-if="store.dataLoadError" class="sv-global-error" role="alert">
-      <span class="sv-global-error-text">{{ store.dataLoadError }}</span>
-      <button class="sv-btn ghost sv-btn-sm" @click="retryDataLoad">重试</button>
-      <button class="sv-btn ghost sv-btn-sm" @click="store.dataLoadError = null">关闭</button>
-    </div>
+    <DataLoadNotice />
     <!-- 未捕获异常兜底(计划批次 5.1):只给「关闭」——异常没有对应的重试动作,
          给重试按钮会让用户以为点一下能修复,而实际只有刷新页面可能有用 -->
     <div v-if="store.globalError" class="sv-global-error" role="alert">
@@ -584,49 +533,14 @@ watch(
       :notice="store.splitDataDirs"
       @dismiss="store.dismissSplitDataDirs()"
     />
-    <div class="sv-body">
-      <!-- 左侧功能区(桌面常驻;移动端为覆盖式抽屉,由底部导航「角色」开合) -->
-      <Sidebar />
-      <!-- 中间消息区(固定,不可关闭):角色扮演模式 = 聊天,任务模式 = 任务工作台。
-           用 <Transition mode="out-in"> 让两模式切换先淡出旧视图再淡入新视图。 -->
-      <div class="sv-main">
-        <Transition :name="store.appMode === 'task' ? 'sv-mode-forward' : 'sv-mode-back'" mode="out-in">
-          <ChatWindow v-if="store.appMode === 'roleplay'" key="roleplay" />
-          <TaskBoard v-else key="task" />
-        </Transition>
-      </div>
-      <!-- 右侧 Agent 区(抽屉,默认收起;两种模式共用,内容按模式映射:角色扮演 = 推理链/工具,任务 = 计划/子任务;
-           面板合并:原独立「调用情况」面板收编为其内部 tab,由 AgentPanel 内嵌 CallTracePanel 承载) -->
-      <AgentPanel />
+    <ReaderEntrance :ready="readerMounted" @blocked="readerUnavailable = $event" @refresh="reloadPage">
+      <Volume :restoring="restoringChat" @frame-ready="readerMounted = true" @vue:before-unmount="detachReaderActivity" />
+    </ReaderEntrance>
 
-      <!-- 移动端抽屉遮罩:点击空白处收起当前抽屉(桌面端由 CSS 隐藏)。
-           2026-10-02 UIP-9:遮罩随抽屉一起淡入淡出(原为瞬时出现)。
-           **必须放在 .sv-body 内**(2026-11-06 修复):.sv-body 带 z-index:1 形成层叠上下文,
-           抽屉(z=52)被困在其中;遮罩若留在 .sv-body 外,其 z=51 会压在整个 .sv-body 之上,
-           表现为抽屉虽然可见却完全无法点击(点哪儿都命中遮罩并立即收起)。
-           同层后 z 序恢复为「主内容 < 遮罩(51) < 抽屉(52)」。 -->
-      <Transition name="sv-fade">
-        <div
-          v-if="store.sidebarOpen || store.agentPanelOpen"
-          class="sv-drawer-backdrop"
-          aria-hidden="true"
-          @click="closeDrawers"
-        />
-      </Transition>
-    </div>
-
-    <!-- 移动端已将导航整合至顶栏（释放底部阅读与输入空间，不再常驻底部四大金刚导航栏） -->
-    <MobileToolboxSheet
-      :open="toolboxOpen"
-      @close="toolboxOpen = false"
-      @before-open="closeTransientModals()"
-    />
-
-    <!-- 各模态弹窗:统一 <Transition name="sv-modal"> 开合过渡。
-         列表/组件/顺序均来自 web/src/modals.ts 单点注册表(声明顺序 = 渲染顺序,
-         后声明者叠在上层);Android 返回键按同表逆序关闭。 -->
-    <Transition v-for="modal in MODALS" :key="modal.flag" name="sv-modal">
-      <component :is="modal.component" v-if="isModalOpen(modal.flag)" />
+    <Transition v-for="modal in MODALS" :key="modal.flag" name="sv-modal" @before-leave="retireWindow">
+      <component
+        :is="modal.component" v-if="isModalOpen(modal.flag)"
+        v-bind="modal.flag === 'optimizeOpen' ? { reader: reading } : {}" />
     </Transition>
 
     <!-- 音频播放器浮层（由聊天顶栏 ⋯ 菜单呼出，不再占常驻输入栏或手机底栏空间） -->
@@ -643,28 +557,29 @@ watch(
     <Transition name="sv-modal">
       <ImageInpaintModal v-if="imgStore.inpaintTarget" />
     </Transition>
-    <Transition name="sv-modal">
-      <QuickBarManagerModal :open="quickBarManagerOpen" @close="quickBarManagerOpen = false" />
+    <Transition name="sv-modal" @before-leave="retireWindow">
+      <QuickBarManagerModal v-if="quickBarVisited" :key="quickBarAttempt" :open="quickBarManagerOpen" @close="quickBarManagerOpen = false" />
     </Transition>
-    <Transition name="sv-modal">
-      <ExtensionWidgetModal
-        :open="quickWidgetOpen"
-        :extension-id="quickWidgetId"
-        @close="quickWidgetOpen = false"
-      />
-    </Transition>
-
     <!-- 数据位置强制弹窗:老用户升级后/教程跳过时接管;新用户由教程第二步负责。
          放在所有模态之后,保证遮罩在最上层(不可关闭,必须选择)。 -->
     <DataLocationGate />
     <!-- 全局现代下拉选择器浮层（接管全仓原生 <select>，替代老旧系统灰黑框） -->
     <GlobalSelectEnhancer />
     <!-- 全局非阻塞 Toast 与确认/输入弹窗 -->
+    <StudioRoom v-if="editor" />
+    <PluginSurface v-if="pluginLayer" />
+    <PluginMediaPicker v-if="pluginLayer" />
     <FeedbackHost />
   </div>
 </template>
 
 <style scoped>
+/* 系统栏只由贴边的前景控件避让，主题层覆盖整个视口。 */
+:global(:root) {
+  --safe-top: var(--kd-safe-top, env(safe-area-inset-top, 0px));
+  --safe-right: var(--kd-safe-right, env(safe-area-inset-right, 0px));
+  --safe-bottom: var(--kd-safe-bottom, env(safe-area-inset-bottom, 0px));
+  --safe-left: var(--kd-safe-left, env(safe-area-inset-left, 0px));
+}
 .sv-frame-col { position: relative; }
-.sv-body { position: relative; z-index: 1; }
 </style>

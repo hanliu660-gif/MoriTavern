@@ -1,0 +1,207 @@
+/* 每套主题独立处理材质和字色，木屋的深色侧栏不向日间正文继承。 */
+:root[data-palette=dusk] .sv-body .sv-roleplay-view {
+  background:radial-gradient(ellipse 92% 61% at 76% -12%,var(--scene-sky),transparent),
+             radial-gradient(ellipse 38% 85% at 104% 50%,var(--scene-soft),transparent),var(--scene-bg);
+}
+:root[data-palette=dusk] .sv-body :is(.sv-roleplay-view .sv-topbar,.sv-sidebar:not(.wide) .sv-side-head,.scene-drawer > header) {
+  background:linear-gradient(171deg,var(--scene-sheen),transparent 45%),
+             radial-gradient(ellipse 43% 135% at 65% 134%,var(--scene-nebula),transparent),var(--scene-enamel);
+  box-shadow:inset 0 1px 0 var(--scene-sheen),inset 0 -2px 4px #100e3514;
+}
+:root[data-palette=dusk] .sv-body :is(.sv-topbar,.sv-side-head)::after {
+  content:""; position:absolute; display:block; inset:auto 0 0; height:1px; pointer-events:none;
+  background:linear-gradient(100deg,transparent 3%,var(--scene-star-rim) 28%,var(--scene-inlay) 36%,var(--scene-star-rim) 46%,transparent 77%) 65% 0/158% 100%;
+}
+:root[data-palette=dusk] .sv-body .sv-roleplay-view .sv-stage::before { content:none; }
+:root[data-palette=dusk] .sv-body .sv-roleplay-view::before {
+  content:""; position:absolute; inset:0 0 24%; pointer-events:none; z-index:-2;
+  mask:var(--scene-texture) 0 0/590px auto;
+  background:linear-gradient(90deg,var(--scene-accent),transparent 22%,transparent 58%,var(--scene-gold)); opacity:.31;
+}
+:root[data-palette=dusk] .sv-body .sv-inputbar .sv-composer-card .sv-input-toolbar .sv-btn-send:disabled:not(.stop) {
+  background:var(--scene-idle); color:var(--scene-idle-ink); opacity:1;
+}
+:root[data-palette=lagoon] .sv-body { --reader-round:18px; }
+:root[data-palette=lagoon] .sv-stage .sv-scene-cover { border-radius:26px; }
+:root[data-palette=lagoon] .sv-scene-cover::after { box-shadow:inset 0 1px 1px #eaffffc9,inset 0 0 0 4px #ddffff15,inset 0 -3px 3px #acf8ff60; }
+:root[data-palette=lodge] .sv-body { --reader-round:6px; --reader-prose:var(--scene-book); }
+:root[data-palette=lodge] .sv-body .sv-sidebar:not(.wide) {
+  --reader-text:var(--scene-sideInk); --reader-key:var(--scene-sideGold); --reader-muted:var(--scene-sideDim);
+  --reader-line:#f6c48332; --reader-tint:#f1c57520; --reader-button:#ffecb712;
+  --scene-logoLight:var(--scene-sideGold);
+  background:linear-gradient(96deg,#10080345,transparent 7%,#9aca8e08 43%,transparent 92%,#11080263),
+             url('./art/pebble.webp') 30% 4%/200px 200px,var(--scene-leather);
+  background-blend-mode:normal,soft-light,normal; box-shadow:inset 0 0 0 3px #170b0854;
+  outline:1px dashed #e0b97876; outline-offset:-7px;
+  border-right:4px solid transparent; border-image:var(--scene-binding) 1 stretch;
+}
+:root[data-palette=lodge] .sv-body :is(.sv-sidebar:not(.wide) .sv-side-head,.sv-sidebar:not(.wide) .sv-side-foot,.sv-roleplay-view .sv-topbar,.sv-scene-new-row .sv-scene-new) {
+  --reader-text:#fff0d3; --reader-key:#ffd28a; --reader-muted:#e6c5a1; --reader-tint:#ffce8826;
+  --reader-line:#ecbc7259; --reader-button:#ffe1a912;
+  color:var(--reader-text);
+  background:linear-gradient(#ffedb017,#270f090d 58%,#2b10075e),url('./art/walnut.webp') center 36%/610px auto,#472719;
+  background-blend-mode:normal,soft-light,normal;
+  box-shadow:inset 0 2px 1px #fbdb942e,inset 0 -3px 2px #2b0b0366,0 2px 7px #16080629;
+}
+:root[data-palette=lodge] .sv-body .sv-sidebar:not(.wide) :is(.sv-side-foot .sv-btn,.sv-char-sort-btn,.sv-sidebar-close) {
+  background-color:var(--reader-button); border-color:var(--reader-line); color:var(--reader-text);
+}
+:root[data-palette=lodge] .sv-body .sv-sidebar:not(.wide) :is(.sv-char-item.active,.sv-scene-session[aria-current]) {
+  outline:1px dashed #e0b97876; outline-offset:-4px; background:#f4d38319; color:var(--reader-key);
+}
+:root[data-palette=lodge] .sv-body .sv-roleplay-view { background:radial-gradient(ellipse at 56% 31%,var(--scene-surface),transparent 70%),var(--scene-bg); }
+:root[data-palette=lodge] .sv-body .sv-roleplay-view::before { content:""; position:absolute; inset:0; pointer-events:none; background:url('./art/fibre.webp'); opacity:var(--scene-paperNoise); z-index:-1; }
+:root[data-palette=lodge] .sv-roleplay-view .sv-stage .sv-canvas { background:linear-gradient(90deg,#50260414,transparent 4%,transparent 96%,#50260414); }
+:root[data-palette=lodge] .sv-body :is(.sv-scene-cover,.sv-chat-host .sv-msg .sv-avatar,.sv-scene-characters .sv-char-item .sv-avatar,.sv-scene-who .sv-avatar,.sv-inputbar .sv-composer-card) { border-radius:6px; }
+:root[data-palette=lodge] .sv-scene-cover::after {
+  background:linear-gradient(90deg,#1e0d09ed,#29110c99 27%,transparent 63%);
+  box-shadow:inset 0 0 0 2px #45240e,inset 0 0 0 3px #e0a352aa,inset 0 0 0 7px #28100363;
+}
+:root[data-palette=lodge] .sv-scene-cover::before {
+  content:""; position:absolute; z-index:1; inset:0; pointer-events:none;
+  background:radial-gradient(circle at 11px 11px,#ffdc98 1px,#b57636 2.3px,#341508 3px,transparent 3.5px) 0 0 /calc(100% - 22px) calc(100% - 22px);
+}
+:root[data-palette=lodge] .sv-body .sv-inputbar .sv-composer-card {
+  background-color:var(--scene-card); background-image:linear-gradient(136deg,var(--scene-soft),transparent 64%),url('./art/fibre.webp');
+  background-blend-mode:normal,soft-light;
+}
+:root[data-palette=celadon-matte] .sv-body { --reader-round:15px; }
+:root[data-palette=celadon-matte] .sv-body .sv-stage .sv-scene-cover { border-radius:38px 13px 38px 13px; box-shadow:var(--scene-raised); }
+:root[data-palette=celadon-matte] .sv-scene-cover::after { background:linear-gradient(90deg,#0d231de6,#12281f96 30%,transparent 64%); box-shadow:inset 2px 2px 4px #10221899,inset -1px -2px 2px var(--scene-lip); }
+:root[data-palette=celadon-matte] .sv-body :is(.sv-scene-pill,.sv-scene-tool,.sv-scene-new-row button) {
+  border:none; box-shadow:var(--scene-raised); background:var(--scene-slip),url('./art/stoneware.webp') center/228px,var(--scene-card);
+  background-blend-mode:normal,var(--scene-grain),normal;
+}
+@container reader (max-width:690px) {
+  :root[data-illustrated] .sv-body .sv-stage .sv-scene-cover::after { background:linear-gradient(90deg,#100c20db,#1210218c 38%,transparent 72%); }
+}
+@media(prefers-reduced-motion:reduce) {
+  :root[data-illustrated] :is(.sv-scene-cover,.sv-scene-session,.sv-scene-new,.sv-scene-pill,.sv-draft-art,.sv-btn-send) { transition:none; animation:none; }
+}
+
+/* 头像和相邻楼层的分隔纹样共用同一条轴线。 */
+:root[data-illustrated] .sv-body :is(.sv-scene-who,.sv-chat-host .sv-msg,.sv-char-item.active) .sv-avatar {
+  border:none; box-shadow:0 0 0 2px var(--scene-bg),0 0 0 3px var(--scene-rim),0 4px 12px #03071526;
+}
+:root[data-palette=lodge] .sv-body :is(.sv-scene-who,.sv-chat-host .sv-msg,.sv-scene-characters .sv-char-item) .sv-avatar {
+  border:1px solid #f7cb83; box-shadow:0 0 0 1px #5e331c,0 0 0 2px #c29559,0 3px 5px #1c050425;
+}
+:root[data-palette=lagoon] .sv-body :is(.sv-scene-who,.sv-chat-host .sv-msg,.sv-scene-characters .sv-char-item) .sv-avatar {
+  box-shadow:0 0 0 2px var(--scene-lens),0 0 0 3px var(--scene-shine),0 4px 11px #021c3b33;
+}
+:root[data-palette=celadon-matte] .sv-body :is(.sv-scene-who,.sv-chat-host .sv-msg,.sv-scene-characters .sv-char-item) .sv-avatar {
+  border-radius:43% 57% 45% 55% / 52% 43% 57% 48%;
+  box-shadow:0 0 0 2px var(--scene-card),0 0 0 3px var(--scene-seal),2px 4px 8px var(--scene-sage-lo);
+}
+:root[data-palette=dusk] .sv-body .sv-chat-host :is(.sv-msg + .sv-msg, :where(.sv-history-block + .sv-history-block) > .sv-msg:first-child)::after {
+  width:11px; height:11px; background:var(--scene-gold); opacity:.72;
+  clip-path:polygon(50% 0,61% 38%,100% 50%,61% 62%,50% 100%,39% 62%,0 50%,39% 38%);
+}
+:root[data-palette=lagoon] .sv-body .sv-chat-host :is(.sv-msg + .sv-msg, :where(.sv-history-block + .sv-history-block) > .sv-msg:first-child)::before {
+  background:linear-gradient(90deg,transparent,var(--scene-rim),transparent); box-shadow:0 1px 0 var(--scene-lens);
+  mask-image:linear-gradient(90deg,#000 80%,transparent);
+}
+:root[data-palette=lagoon] .sv-body .sv-chat-host :is(.sv-msg + .sv-msg, :where(.sv-history-block + .sv-history-block) > .sv-msg:first-child)::after {
+  width:8px; height:8px; border-radius:50%; background:var(--scene-lens);
+  box-shadow:inset 1px 1px 1px var(--scene-shine),inset -1px -1px 2px var(--scene-water),0 1px 2px var(--scene-lip);
+}
+:root[data-palette=lodge] .sv-body .sv-chat-host :is(.sv-msg + .sv-msg, :where(.sv-history-block + .sv-history-block) > .sv-msg:first-child)::before {
+  background:none; border-top:1px dashed var(--scene-stroke); mask-image:linear-gradient(90deg,#000 80%,transparent);
+}
+:root[data-palette=lodge] .sv-body .sv-chat-host :is(.sv-msg + .sv-msg, :where(.sv-history-block + .sv-history-block) > .sv-msg:first-child)::after {
+  width:7px; height:7px; border-radius:50%; background:radial-gradient(circle at 35% 28%,#ffdf94,#be8542 49%,#79431e 90%); box-shadow:0 1px 2px #2711024d;
+}
+:root[data-palette=celadon-matte] .sv-body .sv-chat-host :is(.sv-msg + .sv-msg, :where(.sv-history-block + .sv-history-block) > .sv-msg:first-child)::before {
+  background:var(--scene-line); box-shadow:0 1px 0 var(--scene-lip); mask-image:linear-gradient(90deg,#000,transparent);
+}
+:root[data-palette=celadon-matte] .sv-body .sv-chat-host :is(.sv-msg + .sv-msg, :where(.sv-history-block + .sv-history-block) > .sv-msg:first-child)::after {
+  width:11px; height:7px; transform:translate(-50%,-50%) rotate(-24deg); border-radius:90% 10% 90% 10%;
+  background:var(--scene-seal); box-shadow:inset 1px 1px 2px var(--scene-sage-lo),0 1px 0 var(--scene-lip); opacity:.78;
+}
+
+/* 海面高光以整个窗口为底，流过半透明侧栏，不能只铺在会话列下。 */
+:root[data-palette=lagoon] .sv-body:has(.sv-roleplay-view) {
+  position:relative; isolation:isolate; overflow:clip; background:var(--scene-bloom);
+  --reader-send:89px; --reader-send-small:81.02px;
+}
+:root[data-palette=lagoon] .sv-body:has(.sv-roleplay-view)::before,
+:root[data-palette=lagoon] .sv-body:has(.sv-roleplay-view)::after {
+  content:""; position:absolute; pointer-events:none; z-index:-1; width:56%; height:54%;
+  border-radius:40% 60% 35% 65%/48% 55% 45% 52%; border:1px solid var(--scene-arc);
+  background:radial-gradient(ellipse at 15% 53%,transparent 51%,var(--scene-arc) 62%,transparent 63%),
+             linear-gradient(45deg,transparent 57%,var(--scene-arc) 82%,var(--scene-reflex));
+  box-shadow:inset 4px 2px 2px var(--scene-reflex),inset -4px -12px 20px var(--scene-water),0 6px 55px var(--scene-water);
+}
+:root[data-palette=lagoon] .sv-body:has(.sv-roleplay-view)::before { left:-32%; top:-14%; transform:rotate(-32deg); }
+:root[data-palette=lagoon] .sv-body:has(.sv-roleplay-view)::after { right:-29%; bottom:-33%; transform:rotate(-39deg); }
+:root[data-palette=lagoon][data-theme=dark] .sv-body:has(.sv-roleplay-view)::before { opacity:.68; }
+:root[data-palette=lagoon] .sv-body .sv-main:has(.sv-roleplay-view),
+:root[data-palette=lagoon] .sv-body .sv-roleplay-view { background:transparent; }
+:root[data-palette=lagoon] .sv-body .sv-sidebar:not(.wide) {
+  background:var(--scene-side); backdrop-filter:blur(18px); box-shadow:inset 1px 0 0 var(--scene-shine);
+}
+:root[data-palette=lagoon] .sv-body :is(.sv-roleplay-view .sv-topbar,.sv-sidebar:not(.wide) .sv-side-head) {
+  background:linear-gradient(115deg,var(--scene-lens),transparent 47%,var(--scene-lens)),color-mix(in srgb,var(--scene-bg) 30%,transparent);
+  box-shadow:inset 0 1px 0 var(--scene-shine);
+}
+:root:is([data-palette=lagoon],[data-palette=dusk]) .sv-body :is(.sv-roleplay-view .sv-topbar,.sv-sidebar:not(.wide) .sv-side-head) {
+  isolation:isolate;
+}
+:root:is([data-palette=lagoon],[data-palette=dusk]) .sv-body :is(.sv-roleplay-view .sv-topbar,.sv-sidebar:not(.wide) .sv-side-head)::before {
+  content:""; position:absolute; inset:0; z-index:-1; pointer-events:none;
+  background:var(--scene-reflection); mask:var(--scene-texture) center var(--scene-offset,42%)/var(--scene-swatch);
+}
+:root:is([data-palette=lagoon],[data-palette=dusk]) .sv-body .sv-sidebar:not(.wide) .sv-side-head::before { opacity:.62; --scene-offset:73%; }
+@media(min-width:691px) {
+  :root[data-palette=lagoon] .sv-body .sv-roleplay-view .sv-topbar::before {
+    background-position:162px 0; background-size:max(120px,100% - 566px) 100%; background-repeat:no-repeat;
+  }
+}
+:root[data-palette=lagoon] .sv-body :is(.sv-scene-new-row button,.sv-scene-pill,.sv-scene-tool,.sv-scene-session[aria-current],.sv-char-item.active) {
+  border:1px solid var(--scene-stroke);
+  background-image:linear-gradient(157deg,var(--scene-lens),transparent 46%,var(--scene-over) 94%,var(--scene-shine) 105%);
+  box-shadow:inset 0 1px 0 var(--scene-shine),inset 1px 1px 3px var(--scene-lens),inset 0 -2px 3px var(--scene-lip),0 3px 7px #031a3720;
+  border-radius:100px;
+}
+:root[data-palette=lagoon] .sv-body .sv-sidebar :is(.sv-char-item.active,.sv-scene-session[aria-current]) {
+  background-color:var(--scene-pool); border-color:var(--scene-reflex); border-radius:16px;
+  background-image:linear-gradient(124deg,var(--scene-lens),transparent 36%,var(--scene-arc) 130%),linear-gradient(174deg,var(--scene-lens),transparent 40%);
+}
+:root[data-palette=lagoon] .sv-body .sv-inputbar .sv-qbar-strip .sv-qbar-pill:not(:first-child) { background-color:var(--scene-well-color); }
+:root[data-palette=lagoon] .sv-body .sv-inputbar .sv-qbar-strip .sv-qbar-pill,
+:root[data-palette=lagoon] .sv-body .sv-inputbar .sv-input-toolbar .sv-btn-send:not(.stop) { border-radius:100px; }
+
+/* 木屋用纸纤维和黄铜搭扣，陶瓷的颗粒只落在控件、顶栏与底栏。 */
+:root[data-palette=lodge] .sv-body :is(.sv-scene-who b,.sv-scene-bindings .sv-scene-pill,.sv-scene-tool,.sv-scene-subhead,.sv-char-name) { font-family:var(--scene-book); }
+:root[data-palette=lodge] .sv-body :is(.sv-scene-tool,.sv-scene-pill,.sv-qbar-strip .sv-qbar-pill) {
+  border:1px solid var(--scene-stroke); box-shadow:inset 0 1px 0 var(--scene-shine),inset 0 -2px 1px #3309051e,0 2px 3px #1b090514;
+}
+:root[data-palette=lodge] .sv-body .sv-topbar { --scene-stroke:#edc68957; --scene-shine:#fbdb942e; }
+:root[data-palette=lodge] .sv-body .sv-inputbar .sv-input-toolbar .sv-btn-send:disabled:not(.stop) {
+  --scene-glint:#ffdf9a66; --scene-patina:#87430c29; background-color:#d9a866; filter:none; opacity:.92;
+  box-shadow:inset 0 1px 0 #ffe1a2,inset 0 -1px 1px #774816,inset 0 0 0 1px #85480c77;
+}
+:root[data-palette=celadon-matte] .sv-body .sv-roleplay-view { background:var(--scene-bg); }
+:root[data-palette=celadon-matte] .sv-body .sv-sidebar:not(.wide) { background:var(--scene-side); }
+:root[data-palette=celadon-matte] .sv-body :is(.sv-roleplay-view .sv-topbar,.sv-sidebar:not(.wide) .sv-side-head,.sv-sidebar:not(.wide) .sv-side-foot) {
+  background:linear-gradient(155deg,color-mix(in srgb,var(--scene-sage-hi) 56%,transparent),transparent 36%,#38573809),url('./art/stoneware.webp') center/256px,var(--scene-side);
+  background-blend-mode:normal,var(--scene-grain),normal;
+  box-shadow:inset 0 1px 1px var(--scene-lip),inset 0 -2px 3px color-mix(in srgb,var(--scene-sage-lo) 52%,transparent);
+}
+:root[data-palette=celadon-matte] .sv-body .sv-roleplay-view .sv-inputbar { background:var(--scene-bg); box-shadow:0 -9px 26px var(--scene-bg); }
+:root[data-palette=celadon-matte] .sv-body .sv-sidebar .sv-scene-session[aria-current] {
+  background:linear-gradient(146deg,#2e402418,transparent 60%),url('./art/stoneware.webp') 0 0/235px,var(--scene-well);
+  background-blend-mode:normal,var(--scene-grain),normal; box-shadow:var(--scene-pressed); border-radius:18px;
+}
+:root[data-palette=celadon-matte] .sv-body :is(.sv-scene-bindings .sv-scene-pill,.sv-inputbar .sv-qbar-strip .sv-qbar-pill,.sv-inputbar .sv-input-toolbar .sv-btn-send:not(.stop)) { border-radius:80px; }
+:root:is([data-palette=lagoon],[data-palette=celadon-matte]) .sv-body .sv-inputbar .sv-input-toolbar .sv-btn-send:disabled:not(.stop) { filter:saturate(.48); opacity:.87; }
+@media(max-width:925px) {
+  :root[data-palette=lagoon][data-theme=dark] .sv-body:has(.sv-roleplay-view)::before { opacity:.34; }
+  :root[data-palette=lagoon][data-theme=dark] .sv-body:has(.sv-roleplay-view)::after { opacity:.56; }
+}
+@container reader (max-width:690px) {
+  :root[data-palette=lagoon] .sv-body .sv-stage .sv-scene-cover { border-radius:18px; }
+  :root[data-palette=lodge] .sv-stage .sv-scene-cover .sv-scene-caption { left:7%; }
+  :root[data-palette=lodge] .sv-body .sv-roleplay-view .sv-topbar { margin-bottom:49px; }
+  :root[data-palette=celadon-matte] .sv-body .sv-stage .sv-scene-cover { border-radius:25px 10px 25px 10px; }
+}

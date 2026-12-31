@@ -7,6 +7,34 @@ import { applyMvuCommands, replayMvuVariables, withInitVarSeed } from './mvuStor
 import { pathGet, statValue } from './variables';
 import { emptyVariables } from './variables';
 
+describe('回放快照与历史消息隔离', () => {
+  it('连续扣减不会把后面的数值写到前一条，撤回后能回到原值', () => {
+    const first = { role: 'assistant', extra: { mvu: { stat_data: { hero: { hp: 8 } } } } };
+    const second = { role: 'assistant', extra: { mvu: { stat_data: { hero: { hp: 6 } } } } };
+    expect(replayMvuVariables([first, second]).stat_data).toEqual({ hero: { hp: 6 } });
+    expect(first.extra.mvu.stat_data.hero.hp).toBe(8);
+    expect(replayMvuVariables([first]).stat_data).toEqual({ hero: { hp: 8 } });
+  });
+
+  it('修改回放结果不会改动消息的嵌套数组、显示数据、模板及世界书记录', () => {
+    const mvu = {
+      stat_data: { bag: [{ items: [{ count: 3 }] }] },
+      schema: { type: 'object', properties: {}, template: { items: [2] } },
+      initialized_lorebooks: { a: [{ id: 1 }] },
+      delta_data: { hero: { hp: 5 } },
+    };
+    const original = structuredClone(mvu);
+    const state = replayMvuVariables([{ role: 'assistant', extra: { mvu } }]);
+    (state.stat_data as typeof mvu.stat_data).bag[0].items[0].count = 2;
+    expect(state.display_data).toEqual(original.stat_data);
+    (state.display_data as typeof mvu.stat_data).bag[0].items.pop();
+    (state.schema?.template as typeof mvu.schema.template).items.push(3);
+    (state.initialized_lorebooks as typeof mvu.initialized_lorebooks).a[0].id = 2;
+    (state.delta_data as typeof mvu.delta_data).hero.hp = 1;
+    expect(mvu).toEqual(original);
+  });
+});
+
 const GREETING = [
   '守岸人抬眸望向你:「你醒了。」',
   '<UpdateVariable>',

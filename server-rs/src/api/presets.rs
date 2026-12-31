@@ -28,8 +28,10 @@ use crate::parsing::macros::MacroCtx;
 use crate::parsing::preset::extract_st_preset_regex_scripts;
 use crate::parsing::st_preset::{
     export_st_preset_native, parse_st_preset_native, AuthorNoteConfig, StPresetDocument,
+    StSamplingParams,
 };
 use crate::services::prompt_inject_service::InjectMode;
+use crate::services::settings_service::RuntimeSettings;
 
 const MAX_PRESET_BYTES: usize = 30 * 1024 * 1024;
 
@@ -173,9 +175,9 @@ pub async fn import_preset(
                 .find(|p| p.field == "activate")
                 .map(|p| {
                     let v = String::from_utf8_lossy(&p.content).trim().to_lowercase();
-                    !matches!(v.as_str(), "0" | "false" | "no" | "off")
+                    matches!(v.as_str(), "1" | "true" | "yes" | "on")
                 })
-                .unwrap_or(true);
+                .unwrap_or(false);
             let reg = parts
                 .iter()
                 .find(|p| p.field == "import_regex")
@@ -184,7 +186,8 @@ pub async fn import_preset(
             (text, fname, act, reg)
         } else {
             let text = String::from_utf8_lossy(&body).to_string();
-            (text, None, true, String::new())
+            // 原生 JSON 只携带文档。切换必须由宿主显式发起，不能由导入内容决定。
+            (text, None, false, String::new())
         };
 
     let doc = match parse_st_preset_native(&json_text, fallback_name.as_deref()) {
@@ -209,19 +212,13 @@ pub async fn import_preset(
             }
             let active_id = lib.active_id().map(str::to_string);
             let presets = lib.list();
-            drop(lib);
-
             let config = if activate {
-                let mut pi = pi_arc.lock().unwrap_or_else(|e| e.into_inner());
-                let mut cfg = pi.get().clone();
-                cfg.mode = InjectMode::StPreset;
-                cfg.st_preset = Some(entry.document.clone());
-                cfg.active_preset_id = Some(entry.id.clone());
-                pi.set(cfg)?;
-                Some(pi.get().clone())
+                let mut current = pi_arc.lock().unwrap_or_else(|e| e.into_inner());
+                Some(current.select(Some(&entry)))
             } else {
                 None
             };
+            drop(lib);
 
             let imported_regex = if preset_regex.is_empty() {
                 0
@@ -261,6 +258,8 @@ pub async fn import_preset(
 #[derive(Debug, Deserialize)]
 pub struct UpdatePresetBody {
     #[serde(default)]
+    pub switches: Option<crate::services::preset_library_service::PromptSwitches>,
+    #[serde(default)]
     pub name: Option<String>,
     #[serde(default)]
     pub document: Option<StPresetDocument>,
@@ -272,22 +271,24 @@ pub async fn update_preset(
     AxumPath(id): AxumPath<String>,
     JsonBody(body): JsonBody<UpdatePresetBody>,
 ) -> Response {
+    if body.switches.is_some() && (body.name.is_some() || body.document.is_some()) {
+        return validation("不能同时切换条目和改写预设");
+    }
+    let switching = body.switches.is_some();
     let lib_arc = state.preset_library.clone();
     let pi_arc = state.prompt_inject.clone();
     let result = state
         .db_call(move || {
             let mut lib = lib_arc.lock().unwrap_or_else(|e| e.into_inner());
-            let entry = lib.update(&id, body.name, body.document)?;
+            let entry = match body.switches {
+                Some(ref switches) => lib.switch_prompts(&id, switches)?,
+                None => lib.update(&id, body.name, body.document)?,
+            };
             let is_active = lib.active_id() == Some(id.as_str());
             let presets = lib.list();
-            drop(lib);
-
             let config = if is_active {
-                let mut pi = pi_arc.lock().unwrap_or_else(|e| e.into_inner());
-                let mut cfg = pi.get().clone();
-                cfg.st_preset = Some(entry.document.clone());
-                pi.set(cfg)?;
-                Some(pi.get().clone())
+                let mut current = pi_arc.lock().unwrap_or_else(|e| e.into_inner());
+                Some(current.select(Some(&entry)))
             } else {
                 None
             };
@@ -303,6 +304,7 @@ pub async fn update_preset(
             "config": config,
         }))
         .into_response(),
+        Ok(Err(_)) if switching => validation("未能更新预设开关，请重新打开菜单核对"),
         Ok(Err(e)) if e.contains("不存在") => not_found(e),
         Ok(Err(e)) | Err(e) => {
             tracing::error!(error = %e, "更新预设失败");
@@ -329,17 +331,9 @@ pub async fn delete_preset(
             let deleted = lib.delete(&id)?;
             let active_id = lib.active_id().map(str::to_string);
             let presets = lib.list();
-            drop(lib);
-
             if deleted && was_active {
-                let mut pi = pi_arc.lock().unwrap_or_else(|e| e.into_inner());
-                let mut cfg = pi.get().clone();
-                cfg.active_preset_id = None;
-                cfg.st_preset = None;
-                if cfg.mode == InjectMode::StPreset {
-                    cfg.mode = InjectMode::Simple;
-                }
-                let _ = pi.set(cfg);
+                let mut current = pi_arc.lock().unwrap_or_else(|e| e.into_inner());
+                current.select(None);
             }
             Ok::<_, String>((deleted, active_id, presets))
         })
@@ -364,6 +358,37 @@ pub async fn delete_preset(
     }
 }
 
+/// 选回自带模板。只更新索引，不接收也不覆盖任何预设正文。
+pub async fn activate_default(State(state): State<Arc<AppState>>) -> Response {
+    let library = state.preset_library.clone();
+    let prompt = state.prompt_inject.clone();
+    let result = state
+        .db_call(move || {
+            let mut lib = library.lock().unwrap_or_else(|e| e.into_inner());
+            lib.set_active(None)?;
+            let config = prompt
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .select(None);
+            Ok::<_, String>((lib.list(), config))
+        })
+        .await;
+    match result {
+        Ok(Ok((presets, config))) => Json(json!({
+            "ok":true, "active_id":null, "presets":presets, "config":config
+        }))
+        .into_response(),
+        Ok(Err(e)) | Err(e) => {
+            tracing::error!(error = %e, "切换自带预设失败");
+            err_with_code(
+                ErrorCode::Internal,
+                "切换自带预设失败",
+                StatusCode::INTERNAL_SERVER_ERROR,
+            )
+        }
+    }
+}
+
 /// POST /api/presets/{id}/activate:一键切换激活预设(绝不覆写用户采样参数!)
 pub async fn activate_preset(
     State(state): State<Arc<AppState>>,
@@ -377,15 +402,8 @@ pub async fn activate_preset(
             let entry = lib.get(&id)?;
             lib.set_active(Some(id.clone()))?;
             let presets = lib.list();
-            drop(lib);
-
-            let mut pi = pi_arc.lock().unwrap_or_else(|e| e.into_inner());
-            let mut cfg = pi.get().clone();
-            cfg.mode = InjectMode::StPreset;
-            cfg.st_preset = Some(entry.document.clone());
-            cfg.active_preset_id = Some(id);
-            pi.set(cfg)?;
-            let config = pi.get().clone();
+            let mut current = pi_arc.lock().unwrap_or_else(|e| e.into_inner());
+            let config = current.select(Some(&entry));
             Ok::<_, String>((entry, presets, config))
         })
         .await;
@@ -410,6 +428,36 @@ pub async fn activate_preset(
     }
 }
 
+fn apply_sampling(
+    settings: &mut RuntimeSettings,
+    s: &StSamplingParams,
+    save: impl FnOnce(&RuntimeSettings) -> Result<(), String>,
+) -> Result<Vec<&'static str>, String> {
+    let mut draft = settings.clone();
+    let mut applied: Vec<&'static str> = Vec::new();
+    if let Some(t) = s.temperature.filter(|v| v.is_finite()) {
+        draft.default_temperature = t.clamp(0.0, 2.0);
+        applied.push("temperature");
+    }
+    if let Some(p) = s.top_p.filter(|v| v.is_finite()) {
+        draft.default_top_p = p.clamp(0.0, 1.0);
+        applied.push("top_p");
+    }
+    if let Some(mt) = s.openai_max_tokens.filter(|v| *v > 0) {
+        draft.default_max_tokens = mt.clamp(16, 131_072);
+        applied.push("max_tokens");
+    }
+    if let Some(mc) = s.openai_max_context.filter(|v| *v > 0) {
+        draft.max_context_tokens = mc.clamp(4_096, 2_097_152);
+        applied.push("max_context_tokens");
+    }
+    if !applied.is_empty() {
+        save(&draft)?;
+        *settings = draft;
+    }
+    Ok(applied)
+}
+
 /// POST /api/presets/{id}/apply-sampling:按需一键同步预设采样参数到 RuntimeSettings
 pub async fn apply_preset_sampling(
     State(state): State<Arc<AppState>>,
@@ -432,24 +480,7 @@ pub async fn apply_preset_sampling(
     let result = state
         .db_call(move || {
             let mut guard = settings_arc.lock().unwrap_or_else(|e| e.into_inner());
-            let mut applied: Vec<&'static str> = Vec::new();
-            if let Some(t) = s.temperature.filter(|v| v.is_finite()) {
-                guard.default_temperature = t.clamp(0.0, 2.0);
-                applied.push("temperature");
-            }
-            if let Some(p) = s.top_p.filter(|v| v.is_finite()) {
-                guard.default_top_p = p.clamp(0.0, 1.0);
-                applied.push("top_p");
-            }
-            if let Some(mt) = s.openai_max_tokens.filter(|v| *v > 0) {
-                guard.default_max_tokens = mt.clamp(16, 131_072);
-                applied.push("max_tokens");
-            }
-            if let Some(mc) = s.openai_max_context.filter(|v| *v > 0) {
-                guard.max_context_tokens = mc.clamp(65_536, 2_097_152);
-                applied.push("max_context_tokens");
-            }
-            guard.save(&data_dir)?;
+            let applied = apply_sampling(&mut guard, &s, |draft| draft.save(&data_dir))?;
             Ok::<_, String>((
                 applied,
                 guard.default_temperature,
@@ -489,25 +520,33 @@ pub struct ActiveRegexQuery {
     pub character_id: Option<String>,
 }
 
-/// GET /api/presets/active-regex：返回当前生效 ST 预设（优先单卡专属绑定，其次全局 ST 预设）的专属正则脚本，
-/// 供前端显示层自动随预设切换（零污染全局正则库）。
-pub async fn active_preset_regex_scripts(
-    State(state): State<Arc<AppState>>,
-    Query(q): Query<ActiveRegexQuery>,
-) -> Response {
+/// 角色绑定优先于全局配置。仅修改请求快照，不改写全局设定。
+pub(super) fn effective_config(
+    state: &AppState,
+    character_id: Option<&str>,
+) -> crate::services::prompt_inject_service::PromptInjectConfig {
     let mut cfg = state
         .prompt_inject
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .get()
         .clone();
-    if let Some(cid) = q.character_id.as_deref().filter(|s| !s.trim().is_empty()) {
+    if let Some(cid) = character_id.filter(|s| !s.trim().is_empty()) {
         crate::services::preset_library_service::PresetLibraryService::apply_character_binding(
             &state.config.data_dir,
             cid,
             &mut cfg,
         );
     }
+    cfg
+}
+
+/// GET /api/presets/active-regex：返回当前生效预设的专属正则脚本。
+pub async fn active_preset_regex_scripts(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<ActiveRegexQuery>,
+) -> Response {
+    let cfg = effective_config(&state, q.character_id.as_deref());
     let (preset_name, scripts) = if cfg.mode == InjectMode::StPreset {
         match cfg.st_preset.as_ref() {
             Some(doc) => (Some(doc.name.clone()), doc.extract_regex_scripts()),
@@ -539,6 +578,13 @@ pub async fn preview_assembled_messages(
     State(state): State<Arc<AppState>>,
     Query(q): Query<PreviewQuery>,
 ) -> Response {
+    // 无显式角色时由会话确定角色。显式选中的预设仅用于本次预览。
+    let character_id = q.character_id.filter(|s| !s.trim().is_empty()).or_else(|| {
+        q.session_id
+            .as_deref()
+            .and_then(|sid| state.sessions.get(sid))
+            .map(|s| s.character_id)
+    });
     let doc = if let Some(ref pid) = q.preset_id {
         let lib = state
             .preset_library
@@ -549,15 +595,13 @@ pub async fn preview_assembled_messages(
             Err(e) => return not_found(e),
         }
     } else {
-        let pi = state
-            .prompt_inject
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        pi.get().st_preset.clone().unwrap_or_default()
+        effective_config(&state, character_id.as_deref())
+            .tavern_snapshot()
+            .st_preset
+            .unwrap_or_default()
     };
 
-    let character = q
-        .character_id
+    let character = character_id
         .as_deref()
         .and_then(|cid| state.characters.get(cid));
     let chara_name = character
@@ -594,19 +638,15 @@ pub async fn preview_assembled_messages(
 
     let (user_name, user_desc) = {
         let up = state.user_persona.lock().unwrap_or_else(|e| e.into_inner());
-        let cfg = up.get();
-        if cfg.enabled {
-            (
-                if cfg.name.trim().is_empty() {
-                    "用户".to_string()
-                } else {
-                    cfg.name.clone()
-                },
-                cfg.description.clone(),
-            )
-        } else {
-            ("用户".to_string(), String::new())
-        }
+        let cfg = up.get().resolve_for_character(character_id.as_deref());
+        (
+            cfg.user_name().unwrap_or("用户").to_string(),
+            if cfg.enabled {
+                cfg.description
+            } else {
+                String::new()
+            },
+        )
     };
 
     let msg_records = q
@@ -639,7 +679,7 @@ pub async fn preview_assembled_messages(
     if let Some(raw) = character.as_ref().and_then(|c| c.data_raw.as_ref()) {
         wb_entries.extend(crate::parsing::world_book::character_book_entries(raw));
     }
-    if let Some(cid) = q.character_id.as_deref() {
+    if let Some(cid) = character_id.as_deref() {
         wb_entries.extend(state.world_books.collect_entries_for_character(cid));
     }
     let mut avars = crate::parsing::assistant::collect_init_vars(&wb_entries);
@@ -679,13 +719,6 @@ pub async fn preview_assembled_messages(
         &avars,
         None,
     );
-    let banned = state
-        .prompt_inject
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get()
-        .simple
-        .banned_words_hint();
     let model = state
         .model
         .lock()
@@ -742,11 +775,6 @@ pub async fn preview_assembled_messages(
         history_images: &[],
         chat_id: q.session_id.as_deref(),
         model: Some(&model),
-        banned_hint: if banned.is_empty() {
-            None
-        } else {
-            Some(&banned)
-        },
         control_prompts: &[],
     };
     let (mut msgs, mut previews) =
@@ -815,5 +843,55 @@ pub async fn update_author_note(
                 StatusCode::INTERNAL_SERVER_ERROR,
             )
         }
+    }
+}
+
+#[cfg(test)]
+mod sampling_tests {
+    use super::*;
+
+    fn sample() -> StSamplingParams {
+        StSamplingParams {
+            temperature: Some(0.71),
+            top_p: Some(0.82),
+            openai_max_tokens: Some(16384),
+            openai_max_context: Some(2097152),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn failed_sampling_save_keeps_runtime_values() {
+        let mut settings = RuntimeSettings::from_config(&crate::config::test_config());
+        settings.default_temperature = 0.2;
+        settings.default_top_p = 0.3;
+        settings.default_max_tokens = 2048;
+        settings.max_context_tokens = 65536;
+        let result = apply_sampling(&mut settings, &sample(), |draft| {
+            assert_eq!(draft.max_context_tokens, 2097152);
+            Err("disk unavailable".to_owned())
+        });
+        assert!(result.is_err());
+        assert_eq!(settings.default_temperature, 0.2);
+        assert_eq!(settings.default_top_p, 0.3);
+        assert_eq!(settings.default_max_tokens, 2048);
+        assert_eq!(settings.max_context_tokens, 65536);
+    }
+
+    #[test]
+    fn sampling_is_applied_once_and_preserves_large_window() {
+        let mut settings = RuntimeSettings::from_config(&crate::config::test_config());
+        let applied = apply_sampling(&mut settings, &sample(), |_| Ok(())).unwrap();
+        assert_eq!(
+            applied,
+            ["temperature", "top_p", "max_tokens", "max_context_tokens"]
+        );
+        assert_eq!(settings.max_context_tokens, 2097152);
+        let empty = apply_sampling(&mut settings, &StSamplingParams::default(), |_| {
+            panic!("empty sampling must not persist unrelated settings")
+        })
+        .unwrap();
+        assert!(empty.is_empty());
+        assert_eq!(settings.max_context_tokens, 2097152);
     }
 }

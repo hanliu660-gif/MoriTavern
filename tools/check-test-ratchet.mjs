@@ -51,14 +51,10 @@ const VERBOSE = process.argv.includes('--verbose');
  * 属登记在案的长期项。
  */
 const BASELINE = [
-  'web/src/api/agent.ts',
   'web/src/api/audio.ts',
   'web/src/api/characters.ts',
-  'web/src/api/contracts.ts',
   'web/src/api/labels.ts',
-  'web/src/api/skills.ts',
   'web/src/api/slash.ts',
-  'web/src/api/workspace.ts',
   'web/src/asyncModal.ts',
   'web/src/audioController.ts',
   'web/src/components/DevToolsModal.vue',
@@ -66,23 +62,14 @@ const BASELINE = [
   'web/src/components/MemoryModal.vue',
   'web/src/components/OptimizeModal.vue',
   'web/src/components/QuickRepliesModal.vue',
-  'web/src/components/TaskExecutorsModal.vue',
   'web/src/components/settings/AboutSection.vue',
-  'web/src/components/settings/AgentFlowEdge.vue',
-  'web/src/components/settings/AgentFlowNodeCard.vue',
-  'web/src/components/settings/AuthorizationSection.vue',
   'web/src/components/settings/EmbeddingSection.vue',
-  'web/src/components/settings/ExecAuthSection.vue',
-  'web/src/components/settings/flowCanvasChunk.ts',
-  'web/src/components/settings/PromptInjectSection.vue',
   'web/src/composables/useEmbeddingSettings.ts',
   'web/src/composables/useExternalLinks.ts',
   'web/src/composables/useKeepAlive.ts',
   'web/src/main.ts',
   'web/src/mvu/mini-jquery.ts',
   'web/src/sandbox/iframe-lifecycle.ts',
-  'web/src/stores/executor.ts',
-  'web/src/utils/flowCandidates.ts',
 ];
 
 /** 相对 ROOT 的正斜杠路径(全脚本统一用它做键,避免 Windows 反斜杠差异)。 */

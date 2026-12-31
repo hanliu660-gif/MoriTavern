@@ -3,7 +3,7 @@ name = "mori-ohos"
 version = "0.5.3"
 edition = "2021"
 description = "MoriTavern HarmonyOS NEXT ArkTS NAPI bridge embedding mori-server and mori-assets"
-license = "MIT"
+license-file = "../../LICENSE"
 
 [lib]
 name = "mori_ohos"

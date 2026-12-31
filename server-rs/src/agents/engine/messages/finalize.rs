@@ -23,7 +23,7 @@ impl AgentEngine {
         ctx: &CollectedCtx,
         rctx: &mut RunContext<'_>,
         recall_query_vec: Option<&[f32]>,
-    ) -> Vec<i64> {
+    ) -> Result<(Vec<i64>, usize), String> {
         self.finalize_messages_inner(req, session_id, ctx, rctx, recall_query_vec, false)
     }
 
@@ -35,7 +35,7 @@ impl AgentEngine {
         rctx: &mut RunContext<'_>,
         recall_query_vec: Option<&[f32]>,
         read_only: bool,
-    ) -> Vec<i64> {
+    ) -> Result<(Vec<i64>, usize), String> {
         // 反思失败建议(位置0):本轮初始构建时恒为空(未失败/未生成),后续失败才注入
         let is_st_preset_mode = ctx.inject_snapshot.mode
             == crate::services::prompt_inject_service::InjectMode::StPreset
@@ -81,7 +81,7 @@ impl AgentEngine {
                     &ctx.history_tuples,
                     &ctx.history_images,
                     ctx.custom_prompt.as_deref(),
-                    Some(&ctx.inject_snapshot),
+                    None,
                     ctx.preset_tail.as_deref(),
                     &ctx.preset_tail_role,
                     None,
@@ -89,13 +89,7 @@ impl AgentEngine {
                     rctx.session_vars,
                     rctx.assistant_vars,
                     Some(&mut *scopes_guard),
-                    // 文学能力包(LIT-2/LIT-3/LIT-6):四段文本(全 None 时行为与加参数前一致)
-                    LiteraryTexts {
-                        default_suffix: ctx.literary_default_suffix,
-                        tail: ctx.literary_tail,
-                        note: ctx.literary_note,
-                        style: ctx.literary_style,
-                    },
+                    LiteraryTexts::default(),
                 );
                 (m, pt, None, None)
             };
@@ -117,47 +111,6 @@ impl AgentEngine {
             });
         }
         let mut llm_messages = messages;
-        // 运行时主 Agent 提示词(AGENTS_RUNTIME.md)：仅在非 ST 预设或工具模式（AGENT/CUSTOM）下注入 system 开头；
-        // 纯净 ST 预设角色扮演（FAST/DEEP，无工具）跳过注入以保持 100% 原生 ST 预设。
-        let has_tools = matches!(req.mode.as_str(), "agent" | "custom");
-        if !is_st_preset_mode || has_tools {
-            let runtime_prompt = crate::utils::blocking::park_worker(|| {
-                self.runtime_prompt.read_optional_for(has_tools)
-            });
-            match runtime_prompt {
-                Ok(Some(rt)) => {
-                    // 替换角色/用户宏为实际值(其余宏已在 build 阶段对 system 展开,此处仅做角色替换)
-                    let rt = rt
-                        .replace("{{char}}", &ctx.chara_name)
-                        .replace("{{character_name}}", &ctx.chara_name)
-                        .replace("{{user}}", &ctx.user_name)
-                        .replace("{{user_name}}", &ctx.user_name);
-                    if let Some(s0) = llm_messages.first_mut() {
-                        if s0.role == "system" {
-                            s0.content = format!("{}\n\n{}", rt.trim(), s0.content);
-                        }
-                    }
-                }
-                Ok(None) => {}
-                Err(error) => tracing::warn!(
-                    error = error,
-                    "运行时主 Agent 提示词读取失败，已回退其余提示词层"
-                ),
-            }
-        }
-        // 视觉验证纪律(视觉能力包 D4;修复批次改判据并收敛为共享实现):本轮工具面
-        // 含任一图像工具(视觉三件 ∪ 截图,判据单一出处 `tool_sets::is_image_tool`)
-        // 时追加到 system 末尾——要求模型「先描述看到的图像内容,再据此判断」。
-        // 条件段:无图像工具时不出现(避免恒在文本干扰前缀缓存与 prompt 语义);
-        // 判据与文案单一出处见 prompt_kit 实现,与 custom 工具节点共用。
-        if let Some(s0) = llm_messages.first_mut() {
-            if s0.role == "system" {
-                crate::services::prompt_kit::append_vision_discipline_if_needed(
-                    &mut s0.content,
-                    &req.params.tools,
-                );
-            }
-        }
         // 历史压缩摘要:独立 system 消息槽(缓存感知管线·改造 A)。
         // ST 预设模式下插在 `st_history_start`（静态系统头 + 前置规则之后、历史起始包裹之前），
         // 避免劈开 ST 预设头并完整保留静态前缀缓存；非 ST 模式沿用下标 1。
@@ -408,36 +361,42 @@ impl AgentEngine {
                 super::trim::CONTINUE_USER_PROMPT,
             ));
         }
-        // 按上下文窗口裁剪历史(始终保留角色系统提示;从最旧消息起丢弃;
-        // system 超限时优先保留尾部注入块 protected_tail)
-        let send_chars = {
+        let rp = matches!(req.mode.as_str(), "fast" | "deep");
+        let original_len = llm_messages.len();
+        let model = self.model();
+        let (tokens, chars) = {
             let mut ts = self.token_service.lock().unwrap_or_else(|e| e.into_inner());
-            // 裁剪内部已算过最终 total 与 chars,直接复用,避免裁完再全量重扫。
-            let (context_tokens, send_chars) = trim_to_context(
-                &mut llm_messages,
-                req.max_context_tokens,
-                &mut ts,
-                &self.model(),
-                protected_tail,
-            );
-            rctx.total_usage.context_tokens = context_tokens;
-            send_chars
+            if let (true, Some(window)) = (rp, req.max_context_tokens) {
+                let budget = super::input_budget(window, req.params.max_tokens)?;
+                super::budget::fit_history(
+                    &mut llm_messages,
+                    &ctx.history_tuples,
+                    budget,
+                    &mut ts,
+                    &model,
+                )?
+            } else {
+                trim_to_context(
+                    &mut llm_messages,
+                    req.max_context_tokens,
+                    &mut ts,
+                    &model,
+                    protected_tail,
+                )
+            }
         };
-        // 发送统计(ST-Prompt-Template 兼容):LAST_SEND_TOKENS / LAST_SEND_CHARS 记入
-        // 会话宏变量,供模板 `{{getvar::LAST_SEND_TOKENS}}` 读取。写入宏表而非变量树,
-        // 避免污染 {{format_message_variable}} 的状态输出(原版即「不参与树渲染的特殊变量」)。
-        self.record_send_stats(
-            rctx.session_vars,
-            rctx.total_usage.context_tokens,
-            send_chars,
-            session_id,
-        );
-        crate::services::cache_guard::record_sent_messages_with_boundary(
-            session_id,
-            &llm_messages,
-            post_history_start,
-        );
+        let trimmed = original_len - llm_messages.len();
+        rctx.total_usage.context_tokens = tokens;
+        // 预构建和自动压缩探测不能污染实际发包统计。脚本改包则等到最终检查后再记。
+        if !read_only && req.outbound_override.is_none() {
+            self.record_send_stats(rctx.session_vars, tokens, chars, session_id);
+            crate::services::cache_guard::record_sent_messages_with_boundary(
+                session_id,
+                &llm_messages,
+                post_history_start.map(|p| p.saturating_sub(trimmed)),
+            );
+        }
         *rctx.llm_messages = llm_messages;
-        memory_touched
+        Ok((memory_touched, trimmed))
     }
 }

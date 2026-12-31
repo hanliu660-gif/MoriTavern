@@ -10,7 +10,6 @@
 // 响应工具(WithStatus/db_err/sse_response)在 util.rs;
 // 结构化错误码(ErrorCode/err_with_code)在 errors.rs,经下方再导出保持 crate::api::* 路径不变。
 pub mod agent;
-pub mod agent_flows;
 pub mod app_state;
 pub mod app_update;
 pub mod audio;
@@ -20,44 +19,37 @@ pub mod chat;
 pub mod chat_outbound;
 pub mod chat_raw;
 pub mod compat_diag;
-pub mod computer_use;
-pub mod contract_history;
-pub mod contracts;
 mod data_activity;
 pub mod data_location;
 pub mod diagnostics;
-pub mod exec;
-pub mod extensions;
 pub mod group_chat;
 pub mod image_gen;
 pub mod import_export;
 pub mod imports;
 pub mod kaleido;
 pub mod kedai_migrate;
+pub(crate) mod library_backup;
 pub mod macros;
-pub mod mcp;
 pub mod memory;
 pub mod memory_tables;
+pub(crate) mod mori_plugin;
+pub(crate) mod mvu_retry;
 pub mod phone_sim;
-pub mod plugins;
 pub mod presets;
 pub mod prompt_inject;
 pub mod quick_replies;
 pub mod regex_scripts;
-pub mod repo_index;
+pub(crate) mod rescue_restore;
 pub mod resource;
 pub mod route_guard;
-pub mod screen;
 pub mod security;
 pub mod sessions;
 pub mod settings;
-pub mod skills;
 pub mod slash_commands;
 pub mod slash_eval;
 pub mod st_migrate;
+pub(crate) mod storage_usage;
 pub mod sync;
-pub mod task_executors;
-pub mod tasks;
 pub mod tokens;
 pub mod tool_permissions;
 pub mod tts;
@@ -65,7 +57,6 @@ pub mod undo;
 pub mod user_persona;
 pub mod user_scripts;
 pub mod variables;
-pub mod workspace;
 pub mod world_books;
 
 mod errors;
@@ -226,14 +217,22 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // 分域 API 路由(实现见 routes/ 子模块;merge 后统一 with_state,与原单链语义一致)
         .merge(routes::chat::chat_routes())
         .merge(routes::settings::settings_routes())
-        .merge(routes::agent::agent_routes())
         .merge(routes::content::content_routes())
         .merge(routes::misc::misc_routes())
+        .route("/api/storage/usage", get(storage_usage::usage))
+        .route("/api/storage/cleanup", post(storage_usage::cleanup))
         // 常规上传 body 限制:axum 默认 2MB,角色卡/世界书/预设 30MB 上限放行到 35MB
         .layer(DefaultBodyLimit::max(35 * 1024 * 1024));
 
     regular_routes
         .merge(zip_migrate_routes)
+        .merge(library_backup::router())
+        .merge(mori_plugin::router())
+        .merge(
+            Router::new()
+                .route("/api/import/rescue-bundle", post(rescue_restore::restore))
+                .layer(DefaultBodyLimit::max(65 * 1024 * 1024)),
+        )
         // 前端静态(生产:磁盘 dist 或内嵌);SPA 回退
         .fallback(static_files::spa_fallback)
         // 方法不允许(如 DELETE /api/health / GET /api/chat/send):axum 默认回 405

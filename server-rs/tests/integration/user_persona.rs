@@ -74,11 +74,14 @@ async fn user_persona_crud_and_validation() {
     assert_eq!(status, StatusCode::OK);
 }
 
-/// 预览:roleplay 含 user_persona 层(与真实下发同源),task 不含;未启用时不注入。
+/// 酒馆预览包含当前启用的面具，退役目标不能读出任何面具内容。
 #[tokio::test]
 async fn user_persona_preview_layer_roleplay_only() {
     let _guard = test_lock().await;
     let app = test_app();
+    // 普通模板使用独立的用户角色层。原生 ST 只填入启用的 personaDescription 槽位。
+    let (_, previous) = send_json(app, "GET", "/api/prompt-inject", json!({})).await;
+    common::seed_archived_prompts(json!({ "mode": "simple", "simple": {}, "floors": [] }));
     let _ = put_config(app, default_config()).await;
 
     // 未启用:不出现 user_persona 层
@@ -120,7 +123,7 @@ async fn user_persona_preview_layer_roleplay_only() {
         "设定应经 untrusted 包裹: {content}"
     );
 
-    // task 预览不含该层(任务模式不注入)
+    // 对旧任务请求明确返回错误，不能回落到酒馆预览。
     let (status, task_preview) = send_json(
         app,
         "GET",
@@ -128,17 +131,12 @@ async fn user_persona_preview_layer_roleplay_only() {
         json!({}),
     )
     .await;
-    assert_eq!(status, StatusCode::OK);
-    assert!(
-        !task_preview["layers"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|l| l["source"] == json!("user_persona")),
-        "task 预览不得含用户设定层: {task_preview}"
-    );
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(task_preview.get("layers").is_none());
+    assert!(!task_preview.to_string().contains("称呼: 林"));
 
     // 卫生复位
     let (status, _) = put_config(app, default_config()).await;
     assert_eq!(status, StatusCode::OK);
+    common::seed_archived_prompts(json!(previous["config"]));
 }

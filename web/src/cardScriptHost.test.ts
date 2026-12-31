@@ -7,16 +7,17 @@ vi.mock('./api/worldbooks', () => ({
   getCharacterWorldEntries: vi.fn(),
   saveCharacterWorldEntries: vi.fn(),
 }));
+const mockedSaveInject = vi.hoisted(() => vi.fn());
 vi.mock('./api/settings', () => ({
   getPromptInject: vi.fn(),
-  savePromptInject: vi.fn(),
+  savePromptInject: mockedSaveInject,
 }));
 vi.mock('./characterScriptSandbox', () => ({
   executeSandboxedCharacterScript: vi.fn(),
 }));
 
 import { getCharacterWorldEntries, saveCharacterWorldEntries } from './api/worldbooks';
-import { getPromptInject, savePromptInject } from './api/settings';
+import { getPromptInject } from './api/settings';
 import { executeSandboxedCharacterScript } from './characterScriptSandbox';
 import {
   canRunEsmScriptViaShim,
@@ -34,7 +35,6 @@ const mockedGet = vi.mocked(getCharacterWorldEntries);
 const mockedSave = vi.mocked(saveCharacterWorldEntries);
 // 新用例用 vi.mocked(类型安全,不再新增 as unknown as 逃逸)
 const mockedGetInject = vi.mocked(getPromptInject);
-const mockedSaveInject = vi.mocked(savePromptInject);
 const mockedExec = vi.mocked(executeSandboxedCharacterScript);
 
 function entry(id: number, enabled: boolean, extra: Partial<WorldBookEntry> = {}): WorldBookEntry {
@@ -155,7 +155,7 @@ describe('makeCardScriptRpcExtensions(lorebook-set:uid+enabled 白名单)', () =
   });
 });
 
-describe('makeCardScriptRpcExtensions(floors:提示词注入楼层读写)', () => {
+describe('makeCardScriptRpcExtensions(floors:旧楼层摘要只读)', () => {
   function floorConfig() {
     return {
       mode: 'complex' as const,
@@ -211,25 +211,18 @@ describe('makeCardScriptRpcExtensions(floors:提示词注入楼层读写)', () =
     expect(list[0]).not.toHaveProperty('content');
   });
 
-  it('floors-set-enabled 落库并回读新列表;未知 id 不改不写', async () => {
+  it('旧楼层接口为只读，脚本不能借此覆盖预设配置', async () => {
     mockedGetInject.mockResolvedValue(floorConfig());
-    mockedSaveInject.mockImplementation(async (cfg) => cfg);
     const rpc = makeCardScriptRpcExtensions({
       characterId: 'c1',
       lorebookName: null,
       readMessages: () => [],
     });
-    const ok = await rpc('floors-set-enabled', ['f1', false]);
-    const okVal = ok.value as { ok: boolean; floors: Array<Record<string, unknown>> };
-    expect(okVal.ok).toBe(true);
-    expect(mockedSaveInject).toHaveBeenCalledTimes(1);
-    const written = mockedSaveInject.mock.calls[0][0] as { floors: Array<{ id: string; enabled: boolean }> };
-    expect(written.floors.find((f) => f.id === 'f1')?.enabled).toBe(false);
-    expect(okVal.floors[0].enabled).toBe(false);
-
-    const miss = await rpc('floors-set-enabled', ['nope', true]);
-    expect((miss.value as { ok: boolean }).ok).toBe(false);
-    expect(mockedSaveInject).toHaveBeenCalledTimes(1); // 未新增写入
+    for (const id of ['f1', 'nope']) {
+      const result = await rpc('floors-set-enabled', [id, false]);
+      expect(result.value).toMatchObject({ ok: false });
+    }
+    expect(mockedSaveInject).not.toHaveBeenCalled();
   });
 });
 
@@ -740,6 +733,7 @@ describe('Phase 2 扩展能力: 可解析 ESM / 脚本级隔离 / 高权限聊�
 
       mockedSave.mockClear();
       mockedGet.mockResolvedValue([entry(1, true)]);
+      mockedSave.mockImplementation(async (_cid: string, list: WorldBookEntry[]) => [entry(1, true), ...list]);
       const created = (
         await rpc('lorebook-create', [
           '内嵌书',
@@ -757,8 +751,9 @@ describe('Phase 2 扩展能力: 可解析 ESM / 脚本级隔离 / 高权限聊�
       expect(created.created).toBe(1);
       expect(created.entries).toHaveLength(2);
       const savedAfterCreate = mockedSave.mock.calls[0][1] as WorldBookEntry[];
-      expect(savedAfterCreate).toHaveLength(2);
-      expect(savedAfterCreate[1]).toMatchObject({
+      expect(savedAfterCreate).toHaveLength(1);
+      expect(mockedSave.mock.calls[0][3]).toEqual([2]);
+      expect(savedAfterCreate[0]).toMatchObject({
         comment: '新建V3词条',
         keys: ['触发词'],
         constant: false,

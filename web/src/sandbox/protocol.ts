@@ -162,6 +162,8 @@ export interface ScriptSegment {
 
 export interface SandboxExecutionContext {
   container: HTMLElement;
+  /** 仅供宿主取消正在启动或已挂载的脚本。不得进入沙箱消息或运行时快照。 */
+  signal?: AbortSignal;
   variables: MvuVariables;
   /** 角色 id:沙箱全局变量(getVariables({type:'global'}))按角色持久化到宿主 localStorage */
   characterId?: string;

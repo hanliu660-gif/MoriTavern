@@ -1,5 +1,5 @@
 ﻿# 构建指纹 sidecar 工具:供 build.ps1 与 tools\build-portable.ps1 dot-source 共用。
-# 两端产物(mori-server.exe / Kedai.exe)各自的 sidecar 由同一函数写出,
+# 两端产物(mori-server.exe / MoriTavern.exe)各自的 sidecar 由同一函数写出,
 # 保证 dist_hash 算法一致、可直接比对;启动脚本(start.ps1 / launcher)据此
 # 判断两版是否同步,见 MAINTENANCE.md「发布纪律」。
 
@@ -9,7 +9,7 @@ function Get-KedaiDistHash {
     param([Parameter(Mandatory = $true)][string]$Root)
 
     $dist = Join-Path $Root "web\dist"
-    $files = Get-ChildItem $dist -Recurse -File -ErrorAction SilentlyContinue |
+    $files = Get-ChildItem -LiteralPath $dist -Recurse -File -Force -ErrorAction Stop |
         Sort-Object { $_.FullName.ToLowerInvariant() }
     if (-not $files) { throw "web\dist 为空或不存在,无法计算构建指纹" }
 
@@ -18,7 +18,7 @@ function Get-KedaiDistHash {
         $writer = New-Object System.IO.StreamWriter($ms)
         foreach ($f in $files) {
             $rel = $f.FullName.Substring($dist.Length).Replace('\', '/')
-            $h = (Get-FileHash -Algorithm SHA256 -Path $f.FullName).Hash
+            $h = (Get-FileHash -Algorithm SHA256 -LiteralPath $f.FullName -ErrorAction Stop).Hash
             $writer.Write("$rel`:$h`n")
         }
         $writer.Flush()

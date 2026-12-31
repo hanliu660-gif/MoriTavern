@@ -217,10 +217,12 @@ function getPreset(name){
 function replacePreset(name,preset,opts){
   var k=!name?'in_use':String(name),map=__kdPresetMap(),st=__kdEcoState();
   var next=__kdEcoClone(preset&&typeof preset==='object'?preset:__kdDefaultPresetObj(k));
-  map[k]=next;
-  if(k==='in_use'&&st.presetName)map[st.presetName]=__kdEcoClone(next);
-  if(k!=='in_use'&&k===st.presetName)map.in_use=__kdEcoClone(next);
-  return __kdEcoCall('preset-replace',[k,next,opts&&typeof opts==='object'?opts:{}]).then(function(){});
+  return __kdEcoCall('preset-replace',[k,next,opts&&typeof opts==='object'?opts:{}]).then(function(res){
+    if(!res||!res.ok)throw new Error('未保存预设');
+    map[k]=next;
+    if(k==='in_use'&&st.presetName)map[st.presetName]=__kdEcoClone(next);
+    if(k!=='in_use'&&k===st.presetName)map.in_use=__kdEcoClone(next);
+  });
 }
 function updatePresetWith(name,updater,opts){
   var cur=getPreset(name);
@@ -240,9 +242,11 @@ function loadPreset(name){
   var k=String(name||'');
   if(!k||k==='in_use'||getPresetNames().indexOf(k)===-1)return false;
   var st=__kdEcoState(),map=__kdPresetMap();
-  st.presetName=k;
-  if(map[k])map.in_use=__kdEcoClone(map[k]);
-  __kdEcoCall('preset-load',[k]).catch(function(){});
+  __kdEcoCall('preset-load',[k]).then(function(res){
+    if(!res||!res.ok||!res.loaded)return;
+    st.presetName=k;
+    if(map[k])map.in_use=__kdEcoClone(map[k]);
+  }).catch(function(){});
   return true;
 }
 function __kdEmptyCur(){return {src:'',title:'',playing:false,progress:0};}
@@ -379,109 +383,198 @@ function __kdToV2Lore(e){
   var v3=__kdToV3Wb(e,0),ks=v3.strategy.keys.map(String),sk=v3.strategy.keys_secondary.keys.map(String);
   return {uid:v3.uid,comment:v3.name,enabled:v3.enabled,content:v3.content,key:ks,keys:ks,keysecondary:sk,keys_secondary:sk,constant:v3.strategy.type==='constant',position:__kdPosS2N[v3.position.type]||0,depth:v3.position.depth,order:v3.position.order,probability:v3.probability};
 }
-var __kdWbCache={};
-function getWorldbook(name){
-  var n=String(name||'');
-  if(!__kdWbAllowed(n))return Promise.resolve([]);
-  var hasPrev=typeof globalThis.__kdSandboxRpc!=='function'&&typeof __kdPrevTh==='object'&&__kdPrevTh&&typeof __kdPrevTh.getWorldbook==='function';
-  var load=hasPrev?Promise.resolve(__kdPrevTh.getWorldbook(n)):__kdEcoCall('lorebook-entries',[n]);
-  return Promise.resolve(load).then(function(list){
-    if(Array.isArray(list)){var m=list.map(function(e,i){return __kdToV3Wb(e,i);});__kdWbCache[n]=m;return __kdEcoClone(m);}
-    return Array.isArray(__kdWbCache[n])?__kdEcoClone(__kdWbCache[n]):[];
-  });
+// 写入只走一次宿主调用。读失败可显示旧快照，不能拿旧快照发起删除或整书覆盖。
+var __kdWbCache=new Map(),__kdWbPending=new Map(),__kdWbUncertain=new Map();
+function __kdWbKey(n){
+  var st=__kdEcoState();
+  return JSON.stringify([st.characterId,st.sessionId,n]);
 }
-function replaceWorldbook(name,entries){
+function __kdWbCached(n){return __kdEcoClone(__kdWbCache.get(__kdWbKey(n))||[]);}
+function __kdWbRemember(n,entries){
+  var list=entries.map(function(e,i){return __kdToV3Wb(e,i);});
+  __kdWbCache.set(__kdWbKey(n),list);
+  return __kdEcoClone(list);
+}
+function __kdWbFailure(err){
+  var msg=String(err&&(err.message||err.reason||err.code)||'');
+  var code=err&&(err.name==='AbortError'||err.cancelled===true||err.canceled===true)||/cancel|abort|取消/i.test(msg)?'cancelled':
+    /timeout|timed out|超时/i.test(msg)?'timeout':
+    err==null||/unsupported|unknown (op|method)|不支持/i.test(msg)?'unavailable':
+    err===false||err.ok===false?'rejected':'error';
+  var reason={cancelled:'已取消世界书操作',timeout:'世界书操作超时',unavailable:'世界书接口不可用',rejected:'宿主拒绝世界书操作',error:'世界书操作失败'};
+  return {ok:false,code:code,reason:code==='rejected'&&typeof err.reason==='string'&&err.reason?err.reason:reason[code]};
+}
+async function __kdWbCall(op,args){
+  var timer;
+  try{
+    var call=__kdEcoCall(op,args);
+    var res=typeof clearTimeout==='function'?await Promise.race([call,new Promise(function(_,reject){
+      timer=setTimeout(function(){reject(new Error('世界书操作超时'));},15000);
+    })]):await call;
+    if(res==null||res===false||res.ok===false||res.cancelled===true||res.canceled===true)throw res;
+    return res;
+  }finally{if(timer!==undefined)clearTimeout(timer);}
+}
+async function __kdWbRead(n){
+  if(!__kdWbAllowed(n))throw false;
+  // 资源帧的旧接口只持有启动时副本，已接入 RPC 的帧应以宿主重读为准。
+  var legacy=typeof __kdPrevTh==='object'&&__kdPrevTh&&typeof __kdPrevTh.getWorldbook==='function'
+    &&typeof globalThis.__kdSandboxRpc!=='function'&&typeof globalThis.__kdResourceTavernCall!=='function'&&typeof globalThis.__kdTavernCall!=='function';
+  var key=__kdWbKey(n);
+  var list=legacy?await __kdPrevTh.getWorldbook(n):await __kdWbCall('lorebook-entries',[n]);
+  if(key!==__kdWbKey(n))throw false;
+  if(!Array.isArray(list))throw null;
+  return __kdWbRemember(n,list);
+}
+async function getWorldbook(name){
   var n=String(name||'');
-  if(!__kdWbAllowed(n))return Promise.resolve();
+  if(!__kdWbAllowed(n))return [];
+  try{return await __kdWbRead(n);}catch(_e){return __kdWbCached(n);}
+}
+async function replaceWorldbook(name,entries){
   var arr=Array.isArray(entries)?entries.map(function(e,i){return __kdToV3Wb(e,i);}):[];
-  __kdWbCache[n]=arr;
-  if(typeof globalThis.__kdSandboxRpc!=='function'&&typeof __kdPrevTh==='object'&&__kdPrevTh&&typeof __kdPrevTh.replaceWorldbook==='function'){
-    return Promise.resolve(__kdPrevTh.replaceWorldbook(n,arr)).then(function(){});
-  }
-  return __kdEcoCall('lorebook-set',[n,arr]).then(function(){});
+  return setLorebookEntries(name,arr);
 }
-function updateWorldbookWith(name,updater){
-  return getWorldbook(name).then(function(cur){
-    if(typeof updater!=='function')return cur;
-    return Promise.resolve(updater(cur)).then(function(next){
-      var list=Array.isArray(next)?next:cur;
-      return replaceWorldbook(name,list).then(function(){return getWorldbook(name);});
-    });
+async function updateWorldbookWith(name,updater){
+  var n=String(name||''),scope=__kdWbKey(n),cur;
+  try{cur=await __kdWbRead(n);}catch(_e){return __kdWbAllowed(n)?__kdWbCached(n):[];}
+  if(typeof updater!=='function')return cur;
+  var next=await updater(cur);
+  if(scope!==__kdWbKey(n))return [];
+  await replaceWorldbook(n,Array.isArray(next)?next:cur);
+  return __kdWbCached(n);
+}
+function __kdWbAdded(oldIds,after,requested,ids){
+  var confirmed=Array.isArray(ids)?new Set(ids):null;
+  // 重试时宿主的编辑视图已移除头部装饰器。只对比投影，提交与缓存仍保留各自原文。
+  var drafts=requested.map(function(e){
+    var d=__kdToV3Wb(e,0),body=d.content;
+    if(body.startsWith('@@')){
+      var lines=body.split('\\n'),visible=[],i=0;
+      while(i<lines.length&&lines[i].startsWith('@@')){
+        if(lines[i].startsWith('@@@'))visible.push(lines[i].slice(1).trimEnd());
+        i++;
+      }
+      body=visible.concat(lines.slice(i)).join('\\n');
+    }
+    return {name:d.name,content:d.content,body:body};
   });
+  return after.filter(function(e){
+    if(oldIds.has(e.uid)||(confirmed&&!confirmed.has(e.uid)))return false;
+    var i=drafts.findIndex(function(d){return d.name===e.name&&(d.content===e.content||d.body===e.content);});
+    if(i<0)return false;
+    drafts.splice(i,1);
+    oldIds.add(e.uid);
+    return true;
+  });
+}
+function __kdWbResult(creating,worldbook,changes,count,failure){
+  var status=failure||(changes.length===count?{ok:true}:{ok:false,code:'partial',reason:'仅部分世界书条目得到确认'});
+  var out=Object.assign({worldbook:worldbook},status);
+  out[creating?'new_entries':'deleted_entries']=changes;
+  return out;
+}
+async function __kdWbWrite(n,creating,items,before,key){
+  var ids=new Set(before.map(function(e){return e.uid;})),scope=__kdWbKey(n);
+  if(creating&&__kdWbUncertain.has(key)){
+    // 上次调用未收到回包。重试时先认领已落库的新增行，避免再追加一次。
+    var recovered=__kdWbAdded(__kdWbUncertain.get(key),before,items);
+    __kdWbUncertain.delete(key);
+    if(recovered.length)return __kdWbResult(true,before,recovered,items.length);
+  }
+  try{
+    var res=await __kdWbCall(creating?'lorebook-create':'lorebook-delete',[n,items]);
+    if(scope!==__kdWbKey(n))throw false;
+    var after=Array.isArray(res.entries)?__kdWbRemember(n,res.entries):await __kdWbRead(n);
+    var changed;
+    if(creating){
+      changed=__kdWbAdded(ids,after,items,res.created_ids);
+    }else{
+      var wanted=new Set(items),remain=new Set(after.map(function(e){return e.uid;}));
+      changed=before.filter(function(e){return wanted.has(e.uid)&&!remain.has(e.uid);});
+    }
+    var count=creating?res.created:res.deleted;
+    if(Number.isInteger(count))changed=changed.slice(0,Math.max(0,count));
+    return __kdWbResult(creating,after,changed,items.length);
+  }catch(err){
+    var failure=__kdWbFailure(err);
+    if(creating&&failure.code!=='rejected'&&failure.code!=='cancelled'){
+      if(__kdWbUncertain.size>=8)__kdWbUncertain.delete(__kdWbUncertain.keys().next().value);
+      __kdWbUncertain.set(key,ids);
+    }
+    return __kdWbResult(creating,__kdWbCached(n),[],items.length,failure);
+  }
+}
+async function __kdWbOnce(n,creating,items,work){
+  var key=JSON.stringify([__kdWbKey(n),creating,items],function(_k,v){return v instanceof RegExp?String(v):v;});
+  if(__kdWbPending.has(key))return __kdEcoClone(await __kdWbPending.get(key));
+  var pending=work(key);
+  __kdWbPending.set(key,pending);
+  try{return await pending;}finally{__kdWbPending.delete(key);}
+}
+function __kdWbReadFailure(n,creating,err){
+  return __kdWbResult(creating,__kdWbAllowed(n)?__kdWbCached(n):[],[],0,__kdWbFailure(err));
 }
 function createWorldbookEntries(name,newEntries){
-  var n=String(name||''),add=Array.isArray(newEntries)?newEntries:[];
-  if(!__kdWbAllowed(n))return Promise.resolve({worldbook:[],new_entries:[]});
-  return __kdEcoCall('lorebook-create',[n,add]).then(function(res){
-    if(res&&Array.isArray(res.entries)){
-      var m=res.entries.map(function(e,i){return __kdToV3Wb(e,i);});
-      __kdWbCache[n]=m;
-      return {worldbook:__kdEcoClone(m),new_entries:__kdEcoClone(m.slice(-add.length))};
-    }
-    var created=[];
-    return updateWorldbookWith(n,function(cur){
-      var maxUid=cur.reduce(function(a,e){return Math.max(a,Number(e.uid)||0);},-1);
-      created=add.map(function(e){maxUid+=1;return __kdToV3Wb(Object.assign({},e,{uid:e&&Number.isInteger(Number(e.uid))?Number(e.uid):maxUid}),maxUid);});
-      return cur.concat(created);
-    }).then(function(wb){return {worldbook:wb,new_entries:__kdEcoClone(created)};});
+  var n=String(name||''),add=Array.isArray(newEntries)?__kdEcoClone(newEntries):[];
+  return __kdWbOnce(n,true,add,async function(key){
+    var before;
+    try{before=await __kdWbRead(n);}catch(err){return __kdWbReadFailure(n,true,err);}
+    if(!add.length)return __kdWbResult(true,before,[],0);
+    return __kdWbWrite(n,true,add,before,key);
   });
 }
-function deleteWorldbookEntries(name,predicate){
-  var n=String(name||'');
-  if(!__kdWbAllowed(n))return Promise.resolve({worldbook:[],deleted_entries:[]});
-  return getWorldbook(n).then(function(cur){
-    var del=[],delIds=[],kept=[];
-    for(var i=0;i<cur.length;i++){
-      if(typeof predicate==='function'&&predicate(cur[i])){del.push(cur[i]);delIds.push(cur[i].uid);}
-      else kept.push(cur[i]);
-    }
-    if(!delIds.length)return {worldbook:__kdEcoClone(kept),deleted_entries:[]};
-    return __kdEcoCall('lorebook-delete',[n,delIds]).then(function(res){
-      var fin=res&&Array.isArray(res.entries)?res.entries.map(function(e,i){return __kdToV3Wb(e,i);}):kept;
-      __kdWbCache[n]=fin;
-      return {worldbook:__kdEcoClone(fin),deleted_entries:__kdEcoClone(del)};
-    });
-  });
+async function deleteWorldbookEntries(name,predicate){
+  var n=String(name||''),before;
+  try{before=await __kdWbRead(n);}catch(err){return __kdWbReadFailure(n,false,err);}
+  var ids=before.filter(function(e){
+    return typeof predicate==='function'&&predicate(__kdEcoClone(e));
+  }).map(function(e){return e.uid;});
+  if(!ids.length)return __kdWbResult(false,before,[],0);
+  return __kdWbOnce(n,false,ids,function(key){return __kdWbWrite(n,false,ids,before,key);});
 }
 function getLorebooks(){return getWorldbookNames();}
 function getCharLorebooks(){return getCharWorldbookNames();}
 function getCurrentCharPrimaryLorebook(){return getCharWorldbookNames().primary;}
 function getChatLorebook(){return getChatWorldbookName();}
-function getLorebookEntries(name){
-  var n=String(name||'');
-  if(!__kdWbAllowed(n))return Promise.resolve(null);
-  return __kdEcoCall('lorebook-entries',[n]).then(function(list){return Array.isArray(list)?list.map(__kdToV2Lore):null;});
+async function getLorebookEntries(name){
+  try{return (await __kdWbRead(String(name||''))).map(__kdToV2Lore);}catch(_e){return null;}
 }
-function setLorebookEntries(name,entries){
-  var n=String(name||'');
-  if(!__kdWbAllowed(n))return Promise.resolve(false);
-  return __kdEcoCall('lorebook-set',[n,Array.isArray(entries)?entries:[]]);
+async function setLorebookEntries(name,entries){
+  var n=String(name||''),key=__kdWbKey(n);
+  if(!__kdWbAllowed(n))return false;
+  try{
+    var res=await __kdWbCall('lorebook-set',[n,Array.isArray(entries)?entries:[]]);
+    if(key!==__kdWbKey(n))return false;
+    if(Array.isArray(res.entries))__kdWbRemember(n,res.entries);
+    else await __kdWbRead(n);
+    return res;
+  }catch(_e){return false;}
 }
-function createLorebookEntries(name,entries){
-  var n=String(name||'');
-  if(!__kdWbAllowed(n))return Promise.resolve({created:0,entries:[]});
-  return __kdEcoCall('lorebook-create',[n,Array.isArray(entries)?entries:[]]);
+async function createLorebookEntries(name,entries){
+  var res=await createWorldbookEntries(name,entries);
+  return {ok:res.ok,code:res.code,reason:res.reason,created:res.new_entries.length,entries:res.worldbook.map(__kdToV2Lore)};
 }
 function replaceLorebookEntries(name,entries){return setLorebookEntries(name,entries);}
-function updateLorebookEntriesWith(name,updater){
-  return getLorebookEntries(name).then(function(cur){
-    if(!Array.isArray(cur)||typeof updater!=='function')return cur;
-    return Promise.resolve(updater(cur)).then(function(next){
-      var list=Array.isArray(next)?next:cur;
-      return setLorebookEntries(name,list).then(function(){return list;});
-    });
-  });
+async function updateLorebookEntriesWith(name,updater){
+  var n=String(name||''),scope=__kdWbKey(n),cur=await getLorebookEntries(n);
+  if(!Array.isArray(cur)||typeof updater!=='function')return cur;
+  var next=await updater(cur);
+  if(scope!==__kdWbKey(n))return null;
+  await setLorebookEntries(n,Array.isArray(next)?next:cur);
+  return __kdWbCached(n).map(__kdToV2Lore);
 }
-function getOrCreateChatWorldbook(name){
-  var st=__kdEcoState(),wb=st.worldbooks||(st.worldbooks={all:[],global:[],char:{primary:null,additional:[]},chat:null});
-  if(typeof wb.chat==='string'&&wb.chat)return Promise.resolve(wb.chat);
-  return __kdEcoCall('chat-worldbook-get-or-create',[typeof name==='string'?name:undefined]).then(function(res){
-    var resolved=typeof res==='string'&&res?res:(typeof name==='string'&&name.trim()?name.trim():('chat_'+(st.sessionId||'default')));
-    wb.chat=resolved;
-    if(!Array.isArray(wb.all))wb.all=[];
-    if(wb.all.indexOf(resolved)===-1)wb.all.push(resolved);
-    return resolved;
-  });
+async function getOrCreateChatWorldbook(name){
+  var st=__kdEcoState(),scope=__kdWbKey(''),wb=st.worldbooks||(st.worldbooks={all:[],global:[],char:{primary:null,additional:[]},chat:null});
+  if(typeof wb.chat==='string'&&wb.chat)return wb.chat;
+  var resolved;
+  try{resolved=await __kdWbCall('chat-worldbook-get-or-create',[typeof name==='string'?name:undefined]);}
+  catch(_e){return null;}
+  if(scope!==__kdWbKey('')||typeof resolved!=='string'||!resolved)return null;
+  wb.chat=resolved;
+  if(!Array.isArray(wb.all))wb.all=[];
+  if(wb.all.indexOf(resolved)===-1)wb.all.push(resolved);
+  return resolved;
 }
 function getCharAvatarPath(characterName){
   var st=__kdEcoState();

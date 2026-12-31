@@ -1,10 +1,10 @@
 <script setup lang="ts">
-// 快速回复管理模态框(阶段四 4b):
-// 草稿数组 + 行内编辑(name/label/content/enabled/position/sort_order),
-// 新增/删除/↑↓ 排序,保存时 diff:新增 POST、行内改 PUT、删除 DELETE。
-// 条目可被世界书 EJS 模板经 getqr/getQuickReply 读取并嵌套渲染(计划一已实现)。
-import { ref, computed, onMounted } from 'vue';
-import { storeToRefs } from 'pinia';
+import ToolWindowHead from './reader/ToolWindowHead.vue';
+import { computed, inject, onMounted, onBeforeUnmount, ref, nextTick, watch } from 'vue';
+import Icon from './reader/Icon.vue';
+import { READER_REPLIES } from '../composables/readerReplies';
+import { useQuickReplyMode } from '../composables/quickReplyMode';
+import { checkTransferFile } from '../utils/transferFiles';
 import { useAppStore } from '../store';
 import { isAndroid } from '../platform';
 import * as api from '../api';
@@ -13,73 +13,119 @@ import { useDialogFocus } from '../composables/useDialogFocus';
 import { askConfirm } from '../composables/useFeedback';
 import { reportExportSuccess } from '../composables/useExportFeedback';
 
-const AUTO_SEND_KEY = 'kedai.quick-reply-auto-send.v1';
-function readAutoSend(): boolean {
-  try {
-    return localStorage.getItem(AUTO_SEND_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
 const DEFAULT_TEMPLATES: Array<{ name: string; label: string; content: string }> = [
   { name: '继续描写', label: '继续', content: '继续' },
   { name: '推进剧情', label: '推进剧情', content: '（推进下一段剧情，保持角色性格与细节描写）' },
   { name: '细化心理', label: '细化氛围', content: '（放慢节奏，多写环境细节与角色微表情、内心活动）' },
   { name: '换个角度', label: '换个展开', content: '（顺着当前情境换一种更有张力的展开方式）' },
 ];
-
+const props = defineProps<{ embedded?: boolean }>();
 const store = useAppStore();
-const { quickReplies } = storeToRefs(store);
-
-/** 行内草稿;负 id 表示「尚未落库的新行」 */
+const replies = inject(READER_REPLIES, null);
+const { quickAutoSend, toggleQuickAutoSend } = useQuickReplyMode();
 const drafts = ref<api.QuickReplyRecord[]>([]);
-/** 已删除的落库行 id(保存时逐个 DELETE) */
-const removedIds = ref<Set<number>>(new Set());
+const saved = ref<api.QuickReplyRecord[]>([]);
 const saving = ref(false);
+const loading = ref(true);
 const loadError = ref('');
 const msg = ref<{ kind: 'ok' | 'err'; text: string } | null>(null);
-const autoSend = ref(readAutoSend());
-const importInput = ref<HTMLInputElement | null>(null);
-const expandedIds = ref<Record<number, boolean>>({});
-
-function isRowExpanded(d: api.QuickReplyRecord): boolean {
-  if (d.id < 0 && !d.name.trim() && !d.content.trim()) return true;
-  return Boolean(expandedIds.value[d.id]);
+const importInput = ref<HTMLInputElement>();
+const modalMask = ref<HTMLElement | null>(null);
+const search = ref('');
+const selected = ref<number>();
+function matches(d: api.QuickReplyRecord) {
+  const q = search.value.trim().toLowerCase();
+  return !q || [d.name, d.label, d.content].some(v => v.toLowerCase().includes(q));
 }
-
-function toggleRowExpand(id: number): void {
-  expandedIds.value = { ...expandedIds.value, [id]: !expandedIds.value[id] };
+// 改正文时暂时保留当前行，避免因内容不再匹配搜索条件而丢失编辑焦点。
+const filtered = computed(() => drafts.value.filter(d => d.id === selected.value || matches(d)));
+const enabledCount = computed(() => drafts.value.filter(d => d.enabled && d.content.trim()).length);
+const dirty = computed(() => JSON.stringify(drafts.value) !== JSON.stringify(saved.value));
+const importing = ref(false);
+const busy = computed(() => saving.value || importing.value);
+const locked = computed(() => busy.value || loading.value || !!loadError.value);
+const useBlocked = computed(() => !replies || replies.blocked.value || locked.value || dirty.value);
+const usageHint = computed(() => {
+  if (dirty.value) return '保存修改后就能使用快速回复。';
+  if (replies?.blocked.value) return !store.currentCharacterId ? '选好角色后就能使用快速回复。' : '正在生成或发送，稍后再试。';
+  if (quickAutoSend.value) return '直接发送所选回复，可能消耗额度。原草稿和附件会保留。';
+  return '追加到聊天草稿，编辑后再发送。';
+});
+function useReply(row: api.QuickReplyRecord) {
+  if (useBlocked.value || !row.enabled || !row.content.trim()) return;
+  replies?.use(row);
 }
+let nextId = -1;
+watch(search, () => {
+  if (!drafts.value.some(d => d.id === selected.value && matches(d))) selected.value = undefined;
+});
 
-function onAutoSendChange(): void {
-  try {
-    localStorage.setItem(AUTO_SEND_KEY, autoSend.value ? '1' : '0');
-  } catch {
-    /* 忽略 */
+let active = true;
+let asking = false;
+let leaving = false;
+async function close() {
+  if (!active || asking || busy.value) return;
+  if (dirty.value) {
+    asking = true;
+    try {
+      if (!await askConfirm({
+        title: '放弃未保存的快速回复？', message: '关闭后会丢失尚未保存的修改。', confirmText: '放弃修改', danger: true,
+      }) || !active || busy.value) return;
+    } finally {
+      asking = false;
+    }
+  }
+  if (props.embedded) {
+    leaving = true;
+    store.requestSettingsClose();
+  } else {
+    store.quickRepliesOpen = false;
   }
 }
 
-const enabledCount = computed(() => drafts.value.filter((d) => d.enabled && d.content.trim()).length);
-
-const modalMask = ref<HTMLElement | null>(null);
-const close = (): void => {
-  store.quickRepliesOpen = false;
-};
-useDialogFocus(modalMask, close);
+if (props.embedded) {
+  // 壳负责返回、遮罩、Esc 与系统返回。同步拦截关闭，直到保存完成或用户确认放弃。
+  watch(() => store.settingsOpen, open => {
+    if (open || leaving || !(dirty.value || busy.value)) return;
+    store.openSettingsAt('quickReplies');
+    void close();
+  }, { flush: 'sync' });
+} else {
+  useDialogFocus(modalMask, close);
+}
+function beforeUnload(event: BeforeUnloadEvent) {
+  if (dirty.value || busy.value) {
+    event.preventDefault();
+    event.returnValue = true;
+  }
+}
+onMounted(() => window.addEventListener('beforeunload', beforeUnload));
+onBeforeUnmount(() => {
+  active = false;
+  window.removeEventListener('beforeunload', beforeUnload);
+});
 
 function newDraft(): api.QuickReplyRecord {
-  const minId = drafts.value.reduce((m, d) => Math.min(m, d.id), 0);
-  return { id: (minId < 0 ? minId : 0) - 1, name: '', label: '', content: '', enabled: true, position: 0, sort_order: drafts.value.length };
+  return { id: nextId--, name: '', label: '', content: '', enabled: true, position: 0, sort_order: drafts.value.length + 1 };
 }
-
-function addRow(): void {
+function selectDraft(id: number, focus = false) {
+  selected.value = id;
+  void nextTick(() => {
+    const editor = modalMask.value?.querySelector<HTMLElement>('.qr-editor');
+    editor?.scrollIntoView?.({ block: 'nearest' });
+    if (focus) editor?.querySelector<HTMLInputElement>('.qr-name')?.focus();
+  });
+}
+function addRow() {
+  search.value = '';
+  msg.value = null;
   const row = newDraft();
   drafts.value.push(row);
-  expandedIds.value = { ...expandedIds.value, [row.id]: true };
+  selectDraft(row.id, true);
 }
 
 function addCommonTemplates(): void {
+  search.value = '';
   const existing = new Set(drafts.value.map((d) => d.name.trim()));
   let added = 0;
   for (const tpl of DEFAULT_TEMPLATES) {
@@ -91,6 +137,7 @@ function addCommonTemplates(): void {
     drafts.value.push(row);
     added += 1;
   }
+  if (added) selectDraft(drafts.value[drafts.value.length - added].id);
   msg.value = added > 0
     ? { kind: 'ok', text: `已添加 ${added} 条常用快捷词，点击「保存全部」即可在聊天输入框使用` }
     : { kind: 'ok', text: '常用快捷词已全部存在' };
@@ -107,6 +154,7 @@ async function exportQrJson(): Promise<void> {
         title: d.name,
         message: d.content,
         disabled: !d.enabled,
+        position: d.position,
       })),
     };
     const res = await saveExportFile('kedai-quick-replies.json', JSON.stringify(payload, null, 2));
@@ -115,7 +163,6 @@ async function exportQrJson(): Promise<void> {
         kind: 'ok',
         text: reportExportSuccess(res, `已导出 ${drafts.value.length} 条快速回复`),
       };
-      setTimeout(() => (msg.value = null), 6000);
     }
   } catch (err) {
     msg.value = { kind: 'err', text: `导出失败：${(err as Error).message}` };
@@ -126,8 +173,10 @@ async function onImportQrFile(e: Event): Promise<void> {
   const input = e.target as HTMLInputElement;
   const file = input.files?.[0];
   input.value = '';
-  if (!file) return;
+  if (!file || locked.value) return;
+  importing.value = true;
   try {
+    checkTransferFile(file.name);
     const raw: unknown = JSON.parse(await file.text());
     const list: unknown[] = Array.isArray(raw)
       ? raw
@@ -145,323 +194,331 @@ async function onImportQrFile(e: Event): Promise<void> {
       const content = String(obj.content ?? obj.message ?? '').trim();
       const label = String(obj.label ?? '').trim();
       const name = String(obj.name ?? obj.title ?? label ?? '').trim();
-      if (!name && !content) continue;
+      if (!content) continue;
       const row = newDraft();
       row.name = name || `快捷词 ${drafts.value.length + 1}`;
       row.label = label || row.name;
+      if (typeof obj.position === 'number' && Number.isInteger(obj.position) && obj.position >= 0 && obj.position <= 4) row.position = obj.position;
       row.content = content;
-      row.enabled = obj.enabled !== undefined ? Boolean(obj.enabled) : !obj.disabled;
+      row.enabled = obj.enabled !== undefined ? Boolean(obj.enabled) : !obj.disabled && !obj.isHidden;
       drafts.value.push(row);
       added += 1;
     }
+    if (added) search.value = '';
+    if (added) selectDraft(drafts.value[drafts.value.length - added].id);
     msg.value = added > 0
       ? { kind: 'ok', text: `已导入 ${added} 条快速回复，请点击「保存全部」写入` }
       : { kind: 'err', text: '文件中没有可导入的非空条目' };
   } catch (err) {
     msg.value = { kind: 'err', text: `导入失败：${(err as Error).message}` };
+  } finally {
+    importing.value = false;
   }
 }
 
-async function removeRow(i: number): Promise<void> {
-  const d = drafts.value[i];
-  if (!d) return;
-  if (d.name.trim() || d.content.trim()) {
-    const ok = await askConfirm({
-      title: '删除快速回复',
-      message: `确定删除快速回复「${d.label || d.name || '未命名'}」？保存后生效。`,
-      confirmText: '删除',
-      danger: true,
-    });
-    if (!ok) return;
-  }
-  if (d.id >= 0) removedIds.value.add(d.id);
+async function removeRow(d: api.QuickReplyRecord) {
+  if ((d.name.trim() || d.content.trim() || d.label.trim()) && !await askConfirm({
+    title: '删除快速回复', message: `确定删除「${d.label || d.name || '未命名'}」？保存后生效。`,
+    confirmText: '删除', danger: true,
+  })) return;
+  const i = drafts.value.indexOf(d);
+  if (i < 0) return;
   drafts.value.splice(i, 1);
+  selected.value = undefined;
+  msg.value = null;
 }
 
-/** 组内上移/下移;移动后重排 sort_order(升序),drafts 顺序即显示顺序 */
-function moveRow(i: number, dir: -1 | 1): void {
-  const to = i + dir;
-  if (to < 0 || to >= drafts.value.length) return;
-  [drafts.value[i], drafts.value[to]] = [drafts.value[to], drafts.value[i]];
-  drafts.value.forEach((d, idx) => (d.sort_order = idx));
+function move(d: api.QuickReplyRecord, offset: number) {
+  const i = drafts.value.indexOf(d);
+  if (!drafts.value[i + offset]) return;
+  drafts.value.splice(i, 1);
+  drafts.value.splice(i + offset, 0, d);
+  selectDraft(d.id);
+  msg.value = null;
 }
 
-async function save(): Promise<void> {
-  if (saving.value) return;
-  const invalid = drafts.value.find((d) => !d.name.trim());
+function fields(d: api.QuickReplyRecord, order = d.sort_order): api.QuickReplyInput {
+  return { name: d.name.trim(), label: d.label.trim(), content: d.content.trim(),
+    position: d.position, enabled: d.enabled, sort_order: order };
+}
+function remember(rows: api.QuickReplyRecord[]) {
+  saved.value = rows.map(d => ({ ...d }));
+  drafts.value = rows.map(d => ({ ...d }));
+}
+async function save() {
+  if (locked.value || !dirty.value) return;
+  const invalid = drafts.value.find(d => !d.name.trim() || (d.id < 0 && !d.content.trim()));
   if (invalid) {
-    msg.value = { kind: 'err', text: '存在名称为空的快速回复,请填写或删除后保存' };
+    search.value = '';
+    selectDraft(invalid.id, true);
+    msg.value = { kind: 'err', text: '请补全回复名称和正文。' };
     return;
   }
   saving.value = true;
   msg.value = null;
   try {
-    // 1) 删除:先处理已移除的落库行
-    for (const id of removedIds.value) {
+    // 后端按条提交。每次成功即接收正式编号，失败后重试只补剩余变更。
+    const known = new Map(saved.value.map(d => [d.id, d]));
+    const reordered = drafts.value.some((d, i) => d.id !== saved.value[i]?.id);
+    for (const [index, d] of drafts.value.entries()) {
+      const input = fields(d, reordered ? index + 1 : d.sort_order);
+      const original = known.get(d.id);
+      if (original && JSON.stringify(fields(original)) === JSON.stringify(input)) continue;
+      const result = original ? await api.updateQuickReply(d.id, input) : await api.createQuickReply(input);
+      if (selected.value === d.id) selected.value = result.id;
+      if (original) Object.assign(original, result);
+      else saved.value.push({ ...result });
+      drafts.value[index] = { ...result };
+    }
+    const keep = new Set(drafts.value.map(d => d.id));
+    for (const id of known.keys()) {
+      if (keep.has(id)) continue;
       await api.deleteQuickReply(id);
+      saved.value = saved.value.filter(d => d.id !== id);
     }
-    removedIds.value = new Set();
-    // 2) 新增/更新:负 id 为新建(POST),其余行内改(PUT)
-    for (const d of drafts.value) {
-      const { id: _id, created_at: _c, updated_at: _u, ...input } = d;
-      if (d.id < 0) {
-        await api.createQuickReply(input);
-      } else {
-        await api.updateQuickReply(d.id, input);
-      }
-    }
-    await store.loadQuickReplies();
-    drafts.value = quickReplies.value.map((r) => ({ ...r }));
-    msg.value = { kind: 'ok', text: '快速回复已保存(世界书模板 getqr 下次渲染生效)' };
-    setTimeout(() => (msg.value = null), 2500);
+    remember(drafts.value);
+    store.applyQuickReplies(saved.value);
+    msg.value = { kind: 'ok', text: `已保存，共 ${enabledCount.value} 条可用。` };
   } catch (err) {
-    msg.value = { kind: 'err', text: `保存失败:${(err as Error).message}` };
+    store.applyQuickReplies(saved.value);
+    msg.value = { kind: 'err', text: `保存未完成，已保留修改。请重试。${(err as Error).message}` };
   } finally {
     saving.value = false;
   }
 }
 
-onMounted(() => {
-  void load();
-});
-
-async function load(): Promise<void> {
+async function load() {
+  loading.value = true;
   loadError.value = '';
   try {
-    await store.loadQuickReplies();
-    drafts.value = quickReplies.value.map((r) => ({ ...r }));
-    removedIds.value = new Set();
-  } catch (err) {
-    loadError.value = `加载快速回复失败:${(err as Error).message}`;
+    await store.loadQuickReplies(true);
+    remember(store.quickReplies);
+    selected.value = undefined;
+  } catch {
+    loadError.value = '快速回复加载失败，请重试。';
+  } finally {
+    loading.value = false;
   }
 }
+onMounted(load);
 </script>
 
 <template>
-  <div ref="modalMask" class="sv-modal-mask" @click.self="close">
-    <div class="sv-modal wb-modal">
-      <!-- 头部 -->
-      <div class="sv-modal-head">
-        <h2 class="flex items-center gap-2">
-          <span class="sv-supreme pink" /> 快速回复
-        </h2>
-        <button class="sv-btn ghost sv-btn-square" @click="close">✕</button>
-      </div>
-
-      <div class="sv-modal-body">
-        <!-- 简洁说明 + 点击行为 -->
-        <div class="sv-field">
-          <div class="sv-field-label"><span class="sv-supreme blue" /> 快捷回复设置</div>
-          <p class="sv-note" style="margin: 0 0 var(--space-2); line-height: 1.7">
-            把常用消息（如“继续”“推进剧情”）存成快捷按钮，在聊天输入框右下角点「回复」即可一键调用。
-          </p>
-          <div class="flex flex-wrap items-center gap-3">
-            <label class="sv-note" style="display: flex; align-items: center; gap: var(--space-1-5); cursor: pointer">
-              <input v-model="autoSend" type="checkbox" @change="onAutoSendChange" />
-              <span>点击快捷回复时直接发送（关闭则仅填入输入框）</span>
-            </label>
-            <button class="sv-btn ghost sv-btn-sm" type="button" @click="addCommonTemplates">一键添加常用快捷词</button>
-            <button class="sv-btn primary sv-btn-sm" type="button" @click="importInput?.click()">导入 ST QR JSON</button>
-            <button class="sv-btn ghost sv-btn-sm" type="button" :disabled="drafts.length === 0" @click="exportQrJson">导出为 JSON</button>
-            <input ref="importInput" type="file" :accept="isAndroid ? undefined : '.json,application/json'" class="hidden" @change="onImportQrFile" />
-          </div>
-          <details class="sv-note" style="margin-top: var(--space-2)">
-            <summary style="cursor: pointer">高级：酒馆 EJS 模板兼容说明</summary>
-            <p style="margin: var(--space-1) 0 0; line-height: 1.7">
-              启用的条目同时可供世界书 EJS 模板经 <code>getqr / getQuickReply(name[, label])</code> 读取渲染；内容为空的条目不会出现在输入框快捷列表中。
-            </p>
-          </details>
+  <div ref="modalMask" :class="embedded ? 'qr-inline' : 'sv-modal-mask'" @click.self="!embedded && close()">
+    <div
+      class="qr-manager" :class="{ 'sv-modal lg': !embedded }"
+      :role="embedded ? undefined : 'dialog'" :aria-label="embedded ? undefined : '管理快速回复'"
+    >
+      <ToolWindowHead v-if="!embedded" title="快速回复" icon="zap" plain close-label="关闭快速回复" :disabled="busy" @close="close" />
+      <div :class="{ 'sv-modal-body': !embedded }" :inert="busy">
+        <p v-if="loading" class="sv-note">正在加载快速回复…</p>
+        <div v-else-if="loadError" class="sv-feedback err" role="alert">
+          {{ loadError }} <button data-retry class="sv-btn ghost" @click="load">重试</button>
         </div>
-
-        <!-- 列表 -->
-        <div class="sv-field">
-          <div class="sv-field-label">
-            <span class="sv-supreme yellow" /> 快速回复列表
-            <span class="sv-wb-count">{{ drafts.length }} 条(启用 {{ enabledCount }} 条)</span>
+        <template v-else>
+          <div class="qr-top">
+            <div class="qr-mode" role="group" aria-label="聊天中使用快速回复的方式">
+              <button data-mode="draft" :aria-pressed="!quickAutoSend" @click="quickAutoSend && toggleQuickAutoSend()">填入草稿</button>
+              <button data-mode="send" :aria-pressed="quickAutoSend" @click="!quickAutoSend && toggleQuickAutoSend()">立即发送</button>
+            </div>
+            <span v-if="drafts.length">{{ enabledCount }} 条可用</span>
           </div>
-          <div v-if="loadError" class="sv-feedback err" style="margin: var(--space-2) 0">{{ loadError }}</div>
-          <div v-else-if="drafts.length === 0" class="sv-empty" style="padding: var(--space-6) var(--space-3)">
-            <p style="font-size: 13px; margin: 0 0 var(--space-1)">还没有保存的快速回复</p>
-            <p class="sv-note" style="margin: 0">可以点上方「一键添加常用快捷词」或导入 ST QR JSON 快速体验，也可点下方「＋ 新增」手动创建。</p>
-          </div>
-          <div v-else class="kd-qr-list">
-            <div
-              v-for="(d, i) in drafts"
-              :key="`qr-${d.id}-${i}`"
-              class="kd-qr-card"
-              :class="{ 'is-disabled': !d.enabled }"
-            >
-              <div class="kd-qr-head">
-                <button
-                  type="button"
-                  class="sv-btn ghost sv-btn-sm"
-                  :class="{ 'sv-btn-on': d.enabled }"
-                  title="启用:参与输入框快捷列表与 getqr 渲染"
-                  @click="d.enabled = !d.enabled"
-                >
-                  {{ d.enabled ? '启用' : '停用' }}
-                </button>
-                <button
-                  type="button"
-                  class="kd-qr-summary"
-                  :aria-expanded="isRowExpanded(d)"
-                  @click="toggleRowExpand(d.id)"
-                >
-                  <strong class="kd-qr-title">{{ d.label || d.name || '(未命名快捷回复)' }}</strong>
-                  <span class="kd-qr-preview">{{ d.content.trim() || '点击展开填写回复内容…' }}</span>
-                </button>
-                <div class="kd-qr-ops">
-                  <button type="button" class="sv-btn ghost sv-btn-sm" title="上移(排序)" :disabled="i === 0" @click="moveRow(i, -1)">↑</button>
-                  <button type="button" class="sv-btn ghost sv-btn-sm" title="下移(排序)" :disabled="i === drafts.length - 1" @click="moveRow(i, 1)">↓</button>
-                  <button type="button" class="sv-btn ghost sv-btn-sm" @click="toggleRowExpand(d.id)">
-                    {{ isRowExpanded(d) ? '收起 ▴' : '编辑 ▾' }}
-                  </button>
-                </div>
-              </div>
+          <p class="qr-tip" role="status">{{ usageHint }}</p>
 
-              <div v-show="isRowExpanded(d)" class="kd-qr-body">
-                <div class="kd-qr-name-pair">
-                  <input v-model="d.name" type="text" class="sv-input" placeholder="名称(name)" spellcheck="false" />
-                  <input v-model="d.label" type="text" class="sv-input" placeholder="显示标签(可选)" spellcheck="false" />
-                </div>
-                <textarea v-model="d.content" rows="3" class="sv-input" placeholder="回复内容" spellcheck="false" />
-                <div class="kd-qr-body-foot">
-                  <select v-model.number="d.position" class="sv-wb-select" title="注入位置权重(酒馆 injection position;当前仅用于排序)">
-                    <option :value="0">位置 0</option>
-                    <option :value="1">位置 1</option>
-                    <option :value="2">位置 2</option>
-                    <option :value="3">位置 3</option>
-                    <option :value="4">位置 4</option>
-                  </select>
-                  <button type="button" class="sv-btn danger sv-btn-sm" title="删除" @click="removeRow(i)">删除</button>
-                </div>
-              </div>
+          <div v-if="drafts.length" class="qr-tools">
+            <input v-model="search" class="sv-input" type="search" placeholder="搜索名称、标签或正文" aria-label="查找回复" />
+            <button class="sv-btn primary" data-add @click="addRow"><Icon name="plus" :size="16" />新增</button>
+          </div>
+          <div v-else class="qr-blank">
+            <Icon name="message-square-text" :size="30" />
+            <h3>还没有快速回复</h3>
+            <p>把常用的句子存起来，下次聊天时直接点选。</p>
+            <div class="qr-start">
+              <button class="sv-btn primary" data-add @click="addRow"><Icon name="plus" :size="16" />新建回复</button>
+              <button class="sv-btn ghost" @click="addCommonTemplates">添加 4 条常用模板</button>
             </div>
           </div>
+          <div v-if="drafts.length && !filtered.length" class="qr-blank">
+            <p>没有匹配的回复。</p>
+            <button class="sv-btn ghost" @click="search = ''">清除搜索</button>
+          </div>
 
-          <div class="kd-qr-sticky-bar">
-            <div v-if="msg" class="sv-feedback sv-feedback-flex" :class="msg.kind">{{ msg.text }}</div>
-            <div class="kd-qr-sticky-actions">
-              <button type="button" class="sv-btn ghost" @click="addRow">＋ 新增</button>
-              <button type="button" class="sv-btn primary" :disabled="saving" @click="save">
-                {{ saving ? '保存中…' : '保存全部' }}
+          <article v-for="d in filtered" :key="d.id" class="qr-entry" :class="{ editing: selected === d.id }">
+            <div class="qr-line">
+              <button
+                class="qr-select" :aria-expanded="selected === d.id"
+                :aria-label="(selected === d.id ? '收起' : '编辑') + '「' + (d.label || d.name || '新回复') + '」'"
+                @click="selected = selected === d.id ? undefined : d.id"
+              >
+                <span class="qr-title">
+                  <strong>{{ d.label || d.name || '新回复' }}</strong>
+                  <small v-if="!d.enabled">已停用</small>
+                  <Icon :name="selected === d.id ? 'chevron-down' : 'pencil'" :size="14" />
+                </span>
+                <span v-if="selected !== d.id" class="qr-preview">{{ d.content || '待填写正文' }}</span>
+              </button>
+              <button
+                v-if="replies && d.enabled && d.content.trim()" class="sv-btn ghost qr-use" data-use
+                :disabled="useBlocked" :aria-label="(quickAutoSend ? '发送' : '填入') + '「' + (d.label || d.name) + '」'"
+                @click="useReply(d)"
+              >
+                <Icon :name="quickAutoSend ? 'send' : 'plus'" :size="16" />{{ quickAutoSend ? '发送' : '填入' }}
               </button>
             </div>
-          </div>
-        </div>
-      </div>
+            <div v-if="selected === d.id" class="qr-editor" @input="msg = null">
+              <div class="qr-fields">
+                <label>名称<input v-model="d.name" aria-label="回复名称" class="sv-input qr-name" placeholder="如，推进剧情" /></label>
+                <label>显示标签<input v-model="d.label" class="sv-input" placeholder="默认用名称" /></label>
+              </div>
+              <label>回复正文
+                <textarea v-model="d.content" rows="4" class="sv-input" placeholder="填写要插入或发送的内容" />
+              </label>
+              <div class="qr-actions">
+                <label><input v-model="d.enabled" type="checkbox" /> 启用</label>
+                <button class="sv-btn ghost" :disabled="!!search.trim() || d === drafts[0]" @click="move(d,-1)">上移</button>
+                <button class="sv-btn ghost" :disabled="!!search.trim() || d === drafts.at(-1)" @click="move(d,1)">下移</button>
+                <button class="sv-btn ghost qr-delete" @click="removeRow(d)">删除</button>
+              </div>
+              <span v-if="search.trim()" class="sv-note">清除搜索后可调整顺序。</span>
+              <details>
+                <summary>世界书调用与排序</summary>
+                <p>世界书模板可按名称调用已启用的回复，改名后请检查引用。名称相同时，排序数字小的排在前面。</p>
+                <label>同名排序
+                  <select v-model.number="d.position" class="sv-select sm">
+                    <option v-for="n in 5" :key="n" :value="n - 1">{{ n - 1 }}</option>
+                  </select>
+                </label>
+              </details>
+            </div>
+          </article>
 
-      <div class="sv-modal-foot">
-        <button class="sv-btn primary" @click="close">完成</button>
+          <div class="qr-transfer">
+            <button v-if="drafts.length" class="sv-btn ghost" @click="addCommonTemplates"><Icon name="list-plus" :size="16" />添加常用模板</button>
+            <button class="sv-btn ghost" @click="importInput?.click()"><Icon name="file-up" :size="16" />导入 JSON</button>
+            <button v-if="drafts.length" class="sv-btn ghost" @click="exportQrJson"><Icon name="file-down" :size="16" />导出 JSON</button>
+            <input ref="importInput" hidden type="file" :accept="isAndroid ? undefined : '.json,application/json'" @change="onImportQrFile" />
+          </div>
+        </template>
+      </div>
+      <div v-if="dirty || msg || busy" class="qr-foot" :class="{ 'sv-modal-foot': !embedded }">
+        <div class="qr-feedback" role="status" :class="msg?.kind">{{ msg?.text || (importing ? '正在导入…' : '有修改尚未保存') }}</div>
+        <button v-if="dirty || saving" class="sv-btn primary" data-save :disabled="locked || !dirty" @click="save">{{ saving ? '保存中…' : '保存全部' }}</button>
       </div>
     </div>
   </div>
 </template>
-
 <style scoped>
-.kd-qr-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-.kd-qr-card {
-  display: flex;
-  flex-direction: column;
-  border-radius: var(--radius);
-  border: var(--bw-thin) solid var(--sv-line-strong);
-  background: var(--sv-white);
-}
-.kd-qr-card.is-disabled {
-  opacity: 0.7;
-}
-.kd-qr-head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-2-5);
-}
-.kd-qr-summary {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  border: 0;
-  padding: 0;
-  background: transparent;
-  text-align: left;
-  cursor: pointer;
+.qr-manager {
+  container: replies / inline-size;
   color: var(--sv-ink);
-}
-.kd-qr-title {
-  font-size: var(--text-xs);
-  white-space: nowrap;
-  flex: none;
-}
-.kd-qr-preview {
-  font-size: var(--text-xs);
-  color: var(--sv-ink-faint);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-size: var(--text-sm);
+  line-height: 1.55;
   min-width: 0;
 }
-.kd-qr-ops {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
+.qr-manager .icon {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: var(--scene-pen, 1.75);
+  stroke-linecap: round;
+  stroke-linejoin: round;
   flex: none;
 }
-.kd-qr-body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  padding: var(--space-2-5);
-  border-top: var(--bw-thin) solid var(--sv-line);
+.qr-manager :is(button, input, textarea, summary, select):focus-visible {
+  outline: 2px solid var(--sv-pink-deep);
+  outline-offset: 2px;
 }
-.kd-qr-name-pair {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-2);
-}
-.kd-qr-body-foot {
+.qr-top, .qr-tools, .qr-line, .qr-actions, .qr-title, .qr-foot, .qr-start, .qr-transfer {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
+  gap: 10px;
 }
-.kd-qr-sticky-bar {
+.qr-manager .sv-btn { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; flex: none; gap: 6px; }
+.qr-top { justify-content: space-between; flex-wrap: wrap; }
+.qr-top > span, .qr-tip, .qr-feedback, .qr-blank p, .qr-editor details { color: var(--sv-ink-dim); font-size: 13px; }
+.qr-mode {
+  display: flex;
+  gap: 3px;
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--sv-ink) 7%, transparent);
+  padding: 3px;
+}
+.qr-mode button, .qr-select {
+  background: none;
+  border: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.qr-mode button { padding: 6px 14px; border-radius: 10px; min-height: 38px; }
+.qr-mode [aria-pressed=true] { background: var(--sv-surface-elevated); color: var(--sv-pink-deep); font-weight: 650; }
+.qr-tip { margin: 8px 0 16px; }
+.qr-tools { margin-bottom: 6px; }
+.qr-tools input { min-width: 0; flex: 1; min-height: 40px; }
+.qr-blank { text-align: center; padding: clamp(22px, 7cqi, 48px) 0; }
+.qr-blank .icon { display:block; margin-inline:auto; color: var(--sv-pink-deep); }
+.qr-blank h3 { font: 650 18px/1.45 var(--scene-book, serif); margin: 10px 0 5px; }
+.qr-blank p { margin: 0 auto 18px; text-wrap: balance; }
+.qr-start, .qr-transfer { justify-content: center; flex-wrap: wrap; }
+.qr-entry { border-bottom: 1px solid var(--sv-line); }
+.qr-select { flex: 1; min-width: 0; text-align: left; padding: 14px 0; }
+.qr-title { gap: 8px; }
+.qr-title strong { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qr-title .icon, .qr-title small { color: var(--sv-ink-dim); flex: none; }
+.qr-select:hover .qr-title, .editing .qr-title, .qr-line .qr-use { color: var(--sv-pink-deep); }
+.qr-preview {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  color: var(--sv-ink-dim);
+  margin-top: 4px;
+}
+.qr-line .qr-use { background: var(--sv-pink-light); padding-inline: 14px; }
+.qr-line .qr-use:enabled:hover { background: var(--sv-pink); }
+.qr-editor, .qr-fields { display: grid; gap: 12px; min-width: 0; }
+.qr-editor { padding-block: 4px 14px; scroll-margin-block: 68px; }
+.qr-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.qr-editor label { min-width: 0; }
+.qr-editor .sv-input { display: block; width: 100%; min-width: 0; margin-top: 5px; }
+.qr-editor textarea { resize: vertical; line-height: 1.65; min-height: 7em; max-height: 45dvh; }
+.qr-actions { gap: 6px; flex-wrap: wrap; }
+.qr-actions label, .qr-editor details label { display: inline-flex; gap: 7px; align-items: center; cursor: pointer; }
+.qr-actions label { margin-right: auto; min-height: 40px; }
+.qr-actions input { width: 17px; height: 17px; accent-color: var(--sv-pink-deep); }
+.qr-actions .qr-delete { color: var(--sv-red); }
+.qr-editor details summary { width: fit-content; cursor: pointer; padding-block: 7px; }
+.qr-editor details p { margin: 0 0 8px; }
+.qr-transfer { margin-top: 14px; gap: 4px; }
+.qr-transfer .sv-btn { color: var(--sv-ink-dim); font-size: 13px; padding-inline: 10px; }
+.qr-inline .qr-foot {
   position: sticky;
   bottom: 0;
-  z-index: 5;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  margin-top: var(--space-2-5);
-  padding: var(--space-2-5) var(--space-3);
-  border-radius: var(--radius);
-  border: var(--bw-thin) solid var(--sv-line-strong);
-  background: var(--sv-surface-elevated);
-  box-shadow: var(--shadow-modal);
+  z-index: 1;
+  padding-block: 12px max(12px, var(--safe-bottom, 0px));
+  border-top: 1px solid var(--sv-line);
+  background: var(--sv-surface);
 }
-.kd-qr-sticky-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  margin-left: auto;
+.qr-feedback { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.qr-feedback.err { color: var(--sv-red); }
+
+@container replies (max-width: 450px) {
+  .qr-mode button { padding-inline: 10px; }
+  .qr-actions .sv-btn, .qr-line .qr-use { padding-inline: 10px; }
+  .qr-tools, .qr-start, .qr-fields { gap: 8px; }
+  .qr-blank { padding-inline: 8px; }
+  .qr-start { flex-direction: column; }
+  .qr-transfer .sv-btn { padding-inline: 6px; }
+  .qr-editor .sv-input { font-size: 16px; }
+  .qr-feedback.err { flex-basis: 100%; }
+  .qr-foot { flex-wrap: wrap; }
 }
-@media (max-width: 767px) {
-  .kd-qr-sticky-bar {
-    position: static;
-    bottom: auto;
-    box-shadow: none;
-  }
-}
-@media (max-width: 640px) {
-  .kd-qr-name-pair {
-    grid-template-columns: 1fr;
-  }
+@container replies (max-width: 340px) {
+  .qr-top > span, .qr-transfer .icon { display: none; }
+  .qr-mode { width: 100%; }
+  .qr-mode button { flex: 1; }
+  .qr-fields { grid-template-columns: minmax(0, 1fr); }
+  .qr-transfer .sv-btn { gap: 0; padding-inline: 5px; }
 }
 </style>

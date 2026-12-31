@@ -8,8 +8,6 @@
 
 /* 左栏 */
 .sv-sidebar { width: 268px; flex-shrink: 0; display: flex; flex-direction: column; background: var(--sv-surface); border-right: 1px solid var(--sv-line-strong); contain: layout style; transition: width var(--dur-normal) var(--ease-out); }
-/* 任务模式加宽:给「下达目标」输入区留出更多空间 */
-.sv-sidebar.wide { width: 320px; }
 
 /* 右侧 Agent 面板 */
 .sv-agent-panel { width: 0; flex-shrink: 0; display: flex; flex-direction: column; background: var(--sv-surface); border-left: 1px solid var(--sv-line-strong); overflow: hidden; contain: layout style; transition: width var(--dur-normal) var(--ease-out); }
@@ -56,7 +54,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: var(--space-2-5) var(--space-5);
+  padding: calc(var(--space-2-5) + var(--safe-top)) var(--space-5) var(--space-2-5);
   border-bottom: 1px solid var(--sv-line-strong);
   background: var(--sv-surface);
   position: relative;
@@ -373,7 +371,7 @@
 .sv-inputbar {
   border-top: 1px solid var(--sv-line-strong);
   background: var(--sv-surface);
-  padding: var(--space-2-5) var(--space-4) var(--space-3);
+  padding: var(--space-2-5) var(--space-4) calc(var(--space-3) + var(--safe-bottom));
 }
 .sv-inputbox { display: flex; gap: var(--space-2-5); align-items: flex-end; }
 .sv-inputbox textarea {

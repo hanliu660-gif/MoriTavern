@@ -15,7 +15,7 @@ use std::collections::HashMap;
 const COUNT_CACHE_CAP: usize = 8192;
 
 pub struct TokenService {
-    cache: HashMap<String, std::sync::Arc<tiktoken_rs::CoreBPE>>,
+    cache: HashMap<String, std::sync::Arc<mori_vocab::CoreBPE>>,
     /// 文本 token 计数缓存:(编码名, 文本哈希, 字节长度) → token 数
     count_cache: HashMap<(String, u64, usize), i64>,
 }
@@ -77,22 +77,13 @@ impl TokenService {
         }
     }
 
-    fn encoding(&mut self, model: &str) -> Option<std::sync::Arc<tiktoken_rs::CoreBPE>> {
+    fn encoding(&mut self, model: &str) -> Option<std::sync::Arc<mori_vocab::CoreBPE>> {
         let name = resolve_encoding_name(model);
         if let Some(bpe) = self.cache.get(name) {
             return Some(bpe.clone());
         }
-        // 用编码对应的直接构造器加载(tiktoken-rs 0.12:get_bpe_from_model 已废弃,
-        // 替代 API bpe_for_model 走 &'static 单例、下载失败会 panic,不符合降级语义,故不用)。
-        // BPE 词表首次加载需联网(tiktoken-rs 下载);失败不 panic,降级为估算计数。
-        // 失败结果不缓存(None 直接返回),下次调用仍会重试,避免永久降级。
-        let bpe = match name {
-            "o200k_base" => tiktoken_rs::o200k_base(),
-            "p50k_base" => tiktoken_rs::p50k_base(),
-            _ => tiktoken_rs::cl100k_base(),
-        }
-        .or_else(|_| tiktoken_rs::cl100k_base())
-        .ok()?;
+        // 仅在模型首次计数时展开本地词表。保留旧的 cl100k 回退和失败时估算的行为。
+        let bpe = mori_vocab::load(name).or_else(|| mori_vocab::load("cl100k_base"))?;
         let bpe = std::sync::Arc::new(bpe);
         self.cache.insert(name.to_string(), bpe.clone());
         Some(bpe)

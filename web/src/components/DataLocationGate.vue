@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 老用户升级后的**不可关闭**数据位置弹窗。
 //
-// 触发条件 = 后端 pending(无指针/指针根不可用)且教程没有打开:
+// 触发条件 = 应用托管且有可选盘符，后端仍要求选择，且教程没有打开:
 //   - 新用户首次启动:教程第二步负责选择,本组件让位(store.onboardingOpen);
 //   - 老用户(教程已完成)升级后:本组件强制选择;
 //   - 用户在教程里跳过:教程关闭后本组件接管。
@@ -19,9 +19,12 @@ const error = ref('');
 const saved = ref(false);
 
 const visible = computed(
-  () => !!status.value?.pending && !store.onboardingOpen,
+  () => !!status.value?.pending
+    && status.value.managed
+    && status.value.platform !== 'android'
+    && status.value.drives.length > 0
+    && !store.onboardingOpen,
 );
-const isAndroid = computed(() => status.value?.platform === 'android');
 
 async function load(): Promise<void> {
   try {
@@ -34,12 +37,11 @@ async function load(): Promise<void> {
 onMounted(load);
 
 async function choose(target: string): Promise<void> {
-  if (busy.value || saved.value) return;
+  if (!visible.value || busy.value || saved.value || !status.value?.drives.some(d => d.letter === target)) return;
   busy.value = true;
   error.value = '';
   try {
-    // Android 传绝对路径根,桌面传盘符:以是否以 / 开头区分(桌面盘符恒为单字母)
-    await api.selectDataLocation(target.startsWith('/') ? { root: target } : target);
+    await api.selectDataLocation(target);
     saved.value = true;
     const restarted = await restartApp();
     if (!restarted) {
@@ -67,15 +69,8 @@ async function choose(target: string): Promise<void> {
       </div>
       <div class="sv-modal-body">
         <p class="sv-note">
-          <template v-if="isAndroid">
-            MoriTavern 需要先确定数据保存位置才能继续使用。Android 默认使用公共「下载」目录下的
-            <code>MoriTavern-Data</code>（卸载应用后数据仍保留），内含系统数据、产物、任务记录、
-            综合导入文件四个子目录。
-          </template>
-          <template v-else>
-            MoriTavern 需要先确定数据保存的盘符才能继续使用。选择后会在该盘创建
-            <code>MoriTavern-Data</code>，内含系统数据、产物、任务记录、综合导入文件四个子目录。
-          </template>
+          选择资料所在的盘符。MoriTavern 将在该盘创建
+          <code>MoriTavern-Data</code>，存放资料库、生成图片和导入文件。
         </p>
         <p v-if="status?.error" class="sv-feedback err">{{ status.error }}</p>
         <p v-if="status?.legacy_data" class="sv-note">
@@ -86,7 +81,6 @@ async function choose(target: string): Promise<void> {
           :busy="busy"
           :disabled="saved"
           @choose="choose"
-          @refresh="load"
         />
         <p v-if="error" class="sv-feedback err">{{ error }}</p>
         <p v-if="saved && !error" class="sv-feedback ok">数据位置已保存，正在重启…</p>

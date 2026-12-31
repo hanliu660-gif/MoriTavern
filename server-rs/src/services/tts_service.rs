@@ -436,17 +436,153 @@ impl TtsService {
     }
 
     pub fn clear_cache(&self) -> usize {
-        let Ok(rd) = fs::read_dir(&self.cache_dir) else {
-            return 0;
-        };
-        let mut removed = 0usize;
-        for entry in rd.flatten() {
-            if entry.path().is_file() && fs::remove_file(entry.path()).is_ok() {
-                removed += 1;
-            }
-        }
-        removed
+        self.inventory(false)
+            .map(|files| remove_entries(files).0)
+            .unwrap_or_default()
     }
+
+    fn inventory(&self, expired_only: bool) -> std::io::Result<Vec<CacheEntry>> {
+        inventory(&self.cache_dir, &self.config, expired_only)
+    }
+
+    pub fn expired_preview(&self) -> std::io::Result<CachePreview> {
+        self.inventory(true).map(|files| preview(&files))
+    }
+
+    // 只操作本次复核的文件集合，不接受客户端提供的路径或文件名。
+    pub fn clear_expired(&self, expected: &str) -> std::io::Result<(usize, u64)> {
+        let files = self.inventory(true)?;
+        if files.is_empty() || preview(&files).preview != expected {
+            return Err(std::io::Error::other("缓存已变化，请刷新后重试"));
+        }
+        Ok(remove_entries(files))
+    }
+}
+
+#[derive(Serialize, Default)]
+pub struct CachePreview {
+    pub count: usize,
+    pub bytes: u64,
+    pub preview: String,
+}
+
+struct CacheEntry {
+    path: PathBuf,
+    bytes: u64,
+    modified: std::time::SystemTime,
+}
+
+// 只认合成器生成的十六进制小写文件名与实际音频格式，排除临时文件、软链接、
+// 截断文件和用户作为音色样本绑定的文件。兼容播放的其他格式不参与清理。
+pub fn is_generated_cache(name: &str) -> bool {
+    is_valid_cache_filename(name)
+        && !name.ends_with(".ogg")
+        && !name.bytes().any(|b| b.is_ascii_uppercase())
+}
+
+fn is_link(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        meta.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    meta.is_symlink()
+}
+
+fn inventory(dir: &Path, cfg: &TtsConfig, expired_only: bool) -> std::io::Result<Vec<CacheEntry>> {
+    let info = match dir.symlink_metadata() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        result => result?,
+    };
+    if !info.is_dir() || is_link(&info) {
+        return Err(std::io::Error::other("缓存目录无效"));
+    }
+    let now = std::time::SystemTime::now();
+    let mut files = Vec::new();
+    for item in fs::read_dir(dir)? {
+        let entry = item?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if !is_generated_cache(name)
+            || cfg.character_voices.iter().any(|b| {
+                b.ref_audio_path
+                    .rsplit(['/', '\\'])
+                    .next()
+                    .is_some_and(|n| n.eq_ignore_ascii_case(name))
+            })
+        {
+            continue;
+        }
+        let meta = entry.metadata()?;
+        if !meta.is_file() || is_link(&meta) || meta.len() < 64 {
+            continue;
+        }
+        let modified = meta.modified()?;
+        if expired_only
+            && now.duration_since(modified).unwrap_or_default() < Duration::from_secs(7 * 86400)
+        {
+            continue;
+        }
+        files.push(CacheEntry {
+            path: entry.path(),
+            bytes: meta.len(),
+            modified,
+        });
+    }
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(files)
+}
+
+fn preview(files: &[CacheEntry]) -> CachePreview {
+    let mut hash = Sha256::new();
+    let mut bytes = 0;
+    for file in files {
+        hash.update(file.path.file_name().unwrap_or_default().as_encoded_bytes());
+        hash.update(file.bytes.to_le_bytes());
+        hash.update(
+            file.modified
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+                .to_le_bytes(),
+        );
+        bytes += file.bytes;
+    }
+    CachePreview {
+        count: files.len(),
+        bytes,
+        preview: format!("{:x}", hash.finalize()),
+    }
+}
+
+fn remove_entries(files: Vec<CacheEntry>) -> (usize, u64) {
+    let mut removed = 0;
+    let mut bytes = 0;
+    for file in files {
+        let Some(dir) = file.path.parent() else {
+            continue;
+        };
+        if !dir
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_dir() && !is_link(&m))
+        {
+            break;
+        }
+        let Ok(meta) = file.path.symlink_metadata() else {
+            continue;
+        };
+        if meta.is_file()
+            && !is_link(&meta)
+            && meta.len() == file.bytes
+            && meta.modified().ok() == Some(file.modified)
+            && fs::remove_file(file.path).is_ok()
+        {
+            removed += 1;
+            bytes += file.bytes;
+        }
+    }
+    (removed, bytes)
 }
 
 /// 校验缓存文件名白名单（仅允许 `<64位十六进制>.(mp3|wav|ogg)`，严防目录穿越）。
@@ -469,32 +605,14 @@ pub fn mime_for_cache_filename(name: &str) -> &'static str {
     }
 }
 
-fn prune_cache_if_needed(cache_dir: &Path) {
-    let Ok(rd) = fs::read_dir(cache_dir) else {
+fn prune_cache_if_needed(cache_dir: &Path, cfg: &TtsConfig) {
+    let Ok(mut files) = inventory(cache_dir, cfg, false) else {
         return;
     };
-    let mut files: Vec<(PathBuf, std::time::SystemTime)> = rd
-        .flatten()
-        .filter_map(|e| {
-            let p = e.path();
-            if !p.is_file() {
-                return None;
-            }
-            let mtime = e
-                .metadata()
-                .ok()
-                .and_then(|m| m.modified().ok())
-                .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
-            Some((p, mtime))
-        })
-        .collect();
-    if files.len() <= MAX_CACHE_FILES {
-        return;
-    }
-    files.sort_by_key(|(_, t)| *t);
-    let to_drop = files.len() - MAX_CACHE_FILES;
-    for (p, _) in files.into_iter().take(to_drop) {
-        let _ = fs::remove_file(p);
+    if files.len() > MAX_CACHE_FILES {
+        files.sort_by_key(|file| file.modified);
+        files.truncate(files.len() - MAX_CACHE_FILES);
+        remove_entries(files);
     }
 }
 
@@ -511,7 +629,16 @@ pub async fn synthesize_segment_to_cache(
     };
     let filename = format!("{key}.{ext}");
     let target = cache_dir.join(&filename);
-    if target.is_file() {
+    if cache_dir
+        .symlink_metadata()
+        .is_ok_and(|m| !m.is_dir() || is_link(&m))
+    {
+        return Err("缓存目录无效".into());
+    }
+    if target
+        .symlink_metadata()
+        .is_ok_and(|m| m.is_file() && !is_link(&m))
+    {
         return Ok((filename, true));
     }
 
@@ -618,10 +745,10 @@ pub async fn synthesize_segment_to_cache(
     }
 
     fs::create_dir_all(cache_dir).map_err(|e| format!("创建音频缓存目录失败: {e}"))?;
-    let tmp = target.with_extension("tmp");
+    let tmp = target.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
     fs::write(&tmp, &bytes).map_err(|e| format!("写入音频缓存失败: {e}"))?;
     fs::rename(&tmp, &target).map_err(|e| format!("提交音频缓存失败: {e}"))?;
-    prune_cache_if_needed(cache_dir);
+    prune_cache_if_needed(cache_dir, cfg);
 
     Ok((filename, false))
 }
@@ -684,5 +811,37 @@ mod tests {
         assert!(is_valid_cache_filename(&format!("{key}.mp3")));
         assert!(!is_valid_cache_filename("../secret.mp3"));
         assert!(!is_valid_cache_filename("abc.exe"));
+    }
+
+    #[test]
+    fn cleanup_and_eviction_leave_unmanaged_files_alone() {
+        let d = crate::utils::test_support::TempDataDir::new("tts-eviction");
+        let svc = TtsService::load(d.path());
+        let path = svc.cache_dir();
+        fs::create_dir_all(path).unwrap();
+        for file in ["note.txt", "recording.mp3", "sample.wav", "in-flight.tmp"] {
+            fs::write(path.join(file), b"keep").unwrap();
+        }
+        for i in 0..=MAX_CACHE_FILES {
+            fs::write(path.join(format!("{i:064x}.mp3")), [1; 80]).unwrap();
+        }
+        prune_cache_if_needed(path, &svc.config);
+        let removed = svc.clear_cache();
+        assert_eq!(removed, MAX_CACHE_FILES);
+        assert_eq!(fs::read_dir(path).unwrap().count(), 4);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cleanup_refuses_linked_cache_directory() {
+        let d = crate::utils::test_support::TempDataDir::new("tts-linked-cache");
+        let svc = TtsService::load(d.path());
+        let target = d.join("personal");
+        fs::create_dir_all(&target).unwrap();
+        let keep = target.join(format!("{:064x}.mp3", 1));
+        fs::write(&keep, [3; 80]).unwrap();
+        std::os::unix::fs::symlink(&target, svc.cache_dir()).unwrap();
+        assert_eq!(svc.clear_cache(), 0);
+        assert!(keep.exists());
     }
 }

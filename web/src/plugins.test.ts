@@ -29,7 +29,7 @@ const assistantCard = {
 
 describe('detectCardPluginsClient(前端兜底检测)', () => {
   it('酒馆助手卡:检出 1 个插件,5 项特性全命中', () => {
-    const plugins = detectCardPluginsClient(assistantCard as unknown as Record<string, unknown>);
+    const plugins = detectCardPluginsClient(assistantCard);
     expect(plugins).toHaveLength(1);
     const p = plugins[0];
     expect(p.id).toBe('sillytavern-assistant');
@@ -51,7 +51,7 @@ describe('detectCardPluginsClient(前端兜底检测)', () => {
         entries: [{ id: 0, comment: '[InitVar]', content: '好感度: 0' }],
       },
     };
-    const plugins = detectCardPluginsClient(flat as unknown as Record<string, unknown>);
+    const plugins = detectCardPluginsClient(flat);
     expect(plugins).toHaveLength(1);
     expect(plugins[0].features.find((f) => f.id === 'initvar')?.detected).toBe(true);
     expect(plugins[0].features.find((f) => f.id === 'ejs')?.detected).toBe(false);
@@ -64,7 +64,7 @@ describe('detectCardPluginsClient(前端兜底检测)', () => {
         character_book: { entries: [{ id: 0, comment: '地点', content: '图书馆安静。', constant: true }] },
       },
     };
-    expect(detectCardPluginsClient(plain as unknown as Record<string, unknown>)).toEqual([]);
+    expect(detectCardPluginsClient(plain)).toEqual([]);
   });
 
   it('无 data_raw / 无 entries → 空', () => {

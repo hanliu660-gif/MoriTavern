@@ -10,6 +10,8 @@ use std::sync::{Arc, Mutex};
 /// 只读预构建的零密钥出站载荷（返回给前端隔离沙箱执行 CHAT_COMPLETION_PROMPT_READY + 虚拟 window.fetch 钩子）。
 #[derive(Debug, Clone, Serialize)]
 pub struct PreparedOutbound {
+    pub source_revision: String,
+    pub input_tokens: i64,
     pub model: String,
     pub chat_completion_source: String,
     pub preset_name: String,
@@ -89,7 +91,7 @@ impl AgentEngine {
         };
         let ctx_data = self
             .collect_context_inner(req, &session_id, &mut rctx, true, pending_user_message)
-            .await;
+            .await?;
         let recall_query_vec = self.recall_query_vector(req).await;
         let _ = self.finalize_messages_inner(
             req,
@@ -98,7 +100,7 @@ impl AgentEngine {
             &mut rctx,
             recall_query_vec.as_deref(),
             true,
-        );
+        )?;
 
         let (_, resolved_model) = self
             .resolve_connector(req.params.connection_id.as_deref())
@@ -118,6 +120,8 @@ impl AgentEngine {
         // 若 ST 预设自身携带采样参数且调用方使用默认设置，保持一致透传（前端与插件仍可进一步改写）
         let _ = Value::Null;
         Ok(PreparedOutbound {
+            source_revision: ctx_data.source_revision,
+            input_tokens: rctx.total_usage.context_tokens,
             model: resolved_model,
             chat_completion_source: "custom".to_string(),
             preset_name,

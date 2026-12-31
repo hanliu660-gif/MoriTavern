@@ -59,7 +59,7 @@ describe('useFeedback 全局非阻塞 Toast/确认/输入状态机', () => {
 
   it('P1-3:生产源码零残留原生阻塞 window.alert / window.confirm（useFeedback 回退与 sandbox 除外）', () => {
     const sources = import.meta.glob<string>(
-      ['../*.{ts,vue}', '../{api,components,composables,contracts,mvu,stores,theme,utils,visual}/**/*.{ts,vue}', '!**/*.test.ts'],
+      ['../*.{ts,vue}', '../{api,components,composables,mvu,stores,theme,utils,visual}/**/*.{ts,vue}', '!**/*.test.ts'],
       { query: '?raw', import: 'default', eager: true },
     );
     const entries = Object.entries(sources);

@@ -134,6 +134,8 @@ if(__kdState.mvu&&__kdIsPlain(__kdState.mvu.stat_data)&&Object.keys(__kdState.mv
   }
 }
 var __kdApi={iframe_events,tavern_events,eventOn,eventOnce,eventOff,eventRemoveListener,eventMakeFirst,eventMakeLast,eventEmit,eventEmitAndWait,eventClearEvent,eventClearListener,eventClearAll,getButtonEvent,eventOnButton,getVariables,getVariable,getAllVariables,replaceVariables,updateVariablesWith,insertOrAssignVariables,insertVariables,deleteVariable,registerVariableSchema,registerMvuSchema,getChatMessages,setChatMessages,setChatMessage,createChatMessages,deleteChatMessages,updateChatMessagesWith,getLastMessageId,getCurrentMessageId,initializeGlobal,waitGlobalInitialized,errorCatched,getTavernHelperVersion,getFrontendVersion,getTavernVersion,getIframeName,getMessageId,reloadIframe,isInstalledExtension,getTavernHelperExtensionId,getExtensionType,substitudeMacros,substituteMacros,triggerSlash,triggerSlashWithResult};
+// 可见面板通过运行态快照绑定独立脚本，后台沙箱则已有分段作用域实现。
+__kdApi.getScriptId=typeof globalThis.getScriptId==='function'?globalThis.getScriptId:function(){return __kdState.scriptId||'kedai-script';};
 var __kdUnifiedTh=Object.assign({},__kdPrevTh,__kdEcoExports,__kdApi,{builtin:__kdBuiltin});
 var __kdExports=Object.assign({},__kdEcoExports,__kdApi,{Mvu:Mvu,TavernHelper:__kdUnifiedTh});
 var __kdExpKeys=Object.keys(__kdExports);

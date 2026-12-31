@@ -1,5 +1,6 @@
 // 会话 / 消息 API(含 history / clear / export / import)
 import { ApiError, apiErrorMessage, authorizedFetch, BASE, request, retryOnUnauthorized } from './client';
+import { rememberHistoryCount } from './historyCount';
 import {
   requireArrayField,
   requireNullableObjectField,
@@ -20,7 +21,7 @@ export async function listSessions(characterId: string): Promise<SessionInfo[]> 
   return requireArrayField<SessionInfo>(data, 'sessions', '会话列表');
 }
 
-/** 全部会话(联表角色名 + 消息数)——聊天记录面板 */
+/** 全部会话(联表角色名 + 消息数)——角色档案 */
 export async function listAllSessions(): Promise<SessionWithCharacter[]> {
   const data = await request<unknown>('/chat/sessions');
   return requireArrayField<SessionWithCharacter>(data, 'sessions', '会话列表');
@@ -38,11 +39,17 @@ export async function createSession(characterId: string, title?: string, greetin
   });
 }
 
-/** 会话内切换开场:清空会话消息后按 greetingIndex 重新播种开场 */
-export async function regreetSession(sessionId: string, greetingIndex: number): Promise<{ ok: boolean }> {
+interface RegreetGuard {
+  expected_character_id: string;
+  expected_message_count: number;
+  expected_last_message_id: number | null;
+}
+
+/** 原位更换空会话或未经修改的开场，服务端在写入前再次核实目标。 */
+export async function regreetSession(sessionId: string, greetingIndex: number, guard: RegreetGuard): Promise<{ ok: boolean }> {
   return request<{ ok: boolean }>(`/chat/sessions/${encodeURIComponent(sessionId)}/regreet`, {
     method: 'POST',
-    body: JSON.stringify({ greeting_index: greetingIndex }),
+    body: JSON.stringify({ greeting_index: greetingIndex, ...guard }),
   });
 }
 
@@ -73,9 +80,12 @@ export async function forkSession(
 }
 
 export async function fetchHistory(sessionId: string): Promise<ChatMessage[]> {
-  const data = await request<unknown>(`/chat/history?session_id=${encodeURIComponent(sessionId)}`);
+  // 展开值等于原文时允许省略。空字符串是有效的宏结果，渲染端只用 ?? 回退。
+  const data = await request<unknown>(`/chat/history?session_id=${encodeURIComponent(sessionId)}&compact=true`);
   // 形状闸门:历史消息直接驱动聊天渲染,undefined 会让窗口空白且无从提示
-  return requireArrayField<ChatMessage>(data, 'messages', '聊天历史');
+  const messages = requireArrayField<ChatMessage>(data, 'messages', '聊天历史');
+  rememberHistoryCount(messages, sessionId, data);
+  return messages;
 }
 
 /** 角色扮演 Agent 记录(只读):agent_sessions.state/plan/step_index + tool_calls。
@@ -140,6 +150,42 @@ export async function truncateMessages(
     method: 'POST',
     body: JSON.stringify({ anchor_id: anchorId }),
   });
+}
+
+export interface MvuTarget {
+  character_id: string;
+  message_id: number;
+  content: string;
+  swipe_id: number;
+}
+
+function postMvu<T>(sid: string, action: string, body: unknown, signal?: AbortSignal) {
+  return request<T>(`/chat/sessions/${encodeURIComponent(sid)}/mvu/${action}`, {
+    method: 'POST', body: JSON.stringify(body), signal,
+  });
+}
+
+export function previewMvuRetry(sid: string, input: MvuTarget & {
+  base: Record<string, unknown>;
+  model: string;
+}, signal?: AbortSignal) {
+  return postMvu<{ ok: boolean; stat_data: Record<string, unknown> }>(sid, 'retry-preview', input, signal);
+}
+
+export function applyManualMvu(sid: string, input: MvuTarget & {
+  operation: 'pin' | 'replay' | 'retry';
+  latest_id: number;
+  expected: Record<string, unknown> | null;
+  next?: MvuSnapshot;
+  live?: Record<string, unknown>;
+}) {
+  return postMvu<{ ok: boolean; mvu: MvuSnapshot & { snapshot?: boolean }; live: boolean }>(sid, 'apply', input);
+}
+
+export function compactMvu(sid: string, input: {
+  character_id: string; latest_id: number; keep: number; apply: boolean;
+}, signal?: AbortSignal) {
+  return postMvu<{ ok: boolean; count: number; bytes: number }>(sid, 'compact', input, signal);
 }
 
 /** 保存消息 mvu 变量快照到 extra.mvu */

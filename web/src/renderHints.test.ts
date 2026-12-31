@@ -4,7 +4,7 @@
 // 旧实现只在「HTML 未开」时提示,该状态没有任何线索 → 用户以为卡坏了。
 import { describe, expect, it } from 'vitest';
 import {
-  hasRenderableScripts,
+  hasRenderableScripts, hasCardMarkup, hasCardScript,
   shouldShowJsAuthHint,
   shouldShowRenderHint,
   type RenderHintState,
@@ -23,6 +23,13 @@ function state(overrides: Partial<RenderHintState> = {}): RenderHintState {
 }
 
 describe('hasRenderableScripts', () => {
+  it('一般 HTML 可直接显示，代码示例不能单独触发授权', () => {
+    expect(hasCardMarkup('<p>旅途<br>继续</p>')).toBe(true);
+    expect(hasCardMarkup('示例：`<div>标题</div>`')).toBe(false);
+    expect(hasCardScript('<details>航线</details> 示例：`<script>void 0</script>`')).toBe(false);
+    expect(hasCardScript('<div onclick="void 0">点灯</div>')).toBe(true);
+  });
+
   it('有启用且带非空替换体的脚本 → true', () => {
     expect(hasRenderableScripts([{ enabled: true, replace_string: '<div>x</div>' }])).toBe(true);
   });
@@ -34,7 +41,8 @@ describe('hasRenderableScripts', () => {
   });
 
   it('enabled 缺省视为启用(兼容精简形态)', () => {
-    expect(hasRenderableScripts([{ replace_string: 'x' }])).toBe(true);
+    expect(hasRenderableScripts([{ replace_string: '<div>x</div>' }])).toBe(true);
+    expect(hasRenderableScripts([{ replace_string: 'x' }])).toBe(false);
   });
 });
 

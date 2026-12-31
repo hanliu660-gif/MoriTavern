@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import { useDraftExit } from '../composables/useDraftExit';
 // 脚本与正则 · 页签 1「正则」：
 // 一屏聚合展示当前对话的三层正则（全局 / 当前 ST 预设 / 当前角色卡），
 // 支持按来源筛选、仅看已激活、关键词搜索、一键开关与内联编辑全局正则，以及直导 ST 正则 JSON。
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useAppStore } from '../store';
 import { isAndroid } from '../platform';
@@ -26,6 +27,7 @@ const { regexScripts, presetRegexScripts, currentCharacter } = storeToRefs(store
 
 const scopeFilter = ref<ScopeFilter>('all');
 const onlyActive = ref(false);
+const duplicatesOnly = ref(false);
 const query = ref('');
 const busy = ref(false);
 const expandedKey = ref<string | null>(null);
@@ -33,6 +35,8 @@ const feedback = ref<{ kind: 'ok' | 'err'; text: string } | null>(null);
 const importInput = ref<HTMLInputElement | null>(null);
 
 const editingGlobalId = ref<string | null>(null);
+// 空匹配式会被服务端过滤。新规则先留在当前窗口，明确保存后才写入全局列表。
+const pendingRule = ref<api.RegexScript | null>(null);
 const draft = ref({
   script_name: '',
   find_regex: '',
@@ -58,7 +62,7 @@ const allRows = computed<DisplayRegexRow[]>(() => {
   for (let i = 0; i < regexScripts.value.length; i++) {
     const script = regexScripts.value[i];
     out.push({
-      key: `global:${script.id || i}`,
+      key: `global:${i}:${script.id}`,
       scope: 'global',
       scopeLabel: '全局',
       script,
@@ -68,7 +72,7 @@ const allRows = computed<DisplayRegexRow[]>(() => {
   for (let i = 0; i < presetRegexScripts.value.length; i++) {
     const script = presetRegexScripts.value[i];
     out.push({
-      key: `preset:${script.id || i}`,
+      key: `preset:${i}:${script.id}`,
       scope: 'preset',
       scopeLabel: '预设',
       script,
@@ -78,7 +82,7 @@ const allRows = computed<DisplayRegexRow[]>(() => {
   for (let i = 0; i < charRegexList.value.length; i++) {
     const script = charRegexList.value[i];
     out.push({
-      key: `character:${script.id || i}`,
+      key: `character:${i}:${script.id}`,
       scope: 'character',
       scopeLabel: '角色卡',
       script,
@@ -96,9 +100,35 @@ const counts = computed(() => ({
   character: charRegexList.value.length,
 }));
 
+function normalizedName(script: api.RegexScript): string {
+  return (script.script_name.trim() || '未命名正则').toLowerCase();
+}
+
+const duplicateNames = computed(() => {
+  const names = new Set<string>();
+  const repeated = new Set<string>();
+  for (const row of allRows.value) {
+    const name = normalizedName(row.script);
+    if (names.has(name)) repeated.add(name);
+    names.add(name);
+  }
+  return repeated;
+});
+watch(duplicateNames, names => { if (!names.size) duplicatesOnly.value = false; });
+
+function compareDuplicates(): void {
+  duplicatesOnly.value = !duplicatesOnly.value;
+  if (duplicatesOnly.value) {
+    onlyActive.value = false;
+    scopeFilter.value = 'all';
+    query.value = '';
+  }
+}
+
 const visibleRows = computed<DisplayRegexRow[]>(() => {
   const kw = query.value.trim().toLowerCase();
   const matched = allRows.value.filter((row) => {
+    if (duplicatesOnly.value && !duplicateNames.value.has(normalizedName(row.script))) return false;
     if (scopeFilter.value !== 'all' && row.scope !== scopeFilter.value) return false;
     if (onlyActive.value && !row.script.enabled) return false;
     if (!kw) return true;
@@ -115,7 +145,12 @@ const visibleRows = computed<DisplayRegexRow[]>(() => {
     if (row.script.enabled) enabled.push(row);
     else disabled.push(row);
   }
-  return [...enabled, ...disabled];
+  const rows = [...enabled, ...disabled];
+  const pending = pendingRule.value;
+  if (pending) rows.unshift({
+    key: `global:${pending.id}`, scope: 'global', scopeLabel: '未保存', script: pending, editable: true,
+  });
+  return rows;
 });
 
 function modeLabel(s: api.RegexScript): string {
@@ -124,14 +159,22 @@ function modeLabel(s: api.RegexScript): string {
   return '显示与发送';
 }
 
-async function toggleGlobal(script: api.RegexScript): Promise<void> {
+async function toggleGlobal(row: DisplayRegexRow): Promise<void> {
   if (busy.value) return;
+  const script = row.script;
   busy.value = true;
   try {
-    const next = regexScripts.value.map((r) =>
-      r.id === script.id ? { ...r, enabled: !r.enabled } : r,
-    );
+    const index = regexScripts.value.indexOf(script);
+    if (index < 0) return;
+    const enabled = !script.enabled;
+    const next = regexScripts.value.map((r, i) => i === index ? { ...r, enabled } : r);
     await store.saveRegexScripts(next);
+    if (regexScripts.value[index]?.enabled !== enabled) throw new Error('服务未确认规则状态。');
+    if (expandedKey.value === row.key && savedDraft.value) {
+      draft.value.enabled = enabled;
+      savedDraft.value = JSON.stringify({ ...JSON.parse(savedDraft.value), enabled });
+    }
+    flash('ok', `已${enabled ? '启用' : '停用'}全局正则「${script.script_name || '未命名正则'}」`);
   } catch (err) {
     flash('err', `切换失败：${(err as Error).message}`);
   } finally {
@@ -139,7 +182,16 @@ async function toggleGlobal(script: api.RegexScript): Promise<void> {
   }
 }
 
+const savedDraft = ref('');
+const dirty = computed(() => editingGlobalId.value !== null && JSON.stringify(draft.value) !== savedDraft.value);
+defineExpose({ dirty, busy });
+const exitRow = useDraftExit('正则', () => busy.value, () => dirty.value);
+
 function toggleExpand(row: DisplayRegexRow): void {
+  void exitRow(() => expand(row));
+}
+function expand(row: DisplayRegexRow): void {
+  pendingRule.value = null;
   if (expandedKey.value === row.key) {
     expandedKey.value = null;
     if (row.editable) editingGlobalId.value = null;
@@ -156,12 +208,13 @@ function toggleExpand(row: DisplayRegexRow): void {
       prompt_only: Boolean(row.script.prompt_only),
       enabled: Boolean(row.script.enabled),
     };
+    savedDraft.value = JSON.stringify(draft.value);
   } else {
     editingGlobalId.value = null;
   }
 }
 
-async function saveEditedGlobal(id: string): Promise<void> {
+async function saveEditedGlobal(script: api.RegexScript): Promise<void> {
   if (busy.value) return;
   if (!draft.value.find_regex.trim()) {
     flash('err', '查找正则不能为空');
@@ -169,8 +222,11 @@ async function saveEditedGlobal(id: string): Promise<void> {
   }
   busy.value = true;
   try {
-    const next = regexScripts.value.map((r) =>
-      r.id === id
+    const list = pendingRule.value ? [pendingRule.value, ...regexScripts.value] : regexScripts.value;
+    const index = list.indexOf(script);
+    if (index < 0) throw new Error('该规则已变化，请重新选择。');
+    const next = list.map((r, i) =>
+      i === index
         ? {
             ...r,
             script_name: draft.value.script_name.trim() || '未命名正则',
@@ -182,8 +238,16 @@ async function saveEditedGlobal(id: string): Promise<void> {
           }
         : r,
     );
+    const submitted = JSON.stringify(draft.value);
     await store.saveRegexScripts(next);
-    flash('ok', '全局正则已保存并立即生效');
+    if (regexScripts.value[index]?.id !== script.id || regexScripts.value[index]?.find_regex !== next[index].find_regex) {
+      flash('err', '规则未写入，请检查匹配式后重试。');
+      return;
+    }
+    pendingRule.value = null;
+    savedDraft.value = submitted;
+    expandedKey.value = `global:${index}:${script.id}`;
+    flash('ok', next[index].enabled ? '已保存并启用全局正则' : '已保存，当前停用。可用开关启用。');
   } catch (err) {
     flash('err', `保存失败：${(err as Error).message}`);
   } finally {
@@ -191,39 +255,20 @@ async function saveEditedGlobal(id: string): Promise<void> {
   }
 }
 
-async function createGlobalRegex(): Promise<void> {
-  if (busy.value) return;
-  busy.value = true;
-  try {
-    const id = crypto?.randomUUID?.() ?? `rx-${Date.now()}`;
-    const created: api.RegexScript = {
-      id,
-      script_name: '新建全局正则',
-      find_regex: '',
-      replace_string: '',
-      markdown_only: true,
-      prompt_only: false,
-      enabled: false,
-    };
-    await store.saveRegexScripts([created, ...regexScripts.value]);
-    scopeFilter.value = 'all';
-    onlyActive.value = false;
-    expandedKey.value = `global:${id}`;
-    editingGlobalId.value = id;
-    draft.value = {
-      script_name: created.script_name,
-      find_regex: '',
-      replace_string: '',
-      markdown_only: true,
-      prompt_only: false,
-      enabled: false,
-    };
-    flash('ok', '已新增全局正则（请填写匹配式后保存启用）');
-  } catch (err) {
-    flash('err', `新增失败：${(err as Error).message}`);
-  } finally {
-    busy.value = false;
-  }
+function createGlobalRegex(): void {
+  const id = crypto?.randomUUID?.() ?? `rx-${Date.now()}`;
+  draft.value = {
+    script_name: '新建全局正则', find_regex: '', replace_string: '',
+    markdown_only: true, prompt_only: false, enabled: false,
+  };
+  pendingRule.value = { id, ...draft.value };
+  savedDraft.value = JSON.stringify(draft.value);
+  scopeFilter.value = 'all';
+  onlyActive.value = false;
+  query.value = '';
+  expandedKey.value = `global:${id}`;
+  editingGlobalId.value = id;
+  feedback.value = null;
 }
 
 async function copyToGlobal(script: api.RegexScript): Promise<void> {
@@ -245,7 +290,8 @@ async function copyToGlobal(script: api.RegexScript): Promise<void> {
   }
 }
 
-async function deleteGlobal(script: api.RegexScript): Promise<void> {
+async function deleteGlobal(row: DisplayRegexRow): Promise<void> {
+  const { script } = row;
   if (busy.value) return;
   const ok = await askConfirm({
     title: '删除全局正则',
@@ -256,9 +302,10 @@ async function deleteGlobal(script: api.RegexScript): Promise<void> {
   if (!ok) return;
   busy.value = true;
   try {
-    const next = regexScripts.value.filter((r) => r.id !== script.id);
+    if (!regexScripts.value.includes(script)) throw new Error('该规则已变化，请重新选择。');
+    const next = regexScripts.value.filter(r => r !== script);
     await store.saveRegexScripts(next);
-    if (editingGlobalId.value === script.id) {
+    if (editingGlobalId.value !== null) {
       editingGlobalId.value = null;
       expandedKey.value = null;
     }
@@ -325,8 +372,13 @@ async function onImportPicked(e: Event): Promise<void> {
       flash('ok', `识别到 ${items.length} 条正则，均已存在于全局库中`);
       return;
     }
-    await store.saveRegexScripts([...regexScripts.value, ...added]);
-    flash('ok', `已导入 ${added.length} 条全局正则并立即生效`);
+    const before = regexScripts.value.length;
+    const saved = await store.saveRegexScripts([...regexScripts.value, ...added]);
+    const imported = regexScripts.value.slice(before);
+    const enabled = imported.filter(s => s.enabled).length;
+    const skipped = items.length - imported.length;
+    const failedAll = !imported.length && saved.skipped > 0;
+    flash(failedAll ? 'err' : 'ok', `已新增 ${imported.length} 条全局正则，启用 ${enabled} 条，跳过 ${skipped} 条重复或无效规则。`);
   } catch (err) {
     flash('err', `导入失败：${(err as Error).message}`);
   } finally {
@@ -374,7 +426,7 @@ async function onImportPicked(e: Event): Promise<void> {
         </button>
       </div>
       <div class="rx-actions">
-        <button type="button" class="sv-btn ghost sv-btn-sm" :disabled="busy" @click="createGlobalRegex">
+        <button type="button" class="sv-btn ghost sv-btn-sm" :disabled="busy" @click="exitRow(createGlobalRegex)">
           ＋ 新建正则
         </button>
         <button type="button" class="sv-btn ghost sv-btn-sm" :disabled="busy" @click="importInput?.click()">
@@ -384,7 +436,7 @@ async function onImportPicked(e: Event): Promise<void> {
           v-if="scopeFilter === 'global' && counts.global > 0"
           type="button"
           class="sv-btn danger sv-btn-sm"
-          :disabled="busy"
+          :disabled="busy || dirty || !!pendingRule"
           @click="clearAllGlobal"
         >
           清空全局
@@ -399,15 +451,27 @@ async function onImportPicked(e: Event): Promise<void> {
       </div>
     </div>
 
+    <div class="rx-context" role="status">
+      <span v-if="store.presetRegexStatus === 'loading'">正在读取当前角色的预设正则…</span>
+      <template v-else-if="store.presetRegexStatus === 'error'">
+        <span>预设正则刷新失败。旧预设的规则已停用，全局和角色卡规则不受影响。</span>
+        <button type="button" class="sv-btn ghost sv-btn-sm" @click="store.loadPresetRegexScripts(store.currentCharacterId)">重新读取预设正则</button>
+      </template>
+      <span v-else>全局规则用于所有角色。预设规则跟随{{ store.presetRegexName ? '「' + store.presetRegexName + '」' : '当前预设' }}，角色卡规则只用于当前角色。</span>
+    </div>
     <!-- 搜索与仅看已激活 -->
     <div class="rx-filter-row">
       <input
         v-model="query"
         type="search"
         class="sv-input"
-        placeholder="搜索正则名称或匹配式…"
+        placeholder="搜索正则名称或匹配式…" aria-label="搜索正则名称或匹配式"
         spellcheck="false"
       />
+      <button
+        v-if="duplicateNames.size" type="button" class="sv-btn ghost sv-btn-sm"
+        data-duplicate-rules :aria-pressed="duplicatesOnly" @click="compareDuplicates"
+      >{{ duplicatesOnly ? '显示全部规则' : '仅看同名（' + duplicateNames.size + ' 组）' }}</button>
       <label class="rx-only-active">
         <input v-model="onlyActive" type="checkbox" />
         仅看已激活（{{ counts.active }}）
@@ -436,9 +500,10 @@ async function onImportPicked(e: Event): Promise<void> {
             class="rx-switch"
             :class="{ 'is-on': row.script.enabled }"
             :aria-pressed="row.script.enabled"
-            :disabled="busy"
+            :disabled="busy || row.script.id === pendingRule?.id"
             :title="row.script.enabled ? '点击停用' : '点击启用'"
-            @click="toggleGlobal(row.script)"
+            :aria-label="(row.script.enabled ? '停用' : '启用') + '全局正则「' + (row.script.script_name || '未命名') + '」'"
+            @click="toggleGlobal(row)"
           >
             <span class="rx-switch-thumb" />
           </button>
@@ -447,6 +512,12 @@ async function onImportPicked(e: Event): Promise<void> {
           </span>
         </div>
 
+        <div v-if="duplicateNames.has(normalizedName(row.script))" class="rx-compare">
+          <span>同名规则</span>
+          <code>{{ row.script.find_regex }}</code>
+          <span>替换为</span>
+          <code>{{ row.script.replace_string || '删除匹配内容' }}</code>
+        </div>
         <div class="rx-row-sub">
           <div class="rx-badges">
             <span class="sv-tag">{{ row.scopeLabel }}</span>
@@ -461,11 +532,11 @@ async function onImportPicked(e: Event): Promise<void> {
               {{ expandedKey === row.key ? '收起' : row.editable ? '编辑' : '查看' }}
             </button>
             <button
-              v-if="row.editable"
+              v-if="row.editable && row.script.id !== pendingRule?.id"
               type="button"
               class="sv-btn danger sv-btn-sm"
-              :disabled="busy"
-              @click="deleteGlobal(row.script)"
+              :disabled="busy || (dirty && expandedKey !== row.key)"
+              @click="deleteGlobal(row)"
             >
               删
             </button>
@@ -493,7 +564,7 @@ async function onImportPicked(e: Event): Promise<void> {
               <label class="rx-flag"><input v-model="draft.prompt_only" type="checkbox" /> 仅发给 AI 提示词</label>
             </div>
             <div class="sv-btn-row">
-              <button type="button" class="sv-btn primary sv-btn-sm" :disabled="busy" @click="saveEditedGlobal(row.script.id)">
+              <button type="button" class="sv-btn primary sv-btn-sm" :disabled="busy" @click="saveEditedGlobal(row.script)">
                 保存正则
               </button>
             </div>
@@ -509,10 +580,10 @@ async function onImportPicked(e: Event): Promise<void> {
             </div>
             <div class="rx-readonly-foot">
               <span class="sv-note" style="margin: 0">
-                随当前{{ row.scopeLabel }}自动生效（执行顺序：全局 → 预设 → 角色卡）。
+                规则来自当前{{ row.scopeLabel }}。复制到全局会保留来源规则，启用的副本可能重复处理内容。
               </span>
               <button type="button" class="sv-btn ghost sv-btn-sm" :disabled="busy" @click="copyToGlobal(row.script)">
-                复制到全局覆写
+                复制到全局库
               </button>
             </div>
           </template>
@@ -523,6 +594,9 @@ async function onImportPicked(e: Event): Promise<void> {
 </template>
 
 <style scoped>
+.rx-context { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; color: var(--sv-ink-dim); font-size: var(--text-xs); line-height: 1.65; }
+.rx-compare { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2); line-height: 1.6; font-size: var(--text-xs); color: var(--sv-ink-dim); }
+.rx-compare code { font-family: var(--font-mono, monospace); color: var(--sv-ink); min-width: 0; max-height: 5rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .rx-wrap {
   display: flex;
   flex-direction: column;

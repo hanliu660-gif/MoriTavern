@@ -10,6 +10,7 @@ import { splitSlashPipeline, stripLeadingNamedArgs } from './resourceFrameUtils'
 import { showToast } from './useFeedback';
 
 export interface TavernSlashBridgeOptions {
+  isCurrent?: () => boolean;
   getSessionId?: () => string | null;
   getMessages?: () => Array<{ id?: string | number; role: string; content: string }>;
   getGreetings?: () => string[];
@@ -20,6 +21,7 @@ export interface TavernSlashBridgeOptions {
   onSwitchGreeting?: (index: number) => void | Promise<void>;
   onContinue?: () => void | Promise<void>;
   onEmitEvent?: (name: string, args: unknown[]) => void;
+  beginVariableUpdate?: () => (vars: Pick<SlashExecResult, 'session_vars' | 'global_vars' | 'variables_changed'>) => void;
   onVariablesChanged?: (payload: {
     session_vars?: Record<string, unknown>;
     global_vars?: Record<string, unknown>;
@@ -31,9 +33,12 @@ export interface TavernSlashBridgeOptions {
 const BACKEND_STSCRIPT_CMDS = new Set([
   'setvar', 'getvar', 'addvar', 'incvar', 'decvar', 'flushvar',
   'setglobalvar', 'getglobalvar', 'addglobalvar', 'incglobalvar', 'decglobalvar', 'flushglobalvar',
-  'let', 'var', 'if', 'while', 'times', 'for', 'return', 'break',
-  'calc', 'add', 'sub', 'mul', 'div', 'mod', 'max', 'min', 'round',
-  'len', 'trim', 'split', 'join', 're', 'replace', 'slice', 'test', 'fuzzy',
+  'let', 'var', 'if', 'while', 'times', 'break', 'len', 'trim',
+]);
+
+const HOST_CMDS = new Set([
+  'send', 'sendas', 'setinput', 'trigger', 'gen', 'generate', 'continue', 'swipes-go', 'setswipe',
+  'swipe', 'swipes', 'pass', 'delay', 'echo', 'event-emit',
 ]);
 
 const AUDIO_CMDS = new Set([
@@ -41,7 +46,7 @@ const AUDIO_CMDS = new Set([
 ]);
 
 function hasControlFlowBlock(cmd: string): boolean {
-  return /\{\|[\s\S]*\|\}/.test(cmd) || /(?:^|\|\s*)\/(?:if|while|times|for)\b/i.test(cmd);
+  return /(?:^|\|\s*)\/(?:if|while|times)(?:\s|$)/i.test(cmd);
 }
 
 function parseNamedArg(raw: string, key: string): string | null {
@@ -117,53 +122,63 @@ export async function executeTavernSlash(
   opts: TavernSlashBridgeOptions = {},
   initialPipe = '',
 ): Promise<SlashExecResult> {
+  try {
+    return await runTavernSlash(command, opts, initialPipe);
+  } catch (error) {
+    return { ok: false, pipe: '', outputs: [], error: error instanceof Error && error.message ? error.message : '执行指令失败，请重试。' };
+  }
+}
+
+async function runTavernSlash(
+  command: string,
+  opts: TavernSlashBridgeOptions,
+  initialPipe: string,
+): Promise<SlashExecResult> {
   const trimmed = String(command ?? '').trim();
   if (!trimmed) {
     return { ok: false, pipe: '', outputs: [], error: 'MoriTavern 未实现该指令:(空)' };
   }
 
-  const remoteExec = opts.executeRemoteSlash ?? executeSessionSlash;
+  const owner = opts.getSessionId?.();
+  const current = () => opts.getSessionId?.() === owner && (opts.isCurrent?.() ?? true);
+  const cancelled = { ok: false, pipe: '', outputs: [], error: '会话已切换，指令已取消' };
+  if (!current()) return cancelled;
+  const requireSession = (): string => {
+    if (!owner) {
+      const message = '这条指令需要会话。请先为当前角色选择或新建会话，再重试。';
+      showToast(message, 'error');
+      throw new Error(message);
+    }
+    return owner;
+  };
+  const remoteExec = async (script: string, pipe: string): Promise<SlashExecResult> => {
+    const request = opts.executeRemoteSlash ?? executeSessionSlash;
+    const apply = opts.beginVariableUpdate?.();
+    const result = await request(requireSession(), script, pipe);
+    if (!current()) throw new Error(cancelled.error);
+    if (result?.ok !== true || typeof result.pipe !== 'string' || !Array.isArray(result.outputs)) {
+      throw new Error(result?.error || '指令执行未获确认，已停止后续操作。');
+    }
+    const values = { session_vars: result.session_vars, global_vars: result.global_vars };
+    if (result.variables_changed) (apply ?? opts.onVariablesChanged)?.(values);
+    else if (result.variables_changed === false) apply?.({ ...values, variables_changed: false });
+    return result;
+  };
   const emitEvent = (name: string, args: unknown[]): void => {
     if (!name) return;
     if (opts.onEmitEvent) opts.onEmitEvent(name, args);
     else broadcastCardEvent(name, ...args);
   };
 
-  // 含大括号闭包或控制流的复合 STscript 直接委托后端会话求值
+  // 控制流连同闭包一次提交，避免把条件分支里的指令当成独立宿主动作。
   if (hasControlFlowBlock(trimmed)) {
-    const sid = opts.getSessionId?.() ?? null;
-    if (!sid) {
-      return { ok: true, pipe: initialPipe, outputs: [] };
+    const res = await remoteExec(trimmed, initialPipe);
+    for (const ev of res.events ?? []) {
+      if (!current()) return cancelled;
+      emitEvent(ev.name, Array.isArray(ev.args) ? ev.args : []);
     }
-    try {
-      const res = await remoteExec(sid, trimmed, initialPipe);
-      if (Array.isArray(res.events)) {
-        for (const ev of res.events) emitEvent(ev.name, Array.isArray(ev.args) ? ev.args : []);
-      }
-      if (res.variables_changed) {
-        opts.onVariablesChanged?.({
-          session_vars: res.session_vars,
-          global_vars: res.global_vars,
-        });
-      }
-      return {
-        ok: res.ok !== false,
-        pipe: String(res.pipe ?? ''),
-        outputs: Array.isArray(res.outputs) ? res.outputs : [],
-        events: res.events,
-        variables_changed: res.variables_changed,
-        session_vars: res.session_vars,
-        global_vars: res.global_vars,
-        error: res.error,
-      };
-    } catch (e) {
-      return {
-        ok: false,
-        pipe: initialPipe,
-        outputs: [],
-        error: e instanceof Error ? e.message : String(e),
-      };
-    }
+    if (!current()) return cancelled;
+    return res;
   }
 
   const segments = splitSlashPipeline(trimmed);
@@ -171,29 +186,33 @@ export async function executeTavernSlash(
     return { ok: false, pipe: '', outputs: [], error: 'MoriTavern 未实现该指令:(空)' };
   }
 
+  // 完整预检普通管道，避免先发出消息、切换开场后才发现后续命令不可执行。
+  const commands = segments.map(seg => {
+    const match = /^\/([a-z0-9_-]+)(?:\s+([\s\S]*))?$/i.exec(seg);
+    const cmd = match?.[1].toLowerCase() ?? '';
+    if (!BACKEND_STSCRIPT_CMDS.has(cmd) && !HOST_CMDS.has(cmd) && !AUDIO_CMDS.has(cmd)) {
+      throw new Error(cmd ? 'MoriTavern 未实现该指令 /' + cmd : 'MoriTavern 未实现该指令，请检查管道格式。');
+    }
+    if (BACKEND_STSCRIPT_CMDS.has(cmd)) requireSession();
+    if ((cmd === 'send' || cmd === 'sendas') && !opts.onCardSend) throw new Error('当前界面不支持从角色卡发起对话');
+    if (cmd === 'setinput' && !opts.onCardFill) throw new Error('当前界面不支持填入草稿');
+    return { cmd, rest: (match?.[2] ?? '').trim() };
+  });
+
   let pipe = initialPipe;
   const outputs: string[] = [];
   const emittedEvents: Array<{ name: string; args: unknown[] }> = [];
   let variablesChanged = false;
   let lastSessionVars: Record<string, unknown> | undefined;
   let lastGlobalVars: Record<string, unknown> | undefined;
-  let handledAny = false;
-  let lastUnsupported = '';
 
   const greetings = opts.getGreetings?.() ?? [];
   const list = opts.getMessages?.() ?? [];
-  let localPending = [...(opts.getPendingTexts?.() ?? [])];
-  const syncPending = (next: string[]): void => {
-    localPending = next;
-    opts.setPendingTexts?.(next);
-  };
-
-  for (let i = 0; i < segments.length; i += 1) {
-    const seg = segments[i];
-    const cmdMatch = /^\/([a-z0-9_-]+)(?:\s+([\s\S]*))?$/i.exec(seg);
-    if (!cmdMatch) continue;
-    const cmd = cmdMatch[1].toLowerCase();
-    const rest = (cmdMatch[2] ?? '').trim();
+  let reserved = [...(opts.getPendingTexts?.() ?? [])];
+  let localPending = [...reserved];
+  for (let i = 0; i < commands.length; i += 1) {
+    if (!current()) return cancelled;
+    const { cmd, rest } = commands[i];
 
     if (cmd === 'swipes-go' || cmd === 'setswipe' || cmd === 'swipe' || cmd === 'swipes') {
       if (!opts.onSwitchGreeting) {
@@ -212,26 +231,24 @@ export async function executeTavernSlash(
           targetIdx = greetings.length > 0 ? Math.min(Math.floor(parsed), greetings.length - 1) : Math.floor(parsed);
         }
       }
-      if (targetIdx !== null) {
-        await opts.onSwitchGreeting(targetIdx);
-        pipe = String(targetIdx);
-        handledAny = true;
-      }
+      if (targetIdx === null) throw new Error('无法识别所选开场，请重新选择。');
+      await opts.onSwitchGreeting(targetIdx);
+      pipe = String(targetIdx);
       continue;
     }
 
     if (cmd === 'send' || cmd === 'sendas') {
       const text = stripLeadingNamedArgs(rest) || pipe;
       if (text) {
-        const hasLaterTrigger = segments.slice(i + 1).some((s) => /^\/(trigger|gen|generate|continue)\b/i.test(s));
+        const hasLaterTrigger = commands.slice(i + 1).some(next => ['trigger', 'gen', 'generate', 'continue'].includes(next.cmd));
         if (hasLaterTrigger) {
-          syncPending([...localPending, text]);
+          // 仅本轮使用，在中间步骤失败时不把未发出的文字带入下一次触发。
+          localPending.push(text);
         } else if (opts.onCardSend) {
           await opts.onCardSend(text);
         }
         pipe = text;
         outputs.push(text);
-        handledAny = true;
       }
       continue;
     }
@@ -240,7 +257,6 @@ export async function executeTavernSlash(
       const text = rest || pipe;
       opts.onCardFill?.(text);
       pipe = text;
-      handledAny = true;
       continue;
     }
 
@@ -253,7 +269,6 @@ export async function executeTavernSlash(
         pipe = text;
         outputs.push(text);
       }
-      handledAny = true;
       continue;
     }
 
@@ -264,97 +279,76 @@ export async function executeTavernSlash(
         emittedEvents.push({ name: parsed.name, args: parsed.args });
         pipe = parsed.name;
       }
-      handledAny = true;
       continue;
     }
 
     if (AUDIO_CMDS.has(cmd)) {
       handleAudioSlash(cmd, rest);
-      handledAny = true;
       continue;
     }
 
     if (cmd === 'trigger' || cmd === 'gen' || cmd === 'generate' || cmd === 'continue') {
       if (cmd === 'continue' && opts.onContinue && localPending.length === 0) {
         await opts.onContinue();
-        handledAny = true;
         continue;
       }
       const pending = localPending.join('\n');
-      syncPending([]);
       if (!opts.onCardSend) {
         return { ok: false, pipe, outputs, error: '当前界面不支持从角色卡发起对话' };
       }
-      if (pending) await opts.onCardSend(pending);
-      handledAny = true;
+      if (pending) {
+        const active = opts.getPendingTexts?.() ?? [];
+        if (!current()) return cancelled;
+        if (reserved.some((line, j) => active[j] !== line)) throw new Error('暂存内容已变化，请核对后重试。');
+        // 只取走这一轮开始时的暂存。变量等待期间新增的内容留给下一轮。
+        if (reserved.length) opts.setPendingTexts?.(active.slice(reserved.length));
+        try {
+          await opts.onCardSend(pending);
+        } catch (error) {
+          if (current() && reserved.length) opts.setPendingTexts?.([...reserved, ...(opts.getPendingTexts?.() ?? [])]);
+          throw error;
+        }
+        reserved = [];
+        localPending = [];
+      }
       continue;
     }
 
     if (cmd === 'pass') {
       pipe = rest;
-      handledAny = true;
       continue;
     }
 
     if (cmd === 'delay') {
       const ms = Math.min(Math.max(0, Number(rest) || 0), 5000);
       if (ms > 0) await new Promise((r) => setTimeout(r, ms));
-      handledAny = true;
       continue;
     }
 
     if (BACKEND_STSCRIPT_CMDS.has(cmd)) {
       // 合并连续后端 STscript 段一次请求，保留 pipe 传递
-      const batch = [seg];
-      while (i + 1 < segments.length) {
-        const nextM = /^\/([a-z0-9_-]+)(?:\s|$)/i.exec(segments[i + 1]);
-        if (nextM && BACKEND_STSCRIPT_CMDS.has(nextM[1].toLowerCase())) {
-          i += 1;
-          batch.push(segments[i]);
-        } else {
-          break;
-        }
+      const start = i;
+      while (i + 1 < commands.length && BACKEND_STSCRIPT_CMDS.has(commands[i + 1].cmd)) i += 1;
+      const batch = segments.slice(start, i + 1).map(part => part.replaceAll('|', '\\|')).join(' | ');
+      const res = await remoteExec(batch, pipe);
+      pipe = res.pipe;
+      outputs.push(...res.outputs);
+      for (const ev of res.events ?? []) {
+        if (!current()) return cancelled;
+        const args = Array.isArray(ev.args) ? ev.args : [];
+        emitEvent(ev.name, args);
+        emittedEvents.push({ name: ev.name, args });
       }
-      const sid = opts.getSessionId?.() ?? null;
-      if (sid) {
-        try {
-          const res = await remoteExec(sid, batch.join(' | '), pipe);
-          pipe = String(res.pipe ?? '');
-          if (Array.isArray(res.outputs)) outputs.push(...res.outputs);
-          if (Array.isArray(res.events)) {
-            for (const ev of res.events) {
-              const args = Array.isArray(ev.args) ? ev.args : [];
-              emitEvent(ev.name, args);
-              emittedEvents.push({ name: ev.name, args });
-            }
-          }
-          if (res.variables_changed) {
-            variablesChanged = true;
-            lastSessionVars = res.session_vars;
-            lastGlobalVars = res.global_vars;
-            opts.onVariablesChanged?.({
-              session_vars: res.session_vars,
-              global_vars: res.global_vars,
-            });
-          }
-          if (res.ok === false && res.error) {
-            return { ok: false, pipe, outputs, error: res.error };
-          }
-        } catch {
-          // 离线/单测未挂载后端路由时静默降级不阻断后续 UI 管道
-        }
+      if (!current()) return cancelled;
+      if (res.variables_changed) {
+        variablesChanged = true;
+        lastSessionVars = res.session_vars;
+        lastGlobalVars = res.global_vars;
       }
-      handledAny = true;
-      continue;
     }
-
-    lastUnsupported = seg;
   }
 
-  if (!handledAny && lastUnsupported) {
-    return { ok: false, pipe: '', outputs: [], error: `MoriTavern 未实现该指令:${lastUnsupported}` };
-  }
-
+  if (!current()) return cancelled;
   return {
     ok: true,
     pipe,
@@ -367,6 +361,9 @@ export async function executeTavernSlash(
 export function useTavernSlashBridge(opts: TavernSlashBridgeOptions = {}) {
   return {
     executeTavernSlash: (command: string, overrideOpts?: Partial<TavernSlashBridgeOptions>, initialPipe = '') =>
-      executeTavernSlash(command, { ...opts, ...overrideOpts }, initialPipe),
+      executeTavernSlash(command, {
+        ...opts, ...overrideOpts,
+        isCurrent: () => (opts.isCurrent?.() ?? true) && (overrideOpts?.isCurrent?.() ?? true),
+      }, initialPipe),
   };
 }

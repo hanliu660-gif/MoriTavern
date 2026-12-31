@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { fetchHistory } from './sessions';
 import {
   countTokens,
   getGlobalTotalTokens,
@@ -18,15 +19,15 @@ describe('settings API', () => {
     vi.restoreAllMocks();
   });
 
-  it('GET /settings/prompt-preview:携带 session/character/mode 查询参数', async () => {
+  it('GET /settings/prompt-preview:携带 session/character 查询参数', async () => {
     vi.spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(new Response(JSON.stringify({ token: 't' }), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, note: '', layers: [], warnings: [] }), { status: 200 }));
 
-    const got = await getPromptPreview('s1', 'c1', 'task');
+    const got = await getPromptPreview('s1', 'c1');
     expect(got.ok).toBe(true);
     const req = vi.mocked(globalThis.fetch).mock.calls[1];
-    expect(String(req[0])).toBe('/api/settings/prompt-preview?session_id=s1&character_id=c1&mode=task');
+    expect(String(req[0])).toBe('/api/settings/prompt-preview?session_id=s1&character_id=c1');
   });
 
   it('不传参数时裸路径(旧行为不变)', async () => {
@@ -83,7 +84,28 @@ describe('settings API 形状闸门', () => {
 
   it('getPromptInject 缺 config 对象时抛错', async () => {
     mock({ ok: true });
-    await expect(getPromptInject()).rejects.toThrow('提示词注入配置响应格式异常');
+    await expect(getPromptInject()).rejects.toThrow('预设配置响应格式异常');
+  });
+
+  it('计数仅传必需原文和推理、工具调用，保留模型与原始消息不变', async () => {
+    mock({ total: 42 });
+    const calls = [{ id: 'one', name: 'sample', arguments: '{}' }];
+    const input = [
+      { role: 'user', content: '问题', content_display: '问题', created_at: '本地' },
+      { role: 'assistant', content: '{{char}}', reasoning_content: '思考', tool_calls: calls,
+        content_display: '角色', extra: { swipes: ['很长的旧文本'] } },
+    ];
+    await expect(countTokens(input, 'demo')).resolves.toBe(42);
+    const request = vi.mocked(globalThis.fetch).mock.calls[1];
+    expect(JSON.parse(String(request[1]?.body))).toEqual({
+      messages: [
+        { role: 'user', content: '问题' },
+        { role: 'assistant', content: '{{char}}', reasoning_content: '思考', tool_calls: calls },
+      ],
+      model: 'demo',
+    });
+    expect(input[1].content_display).toBe('角色');
+    expect(input[1].extra?.swipes).toEqual(['很长的旧文本']);
   });
 
   it('countTokens 缺 total 数字时抛错(字符串数字也不认,避免隐式算术错误)', async () => {
@@ -107,5 +129,59 @@ describe('settings API 形状闸门', () => {
     await expect(listModels()).resolves.toEqual(['a', 'b']);
     mock({ total: 0 });
     await expect(countTokens([])).resolves.toBe(0);
+  });
+});
+
+describe('历史计数快照', () => {
+  beforeEach(() => {
+    resetApiTokenForTest();
+    vi.restoreAllMocks();
+  });
+
+  function serve(...responses: [number, unknown][]) {
+    const stub = vi.spyOn(globalThis, 'fetch');
+    for (const [status, body] of [[200, { token: 't' }], ...responses] as [number, unknown][]) {
+      stub.mockResolvedValueOnce(new Response(JSON.stringify(body), { status }));
+    }
+    return (n: number) => JSON.parse(String(stub.mock.calls[n]?.[1]?.body));
+  }
+  const snapshot = '0123456789abcdef';
+  const first = { role: 'assistant', content: '原文', content_display: '显示', extra: { swipes: ['长文本'] } };
+
+  it('精简历史首次只发版本和会话，复用或旧服务均发送消息原文', async () => {
+    const body = serve([200, { messages: [first], count_snapshot: snapshot }], [200, { total: 4 }], [200, { total: 5 }]);
+    const messages = await fetchHistory('a');
+    expect(await countTokens(messages, 'demo')).toBe(4);
+    expect(body(2)).toEqual({ history: { session_id: 'a', snapshot }, model: 'demo' });
+    expect(await countTokens(messages)).toBe(5);
+    expect(body(3)).toEqual({ messages: [{ role: first.role, content: first.content }] });
+  });
+
+  it('另一窗口改了历史时，回退到当前页面实际载入的消息，保留模型选择', async () => {
+    const body = serve([200, { messages: [first], count_snapshot: snapshot }], [409, {}], [200, { total: 6 }]);
+    const messages = await fetchHistory('a');
+    expect(await countTokens(messages, 'demo')).toBe(6);
+    expect(body(2)).toEqual({ history: { session_id: 'a', snapshot }, model: 'demo' });
+    expect(body(3)).toEqual({ messages: [{ role: first.role, content: first.content }], model: 'demo' });
+  });
+
+  it('原地改写、工具和推理内容绕开版本引用，两个交错会话各算各的消息', async () => {
+    const payload = { messages: [first], count_snapshot: snapshot };
+    const body = serve([200, payload], [200, payload], [200, { total: 7 }], [200, { total: 8 }]);
+    const a = await fetchHistory('a');
+    const b = await fetchHistory('b');
+    a[0].content = '改变';
+    Object.assign(b[0], { reasoning_content: '思考', tool_calls: [{ name: '样例' }] });
+    expect(await countTokens(b)).toBe(7);
+    expect(await countTokens(a)).toBe(8);
+    expect(body(3).messages[0]).toMatchObject({ reasoning_content: '思考', tool_calls: [{ name: '样例' }] });
+    expect(body(4)).toEqual({ messages: [{ role: first.role, content: '改变' }] });
+  });
+
+  it('版本请求遇到内部故障不重复上传整段历史', async () => {
+    serve([200, { messages: [first], count_snapshot: snapshot }], [500, {}]);
+    const messages = await fetchHistory('a');
+    await expect(countTokens(messages)).rejects.toMatchObject({ status: 500 });
+    expect(globalThis.fetch).toHaveBeenCalledTimes(3);
   });
 });

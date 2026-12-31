@@ -56,9 +56,9 @@
       "server-rs/src/parsing/st_preset.rs:42-105",
       "server-rs/src/parsing/st_preset.rs:280-360",
       "server-rs/src/agents/engine/messages/st_assemble.rs:425-525",
-      "web/src/components/settings/StPresetPanel.vue:1-220"
+      "web/src/components/reader/ReaderPrompt.vue:25-96"
     ],
-    "note": "已在 InjectMode::StPreset 原生预设模式下完整对齐 ST 两档语义：严格 == 1 为 ABSOLUTE（In-chat 深度插入），其余为 RELATIVE(0) 走 prompt_order 槽位；ABSOLUTE 按 depth 0..=max 枚举、同层 injection_order 降序分组、组内按 system→user→assistant 换行合并、插到 depth+inserted 后整体翻转。旧 Simple/Complex 模式零回归保留。"
+    "note": "已在 InjectMode::StPreset 原生预设模式下完整对齐 ST 两档语义：严格 == 1 为 ABSOLUTE（In-chat 深度插入），其余为 RELATIVE(0) 走 prompt_order 槽位；ABSOLUTE 按 depth 0..=max 枚举、同层 injection_order 降序分组、组内按 system→user→assistant 换行合并、插到 depth+inserted 后整体翻转。森屿的预设选择只使用酒馆预设。历史简单与复杂模式均不参与装配。"
   },
   "sources": [
     {
@@ -87,5 +87,5 @@
     "prompt.pinned.identifiers",
     "prompt.anchor.code"
   ],
-  "updated": "2026-12-04"
+  "updated": "2026-12-31"
 }

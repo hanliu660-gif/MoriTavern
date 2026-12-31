@@ -1,24 +1,13 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <!--
-      Android 12+ 夜间标准首屏开屏主题：深胡桃夜底 + Mori 图标，待 WebView 首帧上屏后无缝淡出。
-    -->
-    <style name="Theme.MoriTavern.Starting" parent="Theme.SplashScreen">
-        <item name="windowSplashScreenBackground">@color/kedai_paper_dark</item>
-        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
-        <item name="postSplashScreenTheme">@style/Theme.kedai_desktop</item>
-    </style>
-
-    <!--
-      MoriTavern 夜间沉浸主题（系统深色模式下冷启动直出深胡桃夜底 + 浅色系统栏图标）。
-    -->
     <style name="Theme.kedai_desktop" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="android:windowIsTranslucent">false</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:enforceStatusBarContrast" tools:targetApi="29">false</item>
         <item name="android:enforceNavigationBarContrast" tools:targetApi="29">false</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar" tools:targetApi="27">false</item>
-        <item name="android:windowBackground">@color/kedai_paper_dark</item>
+        <item name="android:windowBackground">@color/mori_dusk_dark</item>
         <item name="colorPrimary">@color/colorPrimary</item>
         <item name="colorPrimaryDark">@color/colorPrimaryDark</item>
         <item name="colorAccent">@color/colorAccent</item>

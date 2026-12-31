@@ -22,17 +22,19 @@ export interface AgentActivity {
     status: 'running' | 'done' | 'error' | 'authorization_required';
     callId?: string;
     runId?: string;
+    answered?: boolean;
+    sessionId?: string;
     risk?: 'safe' | 'sensitive' | 'dangerous';
     reason?: string;
     /** 工具展示意图(render intent),缺省 undefined → 前端回退 JSON 直出 */
     renderKind?: string;
-    /** 工具来源(`builtin`/`plugin`/`mcp`;PLGM 3.3 起由 SSE 事件携带,缺省不显示徽章) */
+    /** 工具来源 */
     origin?: string;
     /** 本次执行成功落库的回退快照 id(批 D-1;写工具且快照开关开时由 tool_result 携带)。
      *  「回退到此处」按此精确匹配;缺省(旧记录/开关关)时按钮禁用并解释。 */
     snapshotId?: string;
   }>;
-  /** 自定义流程(custom 模式)步骤进度;其余模式为 null */
+  /** 生成步骤进度;其余模式为 null */
   flowProgress: { index: number; total: number; name: string } | null;
   /**
    * 最近一次错误终态是否可重试(HB-4):由 error 事件写入,新的一轮 step/token 清除。
@@ -61,6 +63,8 @@ export function idleAgent(): AgentActivity {
 
 /** 界面消息(带前端临时字段) */
 export interface UiMessage {
+  /** 已落库的消息携带服务端时间，尚未落库的流式消息不伪造时间。 */
+  created_at?: string;
   id: number;
   role: 'user' | 'assistant' | 'system';
   content: string;
@@ -139,7 +143,7 @@ export function reduceSseEvent(state: SseStateSlice, event: SseEvent): SseStateC
       } else if (event.step === '归档与词条同步完成' || event.step === '归档未完成') {
         a.archiving = false;
       }
-      // 自定义流程进度(custom 模式):按步骤名展示「x/y」
+      // 生成进度:按步骤名展示「x/y」
       if (event.index !== undefined && event.total !== undefined) {
         a.flowProgress = { index: event.index, total: event.total, name: event.detail ?? '' };
       }
@@ -159,6 +163,7 @@ export function reduceSseEvent(state: SseStateSlice, event: SseEvent): SseStateC
         if ((event.call_id ? t.callId === event.call_id : t.name === event.name) && t.status === 'running') {
           t.status = 'authorization_required';
           t.runId = event.run_id;
+          t.sessionId = event.session_id;
           t.risk = event.risk;
           t.reason = event.reason;
           break;
@@ -170,7 +175,7 @@ export function reduceSseEvent(state: SseStateSlice, event: SseEvent): SseStateC
       break;
     }
     /**
-     * 三档授权的收束事件(2026-11-06):允许 / 拒绝 / 超时 / 取消四条路径各发一条。
+     * 酒馆单次授权的收束事件(2026-11-06):允许 / 拒绝 / 超时 / 取消四条路径各发一条。
      *
      * 必须在这里接住——`default` 子句的穷尽性断言(`const exhaustive: never = event`)
      * 会让漏接的新变体直接编译失败(2026-11-07 CI `check-ubuntu` 实测 TS2322)。
@@ -186,7 +191,8 @@ export function reduceSseEvent(state: SseStateSlice, event: SseEvent): SseStateC
       const target = [...a.toolCalls]
         .reverse()
         .find((t) => (event.call_id ? t.callId === event.call_id : t.name === event.name)
-          && t.status === 'authorization_required');
+          && t.status === 'authorization_required' && t.runId === event.run_id
+          && (!t.sessionId || !event.session_id || t.sessionId === event.session_id));
       if (target) {
         if (event.decision === 'allow') {
           target.status = 'running';
@@ -354,10 +360,6 @@ export function reduceSseEvent(state: SseStateSlice, event: SseEvent): SseStateC
       }
       return { generating: false, reloadHistory: droppedUserDraft || emptyPersistedAssistant };
     }
-    case 'task':
-      // 任务模式事件(WP5 起为后端 /api/tasks/events 真实 SSE 推送):任务数据刷新由
-      // task store 的订阅分发(onTaskEvent)处理;reducer 仅供事件监控面板消费,不产生任何状态变更
-      break;
     case 'vars':
       // 酒馆助手变量树同步(后端权威:已应用 <UpdateVariable> 补丁);
       // display_data 用 stat_data 镜像(后端不维护"老->新"轨迹)

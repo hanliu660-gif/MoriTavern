@@ -1,11 +1,11 @@
 {
   "id": "sandbox.community.mobile_and_render_depth",
   "domain": "sandbox",
-  "title": "社区实践：移动端防杀后台续传、窄屏自适应与前端渲染深度限制",
+  "title": "移动端后台生成提醒、断线处理与重型 HTML 楼层限制",
   "priority": "P1",
   "authority": "community",
   "spec": {
-    "summary": "类脑与棱镜社区移动端用户最高频的痛点是安卓切后台被系统强杀丢字、长对话多前端卡同时存活导致手机卡顿/内存暴涨，以及重前端浮层/状态栏在窄屏上遮挡正文。",
+    "summary": "社区使用场景包括切到后台等待长回复、长聊天中的多个角色卡界面同时运行和窄屏遮挡。前两组内容描述社区需求，项目现状列在末组。",
     "mobile_survival_requirements": [
       "杀后台续传与保活：安卓切后台或息屏易杀前端 WebView 与子进程，理想客户端需后端独立跑生成、前台重连按序续拉不丢字，并辅以前台保活与生成完成系统通知。",
       "窄屏防遮挡：手机窄屏下角色卡浮层、选项栏与弹窗必须有最小触控高度与全屏/胶囊收缩态，同时宿主应为所有角色卡 iframe 提供统一的收起/展开控制，避免无内置关闭按钮的面板永久占屏。"
@@ -13,29 +13,46 @@
     "render_depth_and_conflict_guard": [
       "渲染深度上限：社区答疑标准建议将 HTML/iframe 前端渲染深度限制在最近 3~5 楼，远古楼层退化为纯文本或折叠占位，防止几十个沙箱 iframe 同时挂载导致移动端掉帧与 OOM。",
       "渲染冲突自查要点：多套状态栏美化正则同时启用会互相破坏 DOM；开启类似「处理原始消息」的模板选项容易把 HTML 标签转义破坏；重前端卡片内联折叠（details）展开/收起需即时同步 iframe 高度。"
+    ],
+    "森屿现有行为与验证边界": [
+      "在设置的「通知与工具」页选择前端渲染深度，可选最近 3、5、10 楼或全部，缺省为 5。阅读器按消息深度推迟较旧的角色回复中的重型界面，默认计数跳过系统和隐藏楼层。流式中的回复不走这层折叠。单独展开某楼只对当前会话生效。",
+      "资源卡有收起和展开按钮。收起会隐藏框架与提示，不能据此认定脚本已经停止。资源页中 details 的展开或收起会触发下一帧高度上报。长列表另有按需渲染机制。可在「阅读主题」中减弱动效，实际温升和耗电仍需按设备与卡片实测。",
+      "Android 原生壳在聊天生成期间请求前台服务，结束或组件卸载时请求停止。后台生成完成通知默认开启。页面隐藏、生成从运行转为结束、没有错误且最后一条是非空角色回复时，前端发出提醒。通知会包含角色名和截短的正文预览。Android 13 及以上未授予通知权限时会跳过原生通知。",
+      "当前聊天流未收到终态便结束时，前端报告 stream_interrupted。卡片正文在已有会话、满足重试条件且能定位目标消息时提供重试。此操作重新生成，不能保证按序恢复丢失片段，也不能保证系统强制终止进程后继续运行。"
     ]
   },
   "kedai": {
     "status": "partial",
     "evidence": [
-      "web/src/composables/useResourceFrames.ts:45-95",
-      "web/src/composables/useHtmlRenderDepth.ts:1-50",
-      "web/src/components/DeferredHtmlBar.vue:1-55",
-      "web/src/inlineCardRegistry.ts:130-190",
-      "server-rs/src/api/resource_frame_template.html:160-240",
-      "web/src/composables/useKeepAlive.ts:1-45"
+      "web/src/App.vue:70,294",
+      "web/src/components/settings/UiSection.vue:7-12,35-48,63-78",
+      "web/src/components/reader/Pages.vue:234-249",
+      "web/src/stores/uiPrefs.ts:615-628,642-651",
+      "web/src/composables/useHtmlRenderDepth.ts:10-25,65-74,92-114",
+      "web/src/components/ChatWindow.vue:763-764,850,862,894-900",
+      "web/src/components/DeferredHtmlBar.vue:14",
+      "web/src/inlineCardRegistry.ts:188,266",
+      "web/src/composables/useResourceFrames.ts:617-645",
+      "server-rs/src/api/resource_frame_template.html:2954-2960",
+      "web/src/composables/useKeepAlive.ts:7-20,26-40",
+      "web/src/composables/useReplyNotify.ts:12-29,68-78",
+      "src-tauri/src/lib.rs:310-340",
+      "server-rs/src/services/native_bridge_android.rs:62-74",
+      "src-tauri/gen/android/app/src/main/java/com/kedai/app/KedaiNative.kt:343-378",
+      "web/src/api/chat.ts:215-240",
+      "web/src/components/ChatErrorBanner.vue:49-63"
     ],
-    "note": "Kedai 已支持按 seq 断线续拉、useKeepAlive 保活事件、所有角色卡 iframe 通用收起/展开按钮、details 即时高度同步、窄屏响应式抽屉以及前端渲染深度上限（默认最近 5 楼，可切 3/5/10/全部并单楼展开）；尚待补齐安卓端生成完成系统推送通知。"
+    "note": "已有楼层限制和 Android 后台通知。前台服务受系统调度影响，聊天流中断后走错误处理和有条件重试，未见按序号自动续拉。"
   },
   "sources": [
     {
       "kind": "community",
-      "name": "类脑ΟΔΥΣΣΕΙΑ（答疑区渲染自查 / 类酒馆与agent项目区）",
+      "name": "类脑ΟΔΥΣΣΕΙΑ（答疑区渲染自查 / 类酒馆与agent项目区），作为移动端使用场景来源",
       "ref": "https://discord.com/channels/1134557553011998840"
     },
     {
       "kind": "community",
-      "name": "Prism//棱镜（软件园区 / 移动端实测反馈）",
+      "name": "Prism//棱镜（软件园区 / 移动端实测反馈），作为移动端使用场景来源",
       "ref": "https://discord.com/channels/1461731450058575986"
     }
   ],
@@ -44,5 +61,5 @@
     "sandbox.height.vh",
     "sandbox.render.flow"
   ],
-  "updated": "2026-12-06"
+  "updated": "2026-12-31"
 }

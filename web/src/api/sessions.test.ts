@@ -45,6 +45,20 @@ describe('api/sessions 形状闸门', () => {
     await expect(listAllSessions()).rejects.toThrow('会话列表响应格式异常');
   });
 
+  it('历史请求显式启用去重，保留空显示文本并兼容旧服务的完整响应', async () => {
+    const messages = [
+      { role: 'user', content: '原文' },
+      { role: 'assistant', content: '{{setvar::a::b}}', content_display: '' },
+      { role: 'system', content: '注释', content_display: '注释' },
+    ];
+    mock({ messages });
+    const result = await fetchHistory('转义 & ?');
+    const url = new URL(String(vi.mocked(globalThis.fetch).mock.calls[1][0]), 'http://localhost');
+    expect(url.searchParams.get('session_id')).toBe('转义 & ?');
+    expect(url.searchParams.get('compact')).toBe('true');
+    expect(result).toEqual(messages);
+  });
+
   it('fetchHistory 缺 messages 数组时抛错(不能让聊天窗口静默空白)', async () => {
     mock({ session_id: 's1' });
     await expect(fetchHistory('s1')).rejects.toThrow('聊天历史响应格式异常');

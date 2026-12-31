@@ -1,22 +1,5 @@
 #!/usr/bin/env node
-// check-tutorial.mjs — 新手教程内容与真实界面的**防漂移机检**(TUTSYNC OB-12,2026-10-10)。
-//
-// 为什么要有这个脚本:2026-09-28 首启引导落地后,界面被 IMPHUB / RPFLOW / PLGM / 视觉文学编码
-// 三个能力包等批次反复改名与删入口,而**全仓没有任何一条门禁**校验教程内容——2026-10-10 实测
-// 教程仍在向用户承诺「预设导入」(IMPHUB 步骤 C 已删),63 例教程测试全绿。
-// 既有测试只锁结构不变量与硬编码步数,读不出「界面名变了」这一类散文漂移,故补本脚本。
-//
-// 设计取向(与 `tools/check-arch.mjs` 解析 modals.ts 的做法同源):
-//   - 文案与步骤表**不靠正则**读:它们是纯 TS 数据,直接 `import`(Node 24 原生类型剥离);
-//   - 综合设置的导航表在 SFC `<script setup>` 里,导不出来 → 按**行契约**解析(见 SettingsHub.vue
-//     的 domains 注释)。二级项必须写成单独一行 `{ type: 'section', key: '…', label: '…' }` /
-//     `{ type: 'action', key: '…', label: '…', run: … }`,功能域头必须写成
-//     `key: '…', label: '…', dot: '…',`——改格式先改本脚本。
-//   - **只做能被机械判定的方向**:界面名是否存在、落点是否可达、步骤是否有文案。
-//     不去解析散文语义(那必然脆,也必然误报挡住后续批次)。
-//
-// 用法: node tools/check-tutorial.mjs [--verbose]
-// 退出: 任一断言失配 → exit 1,输出「哪一条 + 现值 + 期望 + 该改哪一侧」。
+// 指向正式阅读器的教程、速查和各平台设置分区必须一致。
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -36,116 +19,64 @@ const read = (rel) => fs.readFileSync(path.join(WEB, rel), 'utf8');
 // 改名/删按钮 = 这里红。`file` 相对 web/src,`term` 是屏幕上真实的字(逐字)。
 // 短词或有歧义(同名字串也出现在 tooltip / 注释里)时给 `re`(按 m 标志匹配源文件),
 // 把断言钉在「它真的是一个渲染出来的标签」上——`re` 存在时 `term` 只用于报错文案。
+const menuFile = 'components/reader/menu.ts';
 const UI_NOUNS = [
-  // 综合设置两级导航(SettingsHub.vue 的 domains)
-  { term: '综合设置', file: 'components/SettingsHub.vue' },
-  { term: '综合导入 / 导出', file: 'components/SettingsHub.vue' },
-  { term: '扩展与插件', file: 'components/SettingsHub.vue' },
-  { term: '提示词注入', file: 'components/SettingsHub.vue' },
-  { term: '用户设定与面具', file: 'components/SettingsHub.vue' },
-  { term: '生图工作台', file: 'components/SettingsHub.vue' },
-  { term: '语音朗读 TTS', file: 'components/SettingsHub.vue' },
-  { term: '多角色群聊', file: 'components/SettingsHub.vue' },
-  { term: '剧情小手机', file: 'components/SettingsHub.vue' },
-  { term: '渠道体检', file: 'components/SettingsHub.vue' },
-  { term: '多端同步', file: 'components/SettingsHub.vue' },
-  { term: 'Agent 设置', file: 'components/SettingsHub.vue' },
-  { term: '连接配置', file: 'components/SettingsHub.vue' },
-  { term: '执行流程', file: 'components/SettingsHub.vue' },
-  { term: '授权与命令执行', file: 'components/SettingsHub.vue' },
-  { term: 'MCP 服务', file: 'components/SettingsHub.vue' },
-  { term: '编码能力包', file: 'components/SettingsHub.vue' },
-  { term: '文学能力包', file: 'components/SettingsHub.vue' },
-  { term: '视觉与截图', file: 'components/SettingsHub.vue' },
-  { term: '数据管理', file: 'components/SettingsHub.vue' },
-  { term: '向量化模型', file: 'components/SettingsHub.vue' },
-  { term: '记忆库与压缩', file: 'components/SettingsHub.vue' },
-  { term: '世界书', file: 'components/SettingsHub.vue' },
-  { term: '关于与教程', file: 'components/SettingsHub.vue' },
-  // 聊天顶栏
-  { term: '开场', file: 'components/ChatTopbar.vue', re: '^\\s*开场\\s*$' },
-  { term: 'HTML', file: 'components/ChatTopbar.vue' },
-  // 「JS 已授权」/「JS 禁用」是模板里 `JS {{ authorized ? '已授权' : '禁用' }}` 的两态拼接,
-  // 连续字面在源码里不存在,故登记两个片段(按钮整颗被删/改名时这里仍会红)。
-  { term: '已授权', file: 'components/ChatTopbar.vue' },
-  { term: '禁用', file: 'components/ChatTopbar.vue' },
-  { term: '安全 HTML 渲染', file: 'components/ChatTopbar.vue' },
-  { term: '追踪', file: 'components/ChatTopbar.vue' },
-  // Agent 合并面板的两块页签:源码标签是 `Agent 状态`(CSS 把页签整体 uppercase,用户看到的是
-  // 「AGENT 状态」)。名词表锚的是**源码字面**——改名/删页签时这里会红,大小写差异不影响判定。
-  { term: 'Agent 状态', file: 'components/AgentPanel.vue' },
-  { term: '调用情况', file: 'components/AgentPanel.vue' },
-  // 侧栏与移动端导航
-  { term: '导入角色卡', file: 'components/sidebar/SidebarFooter.vue' },
-  { term: '导入附件', file: 'components/sidebar/SidebarFooter.vue' },
-  { term: '将随任务提交的附件', file: 'components/sidebar/TaskComposer.vue' },
-  { term: '搜索角色', file: 'components/sidebar/CharacterListPanel.vue' },
-  { term: '下达目标', file: 'components/sidebar/TaskComposer.vue' },
-  { term: '角色扮演', file: 'components/sidebar/SidebarTop.vue' },
-  // 任务工作台(C-2A 拆分后:面板在 components/task/,按术语所在面板登记)
-  { term: '任务工作台', file: 'components/TaskBoard.vue' },
-  { term: '计划步骤', file: 'components/task/TaskExecutionPanel.vue' },
-  { term: '子任务执行', file: 'components/task/TaskExecutionPanel.vue' },
-  { term: '流程步骤进度', file: 'components/task/TaskExecutionPanel.vue' },
-  { term: '最终计划', file: 'components/task/TaskResultPanel.vue' },
-  { term: '对话记录', file: 'components/task/TaskResultPanel.vue' },
-  // 任务附件与执行过程(TMSHOW-4 / ATTACH-1 起教程讲到的界面)
-  { term: '任务附件', file: 'components/task/TaskAttachmentList.vue' },
-  { term: '交付校验', file: 'components/task/TaskResultPanel.vue' },
-  { term: '任务执行过程显示', file: 'components/settings/UiSection.vue' },
-  { term: '任务参数档位', file: 'components/settings/GenParamsSection.vue' },
-  { term: '全消息', file: 'utils/taskTranscript.ts' },
-  { term: '部分完成', file: 'taskStatus.ts' },
-  // 执行模式与授权档位
-  { term: '三段式', file: 'api/labels.ts' },
-  { term: '单 Agent', file: 'api/labels.ts' },
-  { term: '多 Agent', file: 'api/labels.ts' },
-  { term: '先规划后批准', file: 'api/labels.ts' },
-  { term: '团队协作', file: 'api/labels.ts' },
-  { term: '自定义流程', file: 'api/labels.ts' },
-  { term: '始终需授权', file: 'components/settings/AuthorizationSection.vue' },
-  { term: '严格', file: 'components/settings/AuthorizationSection.vue' },
-  { term: '宽松', file: 'components/settings/AuthorizationSection.vue' },
-  { term: '放行', file: 'components/settings/AuthorizationSection.vue' },
-  { term: '默认模式', file: 'components/settings/UiSection.vue' },
+  ...['世界书', '模型与回复', '快速回复', '预设', '扩展管理',
+    '导入角色卡', '面具', '生图工作台', '语音朗读', '多角色群聊', '剧情小手机', '教程', '关于', '检查更新',
+    '数据与备份', '多端同步', '向量化模型', '记忆与压缩', '角色卡 JS', '脚本与正则',
+    '问题排查', '角色与创作', '帮助与应用', '数据与记忆', '扩展与工具', '外观与体验', '模型与生成',
+  ].map(term => ({term, file: menuFile})),
+  { term: '回复设置', file: 'components/reader/ReaderSection.vue', re: 'data-model-tab="api".*>回复设置<' },
+  { term: '事件日志', file: 'components/AgentPanel.vue' },
+  { term: '宏预览', file: 'components/AgentPanel.vue' },
+  { term: '导入导出中心', file: 'components/ImportBundleModal.vue', re: 'title="导入导出中心"' },
+  { term: '记忆与压缩', file: 'components/MemoryModal.vue', re: 'reader-title="记忆与压缩"' },
+  { term: '角色库和会话', file: 'components/reader/Volume.vue', re: 'aria-label="角色库和会话"' },
+  { term: '设置', file: 'components/reader/Pages.vue', re: 'class="settingsShelf"' },
+  { term: '多端同步', file: 'components/settings/settingsRoutes.ts' },
+  { term: '扩展管理', file: 'components/extensions/ExtensionManager.vue' },
 ];
+const RETIRED_LABELS = ['渠道体检', '生成与预算', '关于与教程', '提示词注入', '文风与创作', '契约编辑', '剧情变量契约', '预设导入', '楼层位置', '技能库', '综合导入 / 导出', '数据管理',
+  '任务模式', '任务工作台', '授权与命令执行', '团队协作', '命令执行', 'MCP 服务', '编码能力包'];
 
-// ===== 2. 已删除/已改名界面的旧叫法:不得出现在步骤标题或跳转标签里 =====
-// 只管 title/navLabel(散文正文里作为「已被取代」的历史说明是允许的,如 s-assets 那句)。
-// 三条都对应**真实被删的入口**:`预设导入` 分区随 IMPHUB 步骤 C 删除(
-// `settingsSections.test.ts:187` 锁不复活);`楼层位置` 选择器随 IMPHUB 步骤 E 删除
-// (`settingsSections.test.ts:211`);`技能库` 独立窗口随 IMPHUB 步骤 D 删除(改由「附件管理」承载)。
-// 反例(不要加进来):`Agent 执行流程` 仍是 `AgentFlowSection.vue:101` 的**分区内标题**、
-// `执行器等级` 仍是 `AndroidExecSection.vue:189` 的实标签——它们不是退役名,只是与
-// 导航路径「Agent 与任务 · 执行流程」字面不同(那由 R2 的 navLabel 逐字相等来管)。
-const RETIRED_LABELS = ['预设导入', '楼层位置', '技能库'];
-
-// ===== 3. 解析 SettingsHub 的两级导航(行契约,见文件头) =====
-function parseHubNav() {
-  const src = read('components/SettingsHub.vue');
-  const start = src.indexOf('const domains: Domain[] = [');
-  if (start < 0) throw new Error('check-tutorial: 找不到 `const domains: Domain[] = [`');
-  const sections = new Map(); // sectionKey -> 「域 · 分区」
-  const actions = new Map(); // actionKey -> 项标签
-  let domainLabel = '';
-  // 只扫到 domains 数组结束(以行首 `];` 为界,数组后紧跟 ROLEPLAY_ONLY)
-  const body = src.slice(start, src.indexOf('const ROLEPLAY_ONLY', start));
-  for (const line of body.split('\n')) {
-    const d = line.match(/^\s*key: '([^']+)', label: '([^']+)', dot:/);
-    if (d) {
-      domainLabel = d[2];
-      continue;
+const routes = await import(pathToFileURL(path.join(WEB, 'components/settings/settingsRoutes.ts')).href);
+const inline = await import(pathToFileURL(path.join(WEB, 'components/settings/inlinePanels.ts')).href);
+// 与运行时测试互补，按真实菜单 id 和分组读标题。未知导航形状不能默认为成功。
+function readNavigation() {
+  const text = read(menuFile);
+  const shelf = text.slice(text.indexOf('export const settingsGroups = ['), text.indexOf('export const toolTitles'));
+  const groups = new Map();
+  const groupTitles = new Set();
+  for (const [, group, ids] of shelf.matchAll(/\['([^']+)',\s*'[^']+',\s*'([^']+)'\]/g)) {
+    groupTitles.add(group);
+    for (const id of ids.split(' ')) {
+      if (groups.has(id)) fail('R2', '重复的菜单项 ' + id);
+      groups.set(id, group);
     }
-    const it = line.match(/type: '(section|action)', key: '([^']+)', label: '([^']+)'/);
-    if (!it) continue;
-    if (it[1] === 'section') sections.set(it[2], `${domainLabel} · ${it[3]}`);
-    else actions.set(it[2], it[3]);
+  }
+  if (groupTitles.size !== 6) fail('R2', '阅读器设置须包含六个分组');
+  const labels = new Map([...text.matchAll(/(?:^    |^  const )(\w+)(?:: | = )item\('[^']+', '([^']+)'/gm)]
+    .map(([, id, label]) => [id, label]));
+  const pages = text.slice(text.indexOf('export const sections = {'), text.indexOf('export const settingsGroups = ['));
+  for (const [, id, label] of pages.matchAll(/^  (\w+): \['([^']+)',/gm)) labels.set(id, label);
+  const sections = new Map();
+  for (const [key, id] of Object.entries(routes.sectionItems)) {
+    const label = labels.get(id);
+    if (!groups.has(id) || !label) fail('R2', '业务分区缺少真实菜单项 ' + key);
+    else if (routes.isDataTab(key) && !routes.dataTabs[key]) fail('R2', '缺少资料页签标题 ' + key);
+    else sections.set(key, groups.get(id) + ' · ' + label + (routes.isDataTab(key) ? ' · ' + routes.dataTabs[key] : ''));
+  }
+  const actions = new Map();
+  for (const key of Object.keys(inline.INLINE_PANEL_FLAG)) {
+    if (key === 'importBundle') {
+      actions.set(key, sections.get('transfer'));
+    } else if (labels.has(key) && groups.has(key)) {
+      actions.set(key, groups.get(key) + ' · ' + labels.get(key));
+    }
   }
   return { sections, actions };
 }
-
-// ===== 主流程:文案与步骤表用真实 import(纯 TS 数据,Node 原生类型剥离) =====
-const hub = parseHubNav();
+const hub = readNavigation();
 const { STEP_COPY, ABOUT_SECTIONS, ABOUT_OMIT, aboutSectionLines } = await import(
   pathToFileURL(path.join(WEB, 'utils', 'tutorialCopy.ts')).href
 );
@@ -185,7 +116,7 @@ for (const [id, c] of Object.entries(STEP_COPY)) {
     const real = hub.actions.get(c.nav.panel);
     if (!real) {
       fail('R2', `${id} 指向面板 '${c.nav.panel}',但综合设置导航里没有这个 action(已删/改名?)`);
-    } else if (label !== real && !label.endsWith(real)) {
+    } else if (label !== real) {
       fail('R2', `${id} 的 navLabel「${label}」里没有真实项名「${real}」`);
     }
   }
@@ -212,7 +143,7 @@ for (const n of UI_NOUNS) {
 
 // R4 退役叫法不得复现于标题与跳转标签
 for (const [id, c] of Object.entries(STEP_COPY)) {
-  for (const field of [c.title, c.navLabel ?? '']) {
+  for (const field of [c.title, c.navLabel ?? '', ...c.lines]) {
     for (const bad of RETIRED_LABELS) {
       if (field.includes(bad)) {
         fail('R4', `${id} 的标题/跳转标签写着退役名「${bad}」:「${field}」`);
@@ -246,41 +177,26 @@ for (const [id, c] of Object.entries(STEP_COPY)) {
   }
 }
 
-// R6 步数一致性 + 报告(双模式各一套统一教程:无重复步骤、共享段齐全、Android 精确 +1 步)
+// R6 入门两步和可选指南共用五个跳转入口。
 {
-  const plan = (preference, scope, isAndroid) =>
-    onb.buildTutorialPlan({ preference, scope, isAndroid });
-  const bad = [];
-  for (const preference of ['roleplay', 'task']) {
-    const pDesk = plan(preference, 'preferred', false);
-    const pAnd = plan(preference, 'preferred', true);
-    if (pDesk.length === 0) bad.push(`${preference} 桌面端教程步数为 0`);
-    if (new Set(pDesk).size !== pDesk.length) bad.push(`${preference} 桌面端存在重复步骤`);
-    if (new Set(pAnd).size !== pAnd.length) bad.push(`${preference} Android 端存在重复步骤`);
-    if (pAnd.length !== pDesk.length + 1 || !pAnd.includes('s-android-exec')) {
-      bad.push(`${preference} Android 端应比桌面多 1 步 s-android-exec(${pDesk.length} -> ${pAnd.length})`);
-    }
-    if (!pDesk.includes('s-api') || !pDesk.includes('s-sync')) {
-      bad.push(`${preference} 缺少共享基座 s-api / s-sync`);
-    }
-    if (plan(preference, 'none', false).length !== 0) {
-      bad.push(`${preference} scope=none 应为空表`);
-    }
-    if (!bad.length) {
-      info(`R6 步数(模式=${preference}):桌面 ${pDesk.length} 步 / Android ${pAnd.length} 步`);
-    }
-  }
-  for (const b of bad) fail('R6', b);
+  const plan = onb.buildTutorialPlan();
+  const extras = onb.OPTIONAL_TUTORIAL;
+  const expected = ['r-card', 's-api', 'r-preset', 'r-memory', 's-sync'];
+  if (plan.join() !== 'r-card,s-api' || extras.join() !== 'r-preset,r-memory,s-sync' ||
+      Object.keys(STEP_COPY).length !== expected.length ||
+      expected.some(id => !STEP_COPY[id]?.nav || !STEP_COPY[id]?.action) ||
+      ABOUT_SECTIONS.flatMap(section => section.steps).join() !== [...plan, ...extras].join()) {
+    fail('R6', '首启两步、进阶入口或关于页五个跳转落点不一致');
+  } else info('R6 首启两步、可选指南和五个跳转落点已核对');
 }
 
-// R7 panel 键 → store 开关名映射必须与弹窗注册表 `modals.ts` 的 flag 同源
-// (教程结束时靠这张表关掉自己打开的面板;flag 改名这里就红)。
+// R7 导航、教程与真实独立面板的开关必须一致。
 {
   const modalsSrc = read('modals.ts');
   const flags = new Set([...modalsSrc.matchAll(/modal\('([A-Za-z]+)',/g)].map((x) => x[1]));
   if (flags.size === 0) fail('R7', 'modals.ts 里解析不到任何 modal(\'flag\', …) 声明(注册表写法变了?)');
   for (const [panel, flag] of Object.entries(onb.PANEL_STORE_FLAG)) {
-    if (!flags.has(flag)) {
+    if (!flags.has(flag) || inline.INLINE_PANEL_FLAG[panel] !== flag || !hub.actions.has(panel)) {
       fail('R7', `panel '${panel}' 映射到开关 '${flag}',但弹窗注册表里没有这个 flag`);
     }
   }

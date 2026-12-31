@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light dark" />
+  <script>
+    try {
+      const scheme = localStorage.getItem('mori_site_color_scheme');
+      if (scheme === 'dark' || (scheme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches)) document.documentElement.dataset.theme = 'dark';
+    } catch {}
+  </script>
+  <title>扩展管理与插件工作台 · 森屿酒馆使用指南</title>
+  <meta name="description" content="用两个内置示例试做酒馆插件，了解预览、授权、版本回退与数据保留。" />
+  <link rel="icon" href="../assets/sail.svg" />
+  <link rel="stylesheet" href="../assets/site-common.css" />
+  <link rel="stylesheet" href="../assets/docs-page.css" data-page-css="docs" />
+</head>
+<body data-mori-page="docs">
+  <header class="site-header">
+    <div class="site-header-inner">
+      <a class="site-brand" href="../index.html"><svg viewBox="0 0 44 44" width="39" height="39" fill="none" aria-hidden="true">
+  <path d="M22 4C12 13 8 19 5 27l13-3L22 4Zm2 5-2 15 13 4L24 9Z" fill="currentColor"/>
+  <path d="M3 31c14-9 24 7 38-2C32 46 16 28 3 35zM32 2l1.4 4.6L38 8l-4.6 1.4L32 14l-1.4-4.6L26 8l4.6-1.4L32 2Z" fill="var(--gilt)"/>
+</svg><span>森屿酒馆</span></a>
+      <nav class="site-links" id="site-menu" aria-label="主导航">
+        <a href="../index.html">首页</a>
+        <a href="../downloads.html">下载中心</a>
+        <a href="../docs/index.html" aria-current="page">使用指南</a>
+        <a href="../docs/changelog.html">更新日志</a>
+        <a class="nav-small" href="../platforms.html">所有平台</a>
+      </nav>
+      <div class="site-tools">
+        <button class="scheme" type="button" data-theme-toggle aria-label="切换明暗主题"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.7 13.4A9 9 0 0 1 10.6 3.3a9 9 0 1 0 10.1 10.1Z"/><path d="M17.5 3v5M15 5.5h5"/></svg><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg></button>
+        <a class="git-link" href="https://github.com/hanliu660-gif/MoriTavern" aria-label="GitHub 项目" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .9a11.3 11.3 0 0 0-3.6 22c.6.1.8-.2.8-.5v-2.2c-3.2.7-3.9-1.3-3.9-1.3-.5-1.3-1.2-1.6-1.2-1.6-1-.7.1-.7.1-.7 1.1 0 1.7 1.2 1.7 1.2 1 1.8 2.8 1.3 3.4 1 .1-.7.4-1.2.7-1.5-2.5-.3-5.2-1.3-5.2-5.6 0-1.2.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2a11 11 0 0 1 5.8 0c2.2-1.5 3.2-1.2 3.2-1.2.6 1.6.2 2.8.1 3.1.7.8 1.2 1.9 1.2 3.1 0 4.3-2.7 5.3-5.2 5.6.4.4.8 1.1.8 2.2v2.9c0 .3.2.6.8.5A11.3 11.3 0 0 0 12 .9Z"/></svg><span>GitHub</span></a>
+        <button type="button" class="menu-toggle" aria-controls="site-menu" aria-expanded="false" aria-label="打开导航"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
+      </div>
+    </div>
+  </header>
+  <div class="docs-layout">
+    <aside class="sidebar" aria-label="文档导航">
+      <div class="search-box">
+        <input id="doc-search" class="search-input" type="search" placeholder="搜索使用指南…" autocomplete="off" aria-label="搜索全部文档" />
+        <span class="search-kbd" aria-hidden="true">/</span>
+        <div id="search-results" class="search-results" role="region" aria-label="搜索结果"></div>
+      </div>
+      <details id="guide-directory" open><summary>文档目录</summary><div class="nav-group"><div class="nav-group-title">开始使用</div><a class="nav-link" href="./index.html">森屿酒馆使用指南</a><a class="nav-link" href="./quickstart.html">从导卡到第一条回复</a><a class="nav-link" href="./reader.html">角色库、会话与剧情分支</a><a class="nav-link" href="./appearance.html">阅读主题与排版</a></div><div class="nav-group"><div class="nav-group-title">模型与创作</div><a class="nav-link" href="./prompt-inspector.html">模型与请求预览</a><a class="nav-link" href="./card-compat.html">互动卡、脚本与变量</a><a class="nav-link active" href="./extensions.html" aria-current="page">扩展管理与插件工作台</a></div><div class="nav-group"><div class="nav-group-title">资料与设备</div><a class="nav-link" href="./sync-server.html">备份与多端同步</a><a class="nav-link" href="./architecture.html">本机资料与服务连接</a></div><div class="nav-group"><div class="nav-group-title">版本与更新</div><a class="nav-link" href="./channels.html">下载与更新</a><a class="nav-link" href="./changelog.html">版本更新日志</a></div></details>
+    </aside>
+
+    <main class="article">
+      <div class="article-toolbar">
+        <span class="article-sec-pill">模型与创作</span>
+        <div class="md-actions">
+          <button type="button" id="copy-page-md" class="md-btn">复制 Markdown</button>
+          <a class="md-btn" href="./raw/extensions.md" target="_blank" rel="noopener">查看原文</a>
+        </div>
+      </div>
+
+      <h1 id="扩展管理与插件工作台">扩展管理与插件工作台</h1>
+<p>在「设置 → 扩展与工具 → 扩展管理」或「酒馆工具箱 → 扩展与玩法 → 扩展管理」查看已安装的插件。没有安装任何插件时，可以直接聊天、导入角色卡和使用世界书。</p>
+<h2 id="用一则札记试做插件">用一则札记试做插件<a class="heading-anchor" href="#用一则札记试做插件" aria-label="链接到此节">#</a></h2>
+<ol><li>点「制作插件」，打开示例「旅途札记」。它会保留每个会话的一则摘录。</li><li>在「文件」中选 <code>main.js</code>，先修改面板标题，点「保存版本」。草稿名称只供本机查找，实际插件名称写在 <code>manifest.json</code> 中。</li><li>点「检查插件」。按提示检查语法、声明的能力与最低宿主版本。再点「运行预览」，在模拟会话中试用摘录和清除按钮。预览不会修改你的真实会话。</li><li>想保留一份可分发的文件，点「导出插件」得到 <code>.moriplugin</code> 包。要在当前设备试用，点「安装插件」，核对内容后安装。</li><li>返回扩展管理。新安装的插件默认停用。选择「启用」，读完权限再点「授权并启用」。打开有正文的会话，使用新面板摘录一句话。</li></ol>
+<p>想试试外观变化，可以选择「纸间微光」。它展示如何把本地纹理、按钮和字体应用到日间与夜间。停用后，再到<a href="./appearance.html">阅读主题</a>查看内置配色。</p>
+<h2 id="让模型协助制作">让模型协助制作<a class="heading-anchor" href="#让模型协助制作" aria-label="链接到此节">#</a></h2>
+<p>在工作台的「AI 制作」中说明想改的内容，例如“给札记加一个显示摘录字数的按钮”。勾选需要参考的文本文件，检查里面有没有不希望发给模型的信息。确认后才会调用所选模型，可能产生费用。酒馆不会自动附上聊天记录或二进制资源。</p>
+<p>查看提案中的文件差异，选择「放弃提案」或「采纳并保存」。采纳会记录修改前后的两个版本。仍需自行检查、预览和安装。可以在「版本」中找回先前的草稿。草稿留在当前设备的资料库，清理数据前请先导出想保留的插件。</p>
+<h2 id="安装、更新和回退">安装、更新和回退<a class="heading-anchor" href="#安装、更新和回退" aria-label="链接到此节">#</a></h2>
+<ul><li><strong>收到别人分享的插件</strong>。点「导入插件」选择来源可信的 <code>.moriplugin</code>。核对作者、标识、版本和权限，特别留意能读取消息、修改资料或请求使用模型的能力。</li><li><strong>更新已有插件</strong>。使用标识相同且版本更高的包。更新后检查新增权限，再决定是否启用。</li><li><strong>新版有问题</strong>。先停用，再到「设置与权限」查看是否有上一版。回退只能执行一次，插件会停用，独立数据沿用当前内容。插件回退无法撤销已写入的会话、变量或记忆。</li><li><strong>界面异常</strong>。开启插件安全模式可一次停用全部插件。退出后逐个启用，便于找出影响阅读的那一个。</li><li><strong>卸载时保留设置</strong>。默认保留插件独立数据。重装同标识插件之前确认是否复用。若选择「同时删除独立数据」，再次确认后无法在应用内恢复。</li></ul>
+<h2 id="卡片上的按钮没有反应">卡片上的按钮没有反应<a class="heading-anchor" href="#卡片上的按钮没有反应" aria-label="链接到此节">#</a></h2>
+<p>打开当前角色的「更多会话操作」，核对 HTML 显示和 JS 授权。卡内脚本、正则和快捷回复各有自己的入口。</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="文档数据表格"><table><thead><tr><th>想做的事</th><th>从哪里进入</th></tr></thead><tbody><tr><td>确认角色卡是否需要脚本权限</td><td><a href="./card-compat.html">互动卡、脚本与变量</a></td></tr><tr><td>查看卡片提供的控制项</td><td>酒馆工具箱 → 扩展与玩法 → 脚本面板</td></tr><tr><td>检查预设与角色卡的正则</td><td>酒馆工具箱 → 扩展与玩法 → 正则与脚本</td></tr><tr><td>准备常用的回复</td><td>酒馆工具箱 → 扩展与玩法 → 快速回复</td></tr></tbody></table></div>
+<p>原有实验扩展与新版格式不兼容。请留存原文件。开发者可查看源码包中的 <code>docs/Mori-Plugin-API-v1.md</code>、类型声明和 <code>examples/mori</code> 下的两个示例。</p>
+
+      <div class="doc-meta-bar">
+        <span>最后更新于 2027-01-01 · <a href="license.txt">许可与上游声明（MITNC-1.0）</a></span>
+        <a href="https://github.com/hanliu660-gif/MoriTavern/issues" target="_blank" rel="noopener">反馈文档问题</a>
+      </div>
+      <nav class="pager" aria-label="文档翻页"><a class="pager-card" href="./card-compat.html"><small>上一篇</small><strong>互动卡、脚本与变量</strong></a><a class="pager-card next" href="./sync-server.html"><small>下一篇</small><strong>备份与多端同步</strong></a></nav>
+    </main>
+
+    <aside class="toc" aria-label="本页目录">
+      <div class="toc-title">本页目录</div>
+      <a class="toc-link lvl-2" href="#用一则札记试做插件" data-toc-target="用一则札记试做插件">用一则札记试做插件</a><a class="toc-link lvl-2" href="#让模型协助制作" data-toc-target="让模型协助制作">让模型协助制作</a><a class="toc-link lvl-2" href="#安装、更新和回退" data-toc-target="安装、更新和回退">安装、更新和回退</a><a class="toc-link lvl-2" href="#卡片上的按钮没有反应" data-toc-target="卡片上的按钮没有反应">卡片上的按钮没有反应</a>
+    </aside>
+  </div>
+
+  <footer class="site-footer"><div><a href="../index.html" class="site-brand"><svg viewBox="0 0 44 44" width="39" height="39" fill="none" aria-hidden="true">
+  <path d="M22 4C12 13 8 19 5 27l13-3L22 4Zm2 5-2 15 13 4L24 9Z" fill="currentColor"/>
+  <path d="M3 31c14-9 24 7 38-2C32 46 16 28 3 35zM32 2l1.4 4.6L38 8l-4.6 1.4L32 14l-1.4-4.6L26 8l4.6-1.4L32 2Z" fill="var(--gilt)"/>
+</svg><span>森屿酒馆</span></a>
+    <nav aria-label="页脚"><a href="../docs/quickstart.html">快速开始</a><a href="../platforms.html">所有平台</a><a href="https://github.com/hanliu660-gif/MoriTavern/issues">问题反馈</a><a href="../docs/license.txt">许可协议</a></nav>
+    <p>© 千飞夏 · MoriTavern 基于 <a href="https://github.com/Sata1949/kedai">Kedai</a> 开发，森屿原创部分采用 MITNC-1.0 许可。</p>
+  </div></footer>
+  <script type="text/plain" id="raw-md"># 扩展管理与插件工作台
+
+在「设置 → 扩展与工具 → 扩展管理」或「酒馆工具箱 → 扩展与玩法 → 扩展管理」查看已安装的插件。没有安装任何插件时，可以直接聊天、导入角色卡和使用世界书。
+
+## 用一则札记试做插件
+
+1. 点「制作插件」，打开示例「旅途札记」。它会保留每个会话的一则摘录。
+2. 在「文件」中选 `main.js`，先修改面板标题，点「保存版本」。草稿名称只供本机查找，实际插件名称写在 `manifest.json` 中。
+3. 点「检查插件」。按提示检查语法、声明的能力与最低宿主版本。再点「运行预览」，在模拟会话中试用摘录和清除按钮。预览不会修改你的真实会话。
+4. 想保留一份可分发的文件，点「导出插件」得到 `.moriplugin` 包。要在当前设备试用，点「安装插件」，核对内容后安装。
+5. 返回扩展管理。新安装的插件默认停用。选择「启用」，读完权限再点「授权并启用」。打开有正文的会话，使用新面板摘录一句话。
+
+想试试外观变化，可以选择「纸间微光」。它展示如何把本地纹理、按钮和字体应用到日间与夜间。停用后，再到[阅读主题](./appearance.md)查看内置配色。
+
+## 让模型协助制作
+
+在工作台的「AI 制作」中说明想改的内容，例如“给札记加一个显示摘录字数的按钮”。勾选需要参考的文本文件，检查里面有没有不希望发给模型的信息。确认后才会调用所选模型，可能产生费用。酒馆不会自动附上聊天记录或二进制资源。
+
+查看提案中的文件差异，选择「放弃提案」或「采纳并保存」。采纳会记录修改前后的两个版本。仍需自行检查、预览和安装。可以在「版本」中找回先前的草稿。草稿留在当前设备的资料库，清理数据前请先导出想保留的插件。
+
+## 安装、更新和回退
+
+- **收到别人分享的插件**。点「导入插件」选择来源可信的 `.moriplugin`。核对作者、标识、版本和权限，特别留意能读取消息、修改资料或请求使用模型的能力。
+- **更新已有插件**。使用标识相同且版本更高的包。更新后检查新增权限，再决定是否启用。
+- **新版有问题**。先停用，再到「设置与权限」查看是否有上一版。回退只能执行一次，插件会停用，独立数据沿用当前内容。插件回退无法撤销已写入的会话、变量或记忆。
+- **界面异常**。开启插件安全模式可一次停用全部插件。退出后逐个启用，便于找出影响阅读的那一个。
+- **卸载时保留设置**。默认保留插件独立数据。重装同标识插件之前确认是否复用。若选择「同时删除独立数据」，再次确认后无法在应用内恢复。
+
+## 卡片上的按钮没有反应
+
+打开当前角色的「更多会话操作」，核对 HTML 显示和 JS 授权。卡内脚本、正则和快捷回复各有自己的入口。
+
+| 想做的事 | 从哪里进入 |
+| --- | --- |
+| 确认角色卡是否需要脚本权限 | [互动卡、脚本与变量](./card-compat.md) |
+| 查看卡片提供的控制项 | 酒馆工具箱 → 扩展与玩法 → 脚本面板 |
+| 检查预设与角色卡的正则 | 酒馆工具箱 → 扩展与玩法 → 正则与脚本 |
+| 准备常用的回复 | 酒馆工具箱 → 扩展与玩法 → 快速回复 |
+
+原有实验扩展与新版格式不兼容。请留存原文件。开发者可查看源码包中的 `docs/Mori-Plugin-API-v1.md`、类型声明和 `examples/mori` 下的两个示例。
+</script>
+  <script src="../assets/site-pages.js"></script>
+  <script src="../assets/site-shell.js"></script>
+</body>
+</html>

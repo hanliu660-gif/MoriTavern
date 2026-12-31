@@ -449,3 +449,72 @@ async fn session_mutations_return_409_while_generating() {
 
     state.pending_runs.lock().unwrap().remove(&sid);
 }
+
+#[tokio::test]
+async fn regreet_rejects_wrong_target_edited_opening_cleared_or_busy_history() {
+    let _guard = test_lock().await;
+    let (app, state) = app_with_state();
+    let cid = upload_card(app,json!({"spec":"chara_card_v2","name":"换开场保护","first_mes":"原文","alternate_greetings":["新开场"]})).await;
+    let (_, sess) = send_json(
+        app,
+        "POST",
+        "/api/chat/sessions",
+        json!({"character_id":cid}),
+    )
+    .await;
+    let sid = sess["id"].as_str().unwrap();
+    let path = format!("/api/chat/sessions/{sid}/regreet");
+    let first = state.sessions.get_messages(sid)[0].id;
+    for (body, want) in [
+        (
+            json!({"greeting_index":1,"expected_character_id":"other"}),
+            StatusCode::CONFLICT,
+        ),
+        (
+            json!({"greeting_index":1,"expected_message_count":0}),
+            StatusCode::CONFLICT,
+        ),
+        (
+            json!({"greeting_index":1,"expected_last_message_id":first+1}),
+            StatusCode::CONFLICT,
+        ),
+        (json!({"greeting_index":2}), StatusCode::BAD_REQUEST),
+    ] {
+        assert_eq!(send_json(app, "POST", &path, body).await.0, want);
+        assert_eq!(state.sessions.get_messages(sid)[0].id, first);
+    }
+    let (status,_) = send_json(app,"POST",&path,json!({"greeting_index":1,"expected_character_id":cid,"expected_message_count":1,"expected_last_message_id":first})).await;
+    assert_eq!(status, StatusCode::OK);
+    let next = state.sessions.get_messages(sid)[0].id;
+    assert_eq!(state.sessions.get_messages(sid)[0].content, "新开场");
+    assert_eq!(
+        send_json(
+            app,
+            "PUT",
+            &format!("/api/chat/messages/{next}?session_id={sid}"),
+            json!({"content":"改过的开场"})
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        send_json(app, "POST", &path, json!({"greeting_index":0}))
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(state.sessions.get_messages(sid)[0].content, "改过的开场");
+    state
+        .sessions
+        .add_message(sid, "user", "已经有正文", json!({}))
+        .unwrap();
+    assert_eq!(
+        send_json(app, "POST", &path, json!({"greeting_index":0}))
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(state.sessions.get_messages(sid).len(), 2);
+    assert_eq!(state.sessions.get_messages(sid)[1].content, "已经有正文");
+}

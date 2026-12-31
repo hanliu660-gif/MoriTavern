@@ -2,7 +2,6 @@
 // 测试钩子:最后一条 user 消息含 [[tool:name {...}]] 时,首轮返回 ToolCall 分块;
 // 后续轮次(消息数组含 role="tool" 结果)返回固定回复 —— 供集成测试验证工具循环。
 // [[tool_raw:name {...}]] 模拟「max_tokens 把 tool_call 参数 JSON 切成半截」
-// (任务引擎截断自愈,问题①);has_tool_result 固定回复分支内含回复钩子守卫
 // ([[reply_if:]]/[[reply:]] 优先,规划器侦察轮后的计划 JSON 产出用,问题②)。
 // [[tool_if:子串|name {...}]] 为**系统门控版工具钩子**(RPFLOW):仅当任一 system 含
 // 该子串时产出 ToolCall,用于按步骤精确投喂(deep 流程草稿/正文步无工具,
@@ -13,12 +12,7 @@ use tokio::sync::watch;
 
 /// [[tool_raw:]] 钩子的截断预算门限:max_tokens 低于该值视为「输出预算不足」,
 /// 返回左半 arguments(非法 JSON)+ Finish{length};达到即返回完整 tool_call。
-/// 取值须落在任务侧首轮输出预算与自愈翻倍值之间,使首轮截断、重发充足
-/// ——与 `TRUNC_TEXT_MIN_BUDGET` 同款「夹在首轮与翻倍值之间」口径。
-/// 首轮预算随任务缺省演进:TM-GEN-1 前 1024(门限 2048)→ TM-GEN-1 起 4096(门限 8192)
-/// → TM-SET-1 起 8192(门限 16384)→ TPROF-1 起 32768(门限 49152)→ TPROF-2 起 65536(门限本值 98304,翻倍后 131072 充足)。
-/// **改任务缺省输出上限时必须同批改本值**:否则首轮直接达到门限,四个截断自愈用例会
-/// 静默失去「首轮截断」形态(见文件末的常量关系单测)。
+/// 测试以 65,536 和 131,072 两档调用，保证第一档出现参数截断。
 const TOOL_RAW_MIN_BUDGET: u32 = 98_304;
 
 /// [[trunc_text:]]/[[trunc_fail:]] 钩子的截断预算门限:max_tokens 低于该值视为
@@ -455,7 +449,6 @@ impl MockConnector {
         }
 
         // 测试钩子:[[empty_if:子串]] → 仅当任一 system 消息含该子串时返回空内容(仅 Usage);
-        // 否则忽略本钩子、继续后续匹配。用于按调用方区分空输出注入点(任务模式 WP6:
         // 规划/步骤正常返回而「任务汇总者」调用返回空,测汇总路径的空输出分级重试)。
         // 与 [[reply:]] 共存时置于其后不影响 reply 在首个 "]]" 的截断语义。
         if let Some(needle) = extract_empty_if_marker(&last_user) {
@@ -541,7 +534,6 @@ impl MockConnector {
 
         // 测试钩子:[[reply_if:子串|内容]] → 仅当任一 system 消息含「子串」时回复「内容」;
         // 同一 user 消息可携带多条本钩子,按出现顺序取首个命中的(全部未命中则继续后续匹配)。
-        // 仅匹配 system 是有意设计:钩子文本本身常经 user 消息贯穿多阶段(任务引擎
         // planner/主 agent/审计/汇总共用同一目标文本),若匹配 user 会逐阶段自命中;
         // system 由各调用方提示词常量区分(team 规划器/审计员/汇总者,custom 步骤指令等)。
         // 供集成测试按「调用方身份」区分回复(批次 4.3b 六模式 team/custom 用)。
@@ -550,7 +542,6 @@ impl MockConnector {
         }
 
         // 测试钩子:[[reply_stream:内容...]] → 与 [[reply:]] 同截断语义(取到首个 "]]",
-        // 无 "]]" 取到行尾),但逐字切分为多 Token chunk 且无 sleep(批次 R4 任务模式
         // 流式输出测试用:[[reply:]] 系单 chunk 直出,无法验证攒批「事件数远小于
         // token 数」;默认分支虽逐字但每字 8ms,长文本测试过慢)。
         if let Some(reply) = extract_reply_stream_marker(&last_user) {
@@ -678,7 +669,6 @@ impl MockConnector {
         }
 
         // 测试钩子:[[finish:原因|内容]] → 返回 Token(内容)+ Finish{reason:原因}
-        //(可观测性问题①:模拟上游 max_tokens 截断,任务模式 finish_reason 透出测试用)。
         // 「原因」如 length/stop/content_filter;「内容」可省(缺省给固定半截文本)。
         // 内容与 [[reply:]] 同截断语义:取到首个 "]]" 为止,内容内含 "]]" 须用
         // \u005d 转义。置于各内容钩子之后、默认回复之前,不与 reply/reply_if 组合使用
@@ -758,24 +748,22 @@ impl Default for MockConnector {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services::settings_service::TASK_DEFAULT_OUTPUT_TOKENS;
+    const TEST_FIRST_BUDGET: u32 = 65_536;
 
-    /// 截断自愈钩子的预算门限必须严格落在「任务首轮输出预算」与「翻倍值」之间:
-    /// 首轮 < 门限(截断),翻倍值 ≥ 门限(成功)。改任务缺省输出上限时若忘了同步本值,
     /// 四个 `[[tool_raw:]]`/`[[tool_raw_fail:]]` 用例会静默退化,故用本单测钉死关系。
     /// 断言两侧都是编译期常量,clippy 的 `assertions_on_constants` 在此是误报:
     /// 这正是要守护的常量不变量。
     #[test]
     #[allow(clippy::assertions_on_constants)]
-    fn tool_raw_budget_threshold_sits_between_task_first_round_and_double() {
+    fn tool_raw_budget_threshold_sits_between_chat_first_round_and_double() {
         assert!(
-            TASK_DEFAULT_OUTPUT_TOKENS < TOOL_RAW_MIN_BUDGET,
-            "首轮 {TASK_DEFAULT_OUTPUT_TOKENS} 必须低于门限 {TOOL_RAW_MIN_BUDGET}"
+            TEST_FIRST_BUDGET < TOOL_RAW_MIN_BUDGET,
+            "首轮 {TEST_FIRST_BUDGET} 必须低于门限 {TOOL_RAW_MIN_BUDGET}"
         );
         assert!(
-            TOOL_RAW_MIN_BUDGET <= TASK_DEFAULT_OUTPUT_TOKENS.saturating_mul(2),
+            TOOL_RAW_MIN_BUDGET <= TEST_FIRST_BUDGET.saturating_mul(2),
             "门限 {TOOL_RAW_MIN_BUDGET} 不得超过首轮翻倍值 {}",
-            TASK_DEFAULT_OUTPUT_TOKENS.saturating_mul(2)
+            TEST_FIRST_BUDGET.saturating_mul(2)
         );
     }
 }

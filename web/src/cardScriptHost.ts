@@ -17,7 +17,7 @@ import {
   type SandboxScriptButton,
 } from './characterScriptSandbox';
 import { emptyVariables, type MvuVariables } from './mvu/variables';
-import { getPromptInject, savePromptInject } from './api/settings';
+import { getPromptInject } from './api/settings';
 import type { RegexScript } from './api/types';
 import { visibleCardScriptButtonsOf, type CardScript } from './cardScripts';
 import {
@@ -43,6 +43,7 @@ import {
   type OutboundHookInputPayload,
   type OutboundHookRunResult,
 } from './utils/sandboxOutboundBridge';
+import { isShimmedEsmSpecifier } from './utils/htmlCompat';
 import { isHighPrivilegeScriptsEnabled } from './utils/scriptPrivilege';
 import type { TavernPresetSnapshot, TavernRegex } from './utils/tavernRuntimeTypes';
 
@@ -237,27 +238,7 @@ export async function readFloorSummaries(): Promise<FloorSummary[]> {
 }
 
 /**
- * 单条楼层启停(PUT /api/prompt-inject;未变化不写,省一次全量落盘)。
- * 找不到 id 时返回 ok:false + 原列表(脚本可据此提示,而不是静默失败)。
- */
-export async function setFloorEnabled(
-  id: string,
-  enabled: boolean,
-): Promise<{ ok: boolean; floors: FloorSummary[]; error?: string }> {
-  const cfg = await getPromptInject();
-  const hit = cfg.floors.find((f) => f.id === id);
-  if (!hit) {
-    return { ok: false, error: `未找到楼层: ${id}`, floors: cfg.floors.map(toFloorSummary) };
-  }
-  if (hit.enabled !== enabled) {
-    cfg.floors = cfg.floors.map((f) => (f.id === id ? { ...f, enabled } : f));
-    await savePromptInject(cfg);
-  }
-  return { ok: true, floors: cfg.floors.map(toFloorSummary) };
-}
-
-/**
- * 沙箱 RPC 扩展:世界书读写 / 聊天消息读取 / 楼层读写(纯数据 op,不过 DOM 白名单)。
+ * 沙箱 RPC 扩展:世界书读写 / 聊天消息读取 / 旧楼层摘要(纯数据 op,不过 DOM 白名单)。
  * name 与 boot 下发的主世界书名不符时返回 null/false(对齐资源帧 shim 语义,
  * 防脚本读写其他角色的世界书——kedai 一角色一内嵌世界书)。
  */
@@ -436,7 +417,7 @@ export function makeCardScriptRpcExtensions(
       case 'preset-replace': {
         const name = typeof args[0] === 'string' ? args[0] : 'in_use';
         const preset = (args[1] && typeof args[1] === 'object' ? args[1] : {}) as TavernPresetSnapshot;
-        return { handled: true, value: await replacePresetHost(name, preset, opts.runtimeHub, opts.onPresetChanged) };
+        return { handled: true, value: await replacePresetHost(name, preset, opts.runtimeHub, opts.onPresetChanged, opts.characterId) };
       }
       case 'preset-load': {
         return { handled: true, value: await loadPresetHost(String(args[0] ?? ''), opts.runtimeHub, opts.onPresetChanged) };
@@ -476,13 +457,8 @@ export function makeCardScriptRpcExtensions(
           },
         };
       }
-      case 'floors-set-enabled': {
-        const id = String(args[0] ?? '');
-        if (!id) {
-          return { handled: true, value: { ok: false, error: '缺少楼层 id', floors: [] } };
-        }
-        return { handled: true, value: await setFloorEnabled(id, Boolean(args[1])) };
-      }
+      case 'floors-set-enabled':
+        return { handled: true, value: { ok: false, error: '旧配置仅供读取。', floors: [] } };
       default:
         return { handled: false };
     }
@@ -499,17 +475,6 @@ const ESM_SYNTAX =
   /^[ \t]*(?:import(?=[ \t]*['"*{])|import[ \t]+[A-Za-z_$]|import\.meta|export[ \t]*(?:default\b|const\b|let\b|var\b|function\b|class\b|async\b|\{|\*))/m;
 export function isEsmScript(content: string): boolean {
   return ESM_SYNTAX.test(content);
-}
-
-const SHIMMED_BARE_SPEC =
-  /^(?:vue|pinia|lodash(?:-es)?|zod|mvu|magvar(?:update)?|yaml|js-yaml|jquery|async-wait-until)(?:[@/].*)?$/i;
-const SHIMMED_CDN_SPEC =
-  /^https?:\/\/[^/\s]+\/(?:[^?\s#]*\/)?(?:vue|pinia|lodash(?:-es)?|zod|mvu|magvar(?:update)?|yaml|js-yaml|jquery|async-wait-until)(?:@[^/?#\s]*)?(?:\/|\+esm|\?|#|$)/i;
-
-function isShimmedEsmSpecifier(spec: string): boolean {
-  const clean = spec.trim();
-  if (!clean) return false;
-  return SHIMMED_BARE_SPEC.test(clean) || SHIMMED_CDN_SPEC.test(clean);
 }
 
 /**

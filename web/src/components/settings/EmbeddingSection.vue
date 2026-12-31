@@ -22,7 +22,8 @@ onMounted(() => {
 
 <template>
   <div v-show="props.show" class="sv-field">
-    <div class="sv-field-label"><span class="sv-supreme blue" /> 向量化模型</div>
+    <div class="sv-field-label"><span class="sv-supreme blue" /> 按意思查找记忆（向量化模型）</div>
+    <p class="sv-note">供记忆检索使用。普通聊天和查看已有记忆无需配置。</p>
     <p class="sv-note" style="margin: 0 0 var(--space-2-5); line-height: 1.8">
       记忆库的<strong>语义召回</strong>需要 embedding 服务：开启后，记忆写入时生成向量，
       召回时按「向量相似度 70% + 关键词 30%」混合排序。未配置时自动降级为纯关键词召回，

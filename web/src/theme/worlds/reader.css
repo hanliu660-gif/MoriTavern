@@ -1,0 +1,387 @@
+/* 插画会话的真实页面结构。选择器只触及原生组件，不对角色卡内部做全局重置。 */
+:root[data-illustrated] {
+  --reader-gap:clamp(48px,7vw,128px);
+  --reader-head:76px;
+  --reader-inset:22px;
+  --reader-cover:clamp(133px,18.5vh,195px);
+  --reader-edge:15px;
+  --reader-size:42px;
+  --reader-action:32px;
+  --reader-leading:1.94;
+  --reader-space:21px 4px 22px;
+  --reader-face: -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
+  --reader-round:10px;
+  --reader-prose:var(--reader-face);
+  --reader-dialogue-gap:5px;
+  --reader-voice:var(--scene-accent);
+  --reader-fg:var(--scene-fg,#eeeef8);
+  --reader-mix:76%;
+  --reader-axis:25px;
+  --reader-start:61px;
+  --reader-muted:var(--scene-dim);
+  --reader-text:var(--scene-ink);
+  --reader-key:var(--scene-accent);
+  --reader-tint:var(--scene-soft);
+  --reader-line:var(--scene-line);
+  --reader-button:color-mix(in srgb,var(--reader-text) 4%,transparent);
+}
+:root[data-illustrated] .sv-scene-icon { display:inline-block; vertical-align:middle; flex:none; pointer-events:none; }
+:root[data-illustrated] .sv-body .sv-agent-panel:not(.open) { border-left-width:0; }
+:root[data-illustrated] .sv-body .sv-roleplay-view {
+  container:reader / inline-size;
+  isolation:isolate; position:relative;
+  --reader-width:min(var(--scene-width),100cqw - var(--reader-gap));
+  font:14px/1.55 var(--reader-face); color:var(--reader-text);
+}
+:root[data-illustrated] .sv-body .sv-roleplay-view .sv-stage { flex:1; min-height:0; padding:0; background:transparent; }
+:root[data-illustrated] .sv-roleplay-view .sv-stage .sv-canvas {
+  padding:0; overflow-x:hidden; scrollbar-width:thin; scrollbar-gutter:stable both-edges;
+  background:transparent; border:0;
+}
+:root[data-illustrated] .sv-stage .sv-canvas .sv-chat-host {
+  width:var(--reader-width); max-width:calc(100% - 2px); margin-inline:auto;
+  padding:var(--reader-inset) 0 6px; border:0; background:transparent;
+}
+:root[data-illustrated] .sv-scene-cover {
+  position:relative; container:banner / size; isolation:isolate; overflow:hidden; flex:none;
+  width:100%; height:var(--reader-cover); border-radius:16px; background:#26214c; color:white;
+  box-shadow:0 5px 17px #03031419;
+}
+.sv-scene-art { width:100%; height:100%; background:var(--scene-plate) 73% 48% / cover no-repeat; }
+@container banner (min-aspect-ratio:7/1) { .sv-scene-art { background-size:100% 124%; } }
+.sv-scene-cover::after {
+  content:""; position:absolute; inset:0; pointer-events:none; border-radius:inherit;
+  background:linear-gradient(90deg,#070923db,#19103294 25%,#1d113142 39%,transparent 60%),linear-gradient(0deg,#0c0e2938,transparent 35%);
+  box-shadow:inset 0 0 0 1px #fef7ff30;
+}
+.sv-scene-caption {
+  position:absolute; z-index:1; left:4.2%; top:50%; transform:translateY(-50%);
+  max-width:48%; text-shadow:0 1px 4px #110b25a8;
+}
+.sv-scene-caption > :is(small,span) {
+  display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  color:#fff8f0; font:400 12px/1.55 var(--reader-face); letter-spacing:.085em;
+}
+.sv-scene-caption .sv-scene-icon { margin-right:6px; }
+.sv-scene-caption > small { color:#fff5dc; }
+.sv-scene-caption > small::after { content:""; display:inline-block; margin-left:7px; width:52px; height:1px; background:linear-gradient(90deg,#ffe4a8ac,transparent); vertical-align:middle; }
+.sv-scene-cover h2.sv-scene-title {
+  margin:6px 0 10px; color:#fff; letter-spacing:.12em;
+  font:700 clamp(25px,2.4vw,36px)/1.4 var(--scene-book); white-space:nowrap;
+  overflow:hidden; text-overflow:ellipsis;
+}
+.sv-scene-title .sv-title-text { text-wrap:nowrap; }
+.sv-scene-welcome { padding:24px 4px; font-size:15px; }
+.sv-scene-intro { display:flex; align-items:flex-start; gap:var(--reader-edge); line-height:1.94; }
+.sv-scene-intro h3 { margin:0 0 6px; color:var(--reader-key); font-weight:600; font-size:15px; }
+.sv-scene-intro p { margin:0; font-size:var(--chat-font-size,16px); display:-webkit-box; -webkit-line-clamp:5; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; white-space:pre-line; }
+.sv-scene-start,.sv-scene-others { display:flex; flex-wrap:wrap; gap:8px; margin:20px 0 0 calc(var(--reader-size) + var(--reader-edge)); }
+.sv-scene-welcome :is(button,summary) {
+  cursor:pointer; display:inline-flex; align-items:center; gap:7px; padding:8px 11px; color:var(--reader-key);
+  font-size:13px; line-height:20px; background:var(--reader-button); border:1px solid var(--reader-line); border-radius:var(--reader-round);
+}
+.sv-scene-welcome details[open] { display:flex; flex-wrap:wrap; }
+.sv-scene-welcome button:hover { background:var(--reader-tint); }
+.sv-scene-others button { max-width:100%; background:none; border:0; padding-inline:3px; }
+.sv-scene-others button > span:last-child { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+
+/* 品牌区和阅读顶栏共用同一条基线。 */
+:root[data-illustrated] .sv-body :is(.sv-sidebar:where(:not(.wide)) .sv-side-head,.sv-roleplay-view .sv-topbar) {
+  display:flex; align-items:center; flex:none; height:var(--reader-head); min-height:var(--reader-head);
+  border:0; border-bottom:1px solid var(--reader-line); margin:0; gap:13px;
+  color:var(--reader-text); font:14px/1.55 var(--reader-face); position:relative;
+}
+:root[data-illustrated] .sv-body .sv-roleplay-view .sv-topbar {
+  height:calc(var(--reader-head) + var(--safe-top));
+  padding:var(--safe-top) clamp(18px,2.1vw,38px) 0; flex-wrap:nowrap; overflow:visible; z-index:8;
+}
+:root[data-illustrated] .sv-topbar .sv-topbar-right {
+  display:flex; align-items:center; flex:none; margin:0; gap:13px; white-space:normal; overflow:visible;
+}
+.sv-scene-who,.sv-scene-bindings,.sv-scene-pill,.sv-scene-tool,.sv-scene-library,
+.sv-scene-new-row,.sv-scene-new-row button,.sv-scene-session,.sv-scene-subhead,.sv-scene-brand,.sv-scene-fold {
+  display:flex; align-items:center; min-width:0; gap:8px; text-align:left;
+  color:var(--reader-text); border:0; background:none; padding:0; font:inherit;
+}
+.sv-scene-who { flex:1 1 0; gap:11px; }
+.sv-scene-who > span:last-child { min-width:0; }
+.sv-scene-who :is(b,small),.sv-scene-pill > span,.sv-scene-session > span {
+  display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+.sv-scene-who b { font-size:17px; font-weight:550; line-height:1.45; }
+.sv-scene-who small { font-size:12px; font-weight:400; color:var(--reader-muted); line-height:1.55; margin-top:3px; }
+:root[data-illustrated] .sv-scene-who .sv-avatar { flex:none; width:39px; height:39px; border-radius:50%; }
+.sv-scene-bindings { flex:none; padding-right:14px; border-right:1px solid var(--reader-line); }
+.sv-scene-pill,.sv-scene-tool {
+  position:relative; white-space:nowrap; height:36px; padding:0 12px; background:var(--reader-button);
+  border:1px solid var(--reader-line); border-radius:var(--reader-round); font:500 13px/1.4 var(--reader-face);
+}
+.sv-scene-pill > span { max-width:clamp(65px,9cqw,180px); }
+.sv-scene-pill .sv-scene-icon:first-child { color:var(--reader-key); }
+.sv-scene-pill select { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; }
+.sv-scene-tool { color:var(--reader-key); font-weight:600; background:var(--reader-tint); }
+:root[data-illustrated] .sv-topbar .sv-topbar-right .sv-appearance-switch,
+:root[data-illustrated] .sv-topbar .sv-topbar-right .sv-topbar-more-btn,.sv-scene-library,.sv-scene-fold {
+  width:36px; height:36px; flex:none; display:inline-flex; align-items:center; justify-content:center;
+  color:var(--reader-text); background:transparent; border:0; box-shadow:none; padding:0; border-radius:var(--reader-round);
+}
+:root[data-illustrated] .sv-topbar .sv-topbar-more .sv-topbar-more-btn { font-size:23px; }
+:root[data-illustrated] .sv-topbar .sv-topbar-right .sv-appearance-switch { order:-1; }
+:root[data-illustrated] .sv-topbar .sv-appearance-switch span,.sv-topbar .sv-scene-library:not(.folded) { display:none; }
+:root[data-illustrated] .sv-topbar .sv-topbar-more-menu .sv-topbar-narrow-only { display:block; }
+:root[data-illustrated] .sv-topbar .sv-topbar-more-menu { text-align:left; max-height:min(74dvh,680px); overflow:auto; white-space:normal; }
+.sv-scene-pill:focus-within,.sv-scene-who:focus-visible,.sv-scene-tool:focus-visible,
+.sv-scene-welcome button:focus-visible { outline:2px solid var(--reader-key); outline-offset:3px; }
+
+/* 角色库与最近会话。很多角色时只滚动角色列表，最近会话始终可以访问。 */
+:root[data-illustrated] .sv-body .sv-sidebar:not(.wide) {
+  --shelf-width:clamp(248px,20.6vw,302px); width:var(--shelf-width); min-width:0; flex:none; color:var(--reader-text);
+  font:14px/1.55 var(--reader-face);
+}
+:root[data-illustrated] .sv-body .sv-sidebar:not(.wide) .sv-side-head { padding:0 15px 0 21px; z-index:3; }
+:root[data-illustrated] .sv-sidebar:not(.wide) .sv-brand { width:100%; margin:0; min-width:0; gap:5px; }
+.sv-scene-brand { gap:9px; color:var(--reader-key); white-space:nowrap; }
+.sv-scene-brand strong { color:var(--reader-text); font:700 19px/1.4 var(--scene-book); letter-spacing:.055em; }
+:root[data-illustrated] .sv-sidebar:not(.wide) .sv-brand .sv-conn { background:none; border:0; padding:0; color:var(--reader-muted); font:400 11px/1.4 var(--reader-face); }
+:root[data-illustrated] .sv-sidebar:not(.wide) .sv-tokens { position:absolute; top:100%; left:10px; right:10px; padding:10px; margin-top:4px; background:var(--scene-panel); color:var(--scene-ink); border:1px solid var(--scene-line); border-radius:10px; box-shadow:var(--shadow-lg); }
+:root[data-illustrated] .sv-sidebar:not(.wide) .sv-side-foot { order:3; min-height:67px; padding-inline:14px; }
+:root[data-illustrated] .sv-sidebar:not(.wide) > .flex { padding:0 15px; }
+.sv-scene-shelf { padding:22px 0 0; overflow-y:auto; scrollbar-width:thin; }
+.sv-scene-new-row { flex:none; }
+.sv-scene-new-row button { justify-content:center; flex:none; width:42px; height:42px; font-size:14px; border:1px solid var(--reader-line); border-radius:var(--reader-round); background:var(--reader-button); }
+.sv-scene-new-row .sv-scene-new { flex:1; font-weight:550; background:var(--reader-tint); color:var(--reader-key); }
+.sv-scene-shelf .sv-char-toolbar { margin:10px 0 0; flex:none; }
+.sv-scene-subhead { width:100%; justify-content:space-between; height:28px; flex:none; margin:21px 0 7px; padding:0 6px 0 11px; color:var(--reader-muted); font-size:13px; letter-spacing:.08em; }
+.sv-scene-shelf .sv-scene-characters { padding:0; flex:0 0 auto; max-height:min(194px,max(135px,42%)); overflow:auto; scrollbar-width:thin; }
+:root[data-illustrated] .sv-scene-characters .sv-char-item {
+  margin:0; display:flex; align-items:center; gap:12px; height:62.6px; width:100%; min-height:62.6px; padding:10px 12px;
+  background:transparent; border:none; border-radius:var(--reader-round); box-shadow:none; text-align:left;
+}
+:root[data-illustrated] .sv-scene-characters .sv-char-item + .sv-char-item { margin-top:3px; }
+:root[data-illustrated] .sv-scene-characters .sv-char-item .sv-avatar { flex:none; width:37px; height:37px; border-radius:50%; }
+:root[data-illustrated] .sv-scene-characters .sv-char-item .sv-char-name { font-size:15px; line-height:1.4; font-weight:550; color:var(--reader-text); }
+:root[data-illustrated] .sv-scene-characters .sv-char-item .sv-char-desc { display:block; color:var(--reader-muted); font-size:12px; font-weight:400; line-height:1.55; margin-top:3px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.sv-scene-recent { flex:none; border-top:1px solid var(--reader-line); margin-top:18px; padding:12px 0; }
+.sv-scene-recent .sv-scene-subhead { margin-top:0; }
+.sv-scene-session { width:100%; gap:10px; padding:10px 12px; height:45px; font-size:13px; color:var(--reader-muted); border-radius:var(--reader-round); }
+.sv-scene-session + .sv-scene-session { margin-top:3px; }
+.sv-scene-session > span { flex:1; }
+.sv-scene-session time { font-size:11px; color:var(--reader-muted); }
+:root[data-illustrated] .sv-scene-characters .sv-char-item.active,.sv-scene-session[aria-current] { color:var(--reader-key); background:var(--reader-tint); }
+:root[data-illustrated] .sv-sidebar:not(.wide) :is(.sv-scene-fold,.sv-scene-new-row button,.sv-char-item,.sv-scene-session,.sv-scene-subhead):hover,
+:root[data-illustrated] .sv-topbar :is(.sv-scene-pill,.sv-scene-tool,.sv-appearance-switch,.sv-topbar-more-btn):hover {
+  background-color:color-mix(in srgb,var(--reader-key) 15%,transparent);
+}
+
+/* 书卷用统一的头像列。脚本、整页 HTML、代码块和经典气泡保留自己的渲染规则。 */
+:root[data-illustrated][data-chat-style=theater] .sv-chat-host .sv-msg:is(.user,.assistant) {
+  margin:0; position:relative; gap:var(--reader-edge); padding:var(--reader-space); min-width:0;
+  align-items:flex-start; color:var(--reader-text); border:0; background:transparent;
+}
+:root[data-illustrated][data-chat-style=theater] .sv-chat-host .sv-msg.user:has(.sv-scene-user) {
+  display:grid; grid-template-columns:var(--reader-size) minmax(0,1fr); column-gap:var(--reader-edge);
+  row-gap:0; align-items:start; justify-items:stretch;
+}
+:root[data-illustrated][data-chat-style=theater] .sv-msg.user:has(.sv-scene-user) > :not(.sv-avatar) { grid-column:2; }
+:root[data-illustrated][data-chat-style=theater] .sv-chat-host .sv-msg .sv-avatar,
+:root[data-illustrated] .sv-scene-intro .sv-avatar {
+  width:var(--reader-size); height:var(--reader-size); border-radius:50%; margin-top:3px; flex:none;
+  align-self:start; font:600 16px/1 var(--reader-face); grid-area:1 / 1 / 3 / 2;
+}
+:root[data-chat-style=bubble] .sv-scene-user { display:none; }
+:root[data-illustrated] .sv-chat-host .sv-msg .sv-msg-name {
+  display:flex; align-items:center; gap:10px; min-width:0; font:650 15px/1.55 var(--reader-prose);
+  color:var(--reader-key); letter-spacing:.025em; white-space:nowrap; overflow:hidden;
+}
+:root[data-illustrated][data-chat-style=theater] .sv-chat-host .sv-msg .sv-msg-name { height:30px; margin:0 0 5px; padding-right:34%; }
+:root[data-illustrated] .sv-chat-host .sv-msg.user .sv-msg-name { color:var(--scene-teal,#8ed8cd); }
+:root[data-illustrated] .sv-chat-host .sv-msg-name time { font:400 12px/1.55 var(--reader-face); letter-spacing:0; color:var(--reader-muted); }
+.sv-msg-name small { font-size:11px; line-height:1.5; padding:1px 5px; border-radius:5px; font-family:var(--reader-face); font-weight:500; color:color-mix(in srgb,var(--reader-voice) 72%,var(--reader-fg)); background:color-mix(in srgb,var(--reader-voice) 9%,transparent); }
+:root[data-illustrated][data-chat-style=theater] .sv-chat-host .sv-msg :is(.sv-chat-reply,.sv-chat-prose) {
+  width:100%; max-width:none; margin:0; padding:0; border:0; border-radius:0;
+  background:transparent; box-shadow:none; color:var(--reader-text);
+  font:400 var(--chat-font-size,16px)/var(--reader-leading) var(--reader-prose);
+  letter-spacing:var(--reader-spacing,.028em); overflow-wrap:anywhere; line-break:strict; text-wrap:pretty;
+}
+:root[data-illustrated][data-chat-style=theater] .sv-chat-host :is(.sv-chat-prose,.sv-chat-reply > div) > p { font:inherit; margin:0; }
+:root[data-illustrated][data-chat-style=theater] .sv-chat-host :is(.sv-chat-prose,.sv-chat-reply > div) > p + p { margin-top:var(--reader-dialogue-gap); }
+:root[data-illustrated][data-chat-style=theater] .sv-chat-host .sv-msg .sv-msg-actions {
+  position:absolute; inset:20px 4px auto auto; display:flex; align-items:center; justify-content:flex-end; flex-wrap:nowrap;
+  gap:3px; opacity:1; visibility:visible; pointer-events:auto; margin:0; padding:0; transform:none;
+}
+:root[data-illustrated] .sv-chat-host .sv-msg-actions .sv-msg-action {
+  height:var(--reader-action); min-width:var(--reader-action); padding:0 6px; font-size:12px;
+  background:transparent; border:0; color:var(--reader-muted); white-space:nowrap;
+}
+:root[data-illustrated] .sv-chat-host .sv-msg-actions .sv-msg-action:hover { color:var(--reader-key); background:var(--reader-tint); }
+:root[data-illustrated] .sv-chat-host .sv-msg-actions .sv-msg-more-menu { z-index:6; background:var(--scene-panel); color:var(--reader-text); }
+@media (max-height:800px) {
+  :root[data-illustrated] { --reader-head:65px; --reader-cover:clamp(110px,17vh,140px); --reader-space:15px 3px; --reader-leading:1.83; --reader-inset:16px; }
+  .sv-scene-cover h2.sv-scene-title { margin:3px 0 5px; }
+  :root[data-illustrated][data-chat-style=theater] .sv-chat-host .sv-msg .sv-msg-actions { top:14px; }
+}
+@media (max-width:1080px) { :root[data-illustrated] { --reader-gap:48px; } }
+@media (min-width:768px) {
+  :root[data-illustrated] .sv-body .sv-sidebar:not(.wide) {
+    transition:transform .29s var(--ease-out), margin-right .29s var(--ease-out), visibility 0s;
+  }
+  :root[data-illustrated] .sv-body .sv-sidebar.folded:not(.wide) {
+    visibility:hidden; transform:translateX(-100%); margin-right:calc(-1 * var(--shelf-width));
+    pointer-events:none; transition-delay:0s,0s,.29s;
+  }
+}
+@media (min-width:768px) and (max-width:925px) {
+  :root[data-illustrated] .sv-body .sv-sidebar:not(.wide) {
+    position:absolute; inset:0 auto 0 0; z-index:14; width:305px;
+  }
+  :root[data-illustrated] .sv-body .sv-sidebar:not(.wide,.expanded) {
+    visibility:hidden; transform:translateX(-100%); pointer-events:none; transition-delay:0s,0s,.29s;
+  }
+}
+@media (max-width:925px) { :root[data-illustrated] .sv-topbar .sv-scene-library { display:inline-flex; } }
+@media (max-width:767px) {
+  :root[data-illustrated] .sv-body .sv-sidebar:not(.wide) { width:min(85vw,315px); }
+  :root[data-illustrated] .sv-sidebar:not(.wide) .sv-scene-fold { display:none; }
+}
+@container reader (max-width:790px) {
+  :root[data-illustrated] .sv-body .sv-roleplay-view .sv-topbar { gap:6px; padding-inline:12px; }
+  .sv-scene-pill { padding-inline:8px; gap:5px; }
+  .sv-scene-bindings { gap:6px; padding-right:6px; }
+  :root[data-illustrated] .sv-topbar .sv-topbar-right { gap:6px; }
+}
+@container reader (max-width:690px) {
+  :root[data-illustrated] .sv-body .sv-roleplay-view .sv-topbar {
+    display:grid; grid-template-columns:32px 36px minmax(0,1fr) auto; grid-template-rows:60px 48px;
+    height:calc(60px + var(--safe-top)); min-height:60px; margin-bottom:48px; padding:var(--safe-top) 11px 0; gap:0 3px;
+  }
+  .sv-scene-who { grid-column:3; grid-row:1; gap:9px; }
+  .sv-scene-who b { font-size:15px; }
+  .sv-scene-who small { font-size:11px; margin-top:2px; }
+  :root[data-illustrated] .sv-topbar .sv-scene-who .sv-avatar { width:33px; height:33px; }
+  .sv-scene-bindings { --reader-text:var(--scene-ink); --reader-key:var(--scene-accent); --reader-line:var(--scene-line); grid-row:2; grid-column:1 / -1; padding:0 0 6px 2px; border:0; }
+  .sv-scene-pill { height:33px; font-size:12px; }
+  .sv-scene-pill > span { max-width:24cqw; }
+  :root[data-illustrated] .sv-topbar .sv-topbar-right { grid-row:1; grid-column:4; gap:4px; }
+
+  :root[data-illustrated] .sv-topbar .sv-topbar-right .sv-mobile-theme-btn { position:absolute; right:14px; top:calc(63px + var(--safe-top)); color:var(--scene-accent); }
+  .sv-scene-tool { font-size:12px; gap:5px; height:38px; padding:0 8px; }
+  :root[data-illustrated] .sv-stage .sv-canvas .sv-chat-host { width:min(540px,100cqw - 30px); padding-top:10px; }
+  :root[data-illustrated] .sv-roleplay-view .sv-stage .sv-canvas { scrollbar-width:none; scrollbar-gutter:auto; }
+  :root[data-illustrated][data-chat-style=theater] .sv-chat-host .sv-msg.assistant { display:flex; }
+  :root[data-illustrated][data-chat-style=theater] .sv-chat-host .sv-msg.assistant > .sv-avatar { position:static; }
+  :root[data-illustrated][data-chat-style=theater] .sv-chat-host .sv-msg.assistant .sv-msg-name { padding-left:0; }
+  :root[data-illustrated] .sv-stage .sv-scene-cover { height:clamp(94px,12.3vh,115px); border-radius:12px; }
+  .sv-scene-cover .sv-scene-caption { left:5%; max-width:48%; }
+  .sv-scene-cover h2.sv-scene-title { font-size:23px; letter-spacing:.075em; margin:4px 0 6px; }
+  .sv-scene-caption > :is(small,span) { font-size:11px; }
+  :root[data-illustrated] .sv-chat-host { --reader-size:33px; --reader-edge:10px; --reader-space:12px 2px 12px 1px; --reader-leading:1.81;
+    --reader-spacing:.012em; --reader-dialogue-gap:3px; --reader-axis:17.5px; --reader-start:44px; --reader-action:36px; }
+  :root[data-illustrated] .sv-chat-host .sv-msg .sv-msg-name { font-size:14px; gap:7px; }
+  :root[data-illustrated][data-chat-style=theater] .sv-chat-host .sv-msg .sv-msg-actions {
+    position:relative; inset:auto; flex-wrap:wrap; margin:3px 0 0; justify-content:flex-end; gap:1px;
+  }
+  :root[data-illustrated][data-chat-style=theater] .sv-chat-host .sv-msg .sv-msg-name { padding-right:0; height:32px; margin-bottom:4px; }
+  :root[data-illustrated][data-chat-style=theater] .sv-chat-host .sv-msg :is(.sv-chat-reply,.sv-chat-prose) { font-size:var(--chat-font-size,15px); }
+  .sv-scene-start,.sv-scene-others { margin-left:0; }
+}
+@container reader (max-width:365px) {
+  :root[data-illustrated] .sv-stage .sv-canvas .sv-chat-host { width:calc(100cqw - 24px); }
+  .sv-scene-pill > span { max-width:18cqw; }
+  .sv-scene-pill { padding-inline:6px; gap:3px; }
+  .sv-scene-tool { font-size:0; gap:0; }
+}
+:root[data-illustrated] .sv-chat-host .sv-msg-actions .sv-msg-action { display:inline-flex; align-items:center; justify-content:center; }
+@container reader (max-width:690px) {
+  :root[data-illustrated][data-chat-style=theater] .sv-chat-host .sv-msg .sv-msg-actions:not(:has(.sv-swipe-btn)):not(:has([title*="朗读"])) {
+    position:absolute; inset:10px 2px auto auto; margin:0; gap:2px;
+  }
+  :root[data-illustrated][data-chat-style=theater] .sv-chat-host .sv-msg:has(.sv-msg-actions):not(:has(.sv-swipe-btn)) .sv-msg-name { padding-right:154px; }
+  :root[data-illustrated] .sv-chat-host .sv-msg-actions .sv-msg-action { padding:0 4px; min-width:var(--reader-action); width:var(--reader-action); }
+}
+
+/* 行内引语保留 Markdown 原排版。整行对白沿用当前发言人的字色和悬挂缩进。 */
+:root[data-illustrated] .sv-chat-host .sv-msg.user { --reader-voice:var(--scene-teal,#8ed8cd); }
+.sv-history-block { display:flow-root; }
+:root[data-illustrated][data-chat-style=theater] .sv-chat-host .sv-msg q.sv-dialogue {
+  display:block; margin:0; text-indent:-.5em; font-weight:500;
+  color:color-mix(in srgb,var(--reader-voice) var(--reader-mix),var(--reader-fg));
+}
+:root[data-illustrated][data-chat-style=theater] .sv-chat-host .sv-msg q.sv-dialogue-after { margin-top:var(--reader-dialogue-gap); }
+:root[data-illustrated][data-chat-style=theater] .sv-chat-host .sv-msg q.sv-dialogue + br { display:none; }
+:root[data-illustrated][data-chat-style=theater] .sv-chat-host :is(.sv-msg + .sv-msg, :where(.sv-history-block + .sv-history-block) > .sv-msg:first-child):is(.user,.assistant)::before,
+:root[data-illustrated][data-chat-style=theater] .sv-chat-host :is(.sv-msg + .sv-msg, :where(.sv-history-block + .sv-history-block) > .sv-msg:first-child):is(.user,.assistant)::after {
+  content:""; position:absolute; pointer-events:none;
+}
+:root[data-illustrated][data-chat-style=theater] .sv-chat-host :is(.sv-msg + .sv-msg, :where(.sv-history-block + .sv-history-block) > .sv-msg:first-child)::before {
+  inset:0 0 auto var(--reader-start); height:1px;
+  background:linear-gradient(90deg,var(--scene-rim),var(--scene-line) 18%,var(--scene-line) 78%,transparent);
+}
+:root[data-illustrated][data-chat-style=theater] .sv-chat-host :is(.sv-msg + .sv-msg, :where(.sv-history-block + .sv-history-block) > .sv-msg:first-child)::after {
+  left:var(--reader-axis); top:0; transform:translate(-50%,-50%);
+}
+:root[data-illustrated] .sv-scene-user img { display:block; width:100%; height:100%; object-fit:cover; border-radius:inherit; }
+:root[data-illustrated] .sv-body .sv-chat-host .sv-msg-name time { font-variant-numeric:tabular-nums; flex:none; }
+:root[data-illustrated] .sv-body .sv-chat-host .sv-msg-name { text-overflow:ellipsis; }
+:root[data-illustrated] .sv-chat-host .sv-msg-actions .sv-msg-action .sv-scene-icon { width:16px; height:16px; }
+@container reader (max-width:690px) {
+  :root[data-illustrated] .sv-body .sv-chat-host q.sv-dialogue { letter-spacing:0; }
+  .sv-scene-caption > small::after { width:28px; }
+  :root[data-illustrated] .sv-chat-host .sv-msg-actions .sv-msg-action .sv-scene-icon { width:15px; height:15px; }
+  :root[data-illustrated][data-chat-style=theater] .sv-chat-host .sv-msg:has(.sv-msg-actions > :nth-child(5)) .sv-msg-name { padding-right:190px; }
+  :root[data-illustrated][data-chat-style=theater] .sv-chat-host .sv-msg:has(.sv-msg-actions > :nth-child(5)) .sv-msg-name time { display:none; }
+}
+@container reader (max-width:365px) {
+  :root[data-illustrated] .sv-chat-host { --reader-action:32px; }
+  :root[data-illustrated] .sv-chat-host .sv-msg-name time { display:none; }
+  :root[data-illustrated][data-chat-style=theater] .sv-chat-host .sv-msg:has(.sv-msg-actions > :nth-child(5)) .sv-msg-actions { position:static; }
+  :root[data-illustrated][data-chat-style=theater] .sv-chat-host .sv-msg:has(.sv-msg-actions > :nth-child(5)) .sv-msg-name { padding:0; }
+  .sv-scene-cover h2.sv-scene-title { font-size:20px; }
+}
+
+/* 返回入口与会话名在同一行。收窄后保留模式切换和工具箱入口。 */
+.sv-scene-back {
+  display:inline-flex; align-items:center; justify-content:center; width:36px; height:36px;
+  flex:none; margin-right:-6px; color:var(--reader-key); background:none; border:0;
+  padding:0; border-radius:var(--reader-round); cursor:pointer;
+}
+.sv-scene-back:hover { background:var(--reader-tint); }
+.sv-scene-who b .sv-scene-icon { margin-left:3px; color:var(--reader-muted); }
+:root[data-illustrated] .sv-roleplay-view .sv-topbar .sv-topbar-right .sv-appearance-switch {
+  position:static; width:auto; height:36px; gap:8px; padding:0 12px; margin:0;
+  background:var(--reader-button); border:1px solid var(--reader-line);
+  font:400 13px/1.4 var(--reader-prose); color:var(--reader-text);
+}
+:root[data-illustrated] .sv-roleplay-view .sv-topbar .sv-appearance-switch span { display:inline; }
+:root[data-illustrated] .sv-topbar .sv-appearance-switch svg { color:var(--reader-key); width:17px; height:17px; }
+:root[data-illustrated] .sv-body .sv-roleplay-view .sv-topbar .sv-scene-pill { gap:8px; }
+@container reader (max-width:850px) {
+  :root[data-illustrated] .sv-roleplay-view .sv-topbar .sv-topbar-right .sv-appearance-switch { padding:0 8px; gap:4px; }
+  :root[data-illustrated] .sv-body .sv-roleplay-view .sv-topbar .sv-scene-pill { gap:5px; }
+}
+@container reader (max-width:690px) {
+  .sv-scene-back { margin:0; width:32px; height:40px; }
+  :root[data-illustrated] .sv-roleplay-view .sv-topbar .sv-topbar-right .sv-appearance-switch {
+    width:61px; font-size:12px; height:35px; gap:5px;
+  }
+  :root[data-illustrated] .sv-roleplay-view .sv-topbar .sv-topbar-more-btn { width:40px; height:40px; }
+  :root[data-illustrated] .sv-roleplay-view .sv-topbar .sv-scene-library { display:inline-flex; grid-column:2; grid-row:1; }
+  :root[data-illustrated] .sv-body .sv-roleplay-view .sv-topbar .sv-scene-bindings {
+    height:48px; margin-inline:-11px; padding:0 60px 6px 15px; gap:6px; background:var(--scene-bg);
+  }
+  :root[data-palette=dusk] .sv-body .sv-roleplay-view .sv-topbar .sv-scene-bindings { background:linear-gradient(110deg,var(--scene-soft),transparent),var(--scene-bg); }
+  :root[data-palette=lagoon] .sv-body .sv-roleplay-view .sv-topbar .sv-scene-bindings { background:transparent; }
+  :root[data-palette=lodge] .sv-body .sv-roleplay-view .sv-topbar .sv-scene-bindings { background:var(--scene-side); padding-top:2px; }
+  :root[data-illustrated] .sv-body .sv-roleplay-view .sv-topbar .sv-scene-pill { padding-inline:9px; gap:8px; height:32px; }
+  .sv-scene-pill svg:first-child { width:15px; }
+  .sv-scene-pill > span { max-width:22cqw; }
+}
+@container reader (max-width:460px) {
+  .sv-scene-tool span { display:none; }
+  :root[data-illustrated] .sv-topbar .sv-scene-tool { width:38px; gap:0; padding:0; justify-content:center; }
+}
+@container reader (max-width:370px) {
+  :root[data-illustrated] .sv-roleplay-view .sv-topbar .sv-topbar-right .sv-appearance-switch { width:36px; }
+  :root[data-illustrated] .sv-roleplay-view .sv-topbar .sv-appearance-switch span { display:none; }
+  :root[data-illustrated] .sv-body .sv-roleplay-view .sv-topbar .sv-scene-pill { padding-inline:5px; gap:4px; }
+  .sv-scene-pill > span { max-width:18cqw; }
+}

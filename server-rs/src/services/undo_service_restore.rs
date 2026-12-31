@@ -30,10 +30,25 @@ impl UndoService {
             Err(_) => return Err(RESTORE_BUSY_MESSAGE.to_string()),
         };
         // 2) 预检整批 + 解析 payload(不通过则零改动零删除)
+        let character_id = self
+            .sessions
+            .get(&session_id)
+            .ok_or_else(|| "会话不存在,无法回退".to_string())?
+            .character_id;
         let mut steps: Vec<RestoreStep> = Vec::with_capacity(batch.len());
         for item in &batch {
             let payload = precheck_payload(&item.id, &item.payload_raw)
                 .map_err(|e| format!("预检未通过,未做任何修改:{e}"))?;
+            if let Some(mid) = payload.get("inserted_id").and_then(Value::as_i64) {
+                self.memory
+                    .check_undo_owner(mid, &character_id, &session_id)
+                    .map_err(|e| format!("预检未通过,未做任何修改:{e}"))?;
+            }
+            if payload["target_kind"] == "character_book"
+                && payload["target_id"].as_str() != Some(character_id.as_str())
+            {
+                return Err("预检未通过,角色世界书与当前会话不一致".into());
+            }
             steps.push(RestoreStep {
                 id: item.id.clone(),
                 label: item.label.clone(),
@@ -41,11 +56,7 @@ impl UndoService {
             });
         }
         // character_id 以会话记录为权威(文件区/记忆恢复需要)
-        let character_id = self
-            .sessions
-            .get(&session_id)
-            .map(|s| s.character_id)
-            .ok_or_else(|| "会话不存在,无法回退".to_string())?;
+
         // 3) 逆序应用(新→旧):整批一起回到目标时点
         let total = steps.len();
         for (done, step) in steps.iter().enumerate() {
@@ -123,47 +134,6 @@ impl UndoService {
         payload: &Value,
     ) -> Result<(), String> {
         match payload.get("kind").and_then(|v| v.as_str()) {
-            Some("files") => {
-                let entries = payload
-                    .get("entries")
-                    .and_then(|v| v.as_array())
-                    .cloned()
-                    .unwrap_or_default();
-                for entry in entries.iter().rev() {
-                    self.restore_file_entry(character_id, entry)?;
-                }
-                Ok(())
-            }
-            Some("bubble_insert") => {
-                let Some(mid) = payload.get("message_id").and_then(|v| v.as_i64()) else {
-                    return Err("快照缺少气泡 id,无法回退".into());
-                };
-                // 幂等删除:Ok(false)= 行本来就不存在(已被 truncate/手动删除);
-                // SQL 失败必须上抛——宽松 delete_message 吞错会让 restore 误报成功。
-                self.sessions
-                    .try_delete_message(session_id, mid)
-                    .map_err(|e| format!("删除气泡 #{mid} 失败: {e}"))?;
-                Ok(())
-            }
-            Some("replace") => {
-                let files = payload
-                    .get("files")
-                    .and_then(|v| v.as_array())
-                    .cloned()
-                    .unwrap_or_default();
-                for entry in files.iter().rev() {
-                    self.restore_file_entry(character_id, entry)?;
-                }
-                let bubbles = payload
-                    .get("bubbles")
-                    .and_then(|v| v.as_array())
-                    .cloned()
-                    .unwrap_or_default();
-                for row in bubbles.iter().rev() {
-                    self.restore_bubble_row(session_id, row)?;
-                }
-                Ok(())
-            }
             Some("vars") => {
                 let before = payload
                     .get("before")
@@ -181,7 +151,7 @@ impl UndoService {
                     return Err("快照缺少记忆 id,无法回退".into());
                 };
                 self.memory
-                    .try_delete(mid)
+                    .undo_insert(mid, character_id, session_id)
                     .map_err(|e| format!("删除记忆 #{mid} 失败: {e}"))?;
                 Ok(())
             }
@@ -192,103 +162,6 @@ impl UndoService {
             ),
             _ => Err("未知快照类型,无法回退".into()),
         }
-    }
-
-    /// 文件逆操作:old 有值 → 写回原内容;old=null + file → 删除;old=null + dir → 删空目录
-    fn restore_file_entry(&self, character_id: &str, entry: &Value) -> Result<(), String> {
-        let rel = entry
-            .get("path")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| "快照缺文件路径".to_string())?;
-        let rel = safe_rel_path(rel)?; // 防御:payload 内路径理应合法
-        if entry.get("truncated").and_then(|v| v.as_bool()) == Some(true) {
-            return Err(format!("文件 {rel} 原始内容超过 256KB,快照不完整,无法回退"));
-        }
-        let full = self.file_root(character_id).join(&rel);
-        match entry.get("old") {
-            Some(Value::String(old)) => {
-                if let Some(parent) = full.parent() {
-                    std::fs::create_dir_all(parent)
-                        .map_err(|e| format!("恢复文件 {rel} 时创建目录失败: {e}"))?;
-                }
-                std::fs::write(&full, old).map_err(|e| format!("恢复文件 {rel} 失败: {e}"))?;
-                Ok(())
-            }
-            _ => {
-                let is_dir = entry.get("entry_type").and_then(|v| v.as_str()) == Some("dir");
-                if is_dir {
-                    // 只删空目录:目录内若有后续内容(回退后用户/工具新写入),保守保留
-                    match std::fs::remove_dir(&full) {
-                        Ok(_) => {}
-                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                        Err(_) => {}
-                    }
-                    Ok(())
-                } else {
-                    match std::fs::remove_file(&full) {
-                        Ok(_) => Ok(()),
-                        // 幂等:文件可能已不存在(单项执行失败/后续被删)
-                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-                        Err(e) => Err(format!("删除文件 {rel} 失败: {e}")),
-                    }
-                }
-            }
-        }
-    }
-
-    /// 气泡逆操作:行还在 → UPDATE 回旧 content/extra;行已被删 → 整行插回(含原 id)。
-    /// 直接走 SQL 而非 SessionService::update_message(编辑语义会附加 edited 标记;
-    /// 整行恢复要求 content+extra 逐字节回到执行前)。
-    fn restore_bubble_row(&self, session_id: &str, row: &Value) -> Result<(), String> {
-        let Some(before) = row.get("before").filter(|b| !b.is_null()) else {
-            return Ok(()); // 执行前行已不存在(该单项已失败),无状态变化
-        };
-        let id = before
-            .get("id")
-            .and_then(|v| v.as_i64())
-            .ok_or_else(|| "快照缺气泡 id".to_string())?;
-        let content = before
-            .get("content")
-            .and_then(|v| v.as_str())
-            .unwrap_or_default()
-            .to_string();
-        let extra_str = before
-            .get("extra")
-            .map(|v| v.to_string())
-            .unwrap_or_else(|| "{}".to_string());
-        if self.sessions.get_message(session_id, id).is_some() {
-            let conn = self.db.write();
-            let affected = conn
-                .execute(
-                    "UPDATE messages SET content = ?1, extra = ?2 WHERE session_id = ?3 AND id = ?4",
-                    params![content, extra_str, session_id, id],
-                )
-                .map_err(|e| format!("恢复气泡 #{id} 失败: {e}"))?;
-            // 预检查到 UPDATE 之间行被并发删除:不得静默当作成功(快照随后会被清理)。
-            // 返回错误保留快照;重试时会走「行不存在 → 插回」分支。
-            if affected == 0 {
-                return Err(format!("恢复气泡 #{id} 失败:消息行在恢复期间消失,请重试"));
-            }
-        } else {
-            let role = before
-                .get("role")
-                .and_then(|v| v.as_str())
-                .unwrap_or("assistant");
-            let created_at = before
-                .get("created_at")
-                .and_then(|v| v.as_str())
-                .map(str::to_string)
-                .unwrap_or_else(now_iso);
-            let conn = self.db.write();
-            // 显式 id 插回(sqlite_sequence 不受影响,后续插入仍取 max+1)
-            conn.execute(
-                "INSERT INTO messages (id, session_id, role, content, extra, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![id, session_id, role, content, extra_str, created_at],
-            )
-            .map_err(|e| format!("插回气泡 #{id} 失败: {e}"))?;
-        }
-        Ok(())
     }
 }
 
@@ -307,100 +180,10 @@ struct RestoreStep {
 }
 
 /// 恢复前预检(批 D-2):逐条校验 payload 完整性与可恢复性,返回解析后的 payload。
-/// 任一条失败 → 调用方拒绝整批(不修改任何文件,也不删除任何快照)。
-/// 覆盖报告 §七 建议 3 的检查面:payload 可解析、kind 合法、文件路径、
-/// 256KB 截断标志、气泡/记忆必要字段、变量树 JSON 基线。
 fn precheck_payload(snapshot_id: &str, payload_raw: &str) -> Result<Value, String> {
     let payload: Value = serde_json::from_str(payload_raw)
         .map_err(|e| format!("快照 {snapshot_id} 数据损坏,无法回退: {e}"))?;
     match payload.get("kind").and_then(|v| v.as_str()) {
-        Some("files") => {
-            let entries = payload
-                .get("entries")
-                .and_then(|v| v.as_array())
-                .ok_or_else(|| format!("快照 {snapshot_id} 缺 entries 数组"))?;
-            for entry in entries {
-                precheck_file_entry(snapshot_id, entry)?;
-            }
-        }
-        Some("replace") => {
-            let files = payload
-                .get("files")
-                .and_then(|v| v.as_array())
-                .ok_or_else(|| format!("快照 {snapshot_id} 缺 files 数组"))?;
-            for entry in files {
-                precheck_file_entry(snapshot_id, entry)?;
-            }
-            let bubbles = payload
-                .get("bubbles")
-                .and_then(|v| v.as_array())
-                .ok_or_else(|| format!("快照 {snapshot_id} 缺 bubbles 数组"))?;
-            for row in bubbles {
-                let rid = row
-                    .get("id")
-                    .and_then(|v| v.as_i64())
-                    .ok_or_else(|| format!("快照 {snapshot_id} 气泡记录缺 id"))?;
-                // codex 复审 P1-3(二轮加严):before 的读取面与 restore_bubble_row 一一
-                // 对应——缺字段会走「默认值」静默改写(缺 content 写空串、缺 extra 写
-                // {}),before.id 与外层 id 不一致会把内容覆写到别的消息行,都必须拒绝。
-                match row.get("before") {
-                    Some(Value::Null) => {}
-                    Some(Value::Object(o)) => {
-                        if o.get("content").and_then(|v| v.as_str()).is_none() {
-                            return Err(format!(
-                                "快照 {snapshot_id} 气泡 #{rid} 的 before.content 缺失或非字符串"
-                            ));
-                        }
-                        if o.get("role").and_then(|v| v.as_str()).is_none() {
-                            return Err(format!(
-                                "快照 {snapshot_id} 气泡 #{rid} 的 before.role 缺失或非字符串"
-                            ));
-                        }
-                        // UNDOFIX2-L4:role 必须在 messages.role 的 CHECK 白名单内。
-                        // 旧实现只校验「是字符串」,`role:"tool"` 能过预检,却在 INSERT 时
-                        // 违反 CHECK → 恢复中途失败且重试仍失败。
-                        match o.get("role").and_then(|v| v.as_str()) {
-                            Some("user") | Some("assistant") | Some("system") => {}
-                            Some(other) => {
-                                return Err(format!(
-                                    "快照 {snapshot_id} 气泡 #{rid} 的 before.role 非法({other}),\
-                                     只允许 user/assistant/system"
-                                ));
-                            }
-                            None => unreachable!("上一段已确认 role 为字符串"),
-                        }
-                        if o.get("created_at").and_then(|v| v.as_str()).is_none() {
-                            return Err(format!(
-                                "快照 {snapshot_id} 气泡 #{rid} 的 before.created_at 缺失或非字符串"
-                            ));
-                        }
-                        // extra 类型不设限(历史导入可能存非对象 JSON,原样回写不失真),
-                        // 但必须**在场**——缺席会被 restore 写成 "{}"。
-                        if o.get("extra").is_none() {
-                            return Err(format!(
-                                "快照 {snapshot_id} 气泡 #{rid} 的 before.extra 缺失"
-                            ));
-                        }
-                        if o.get("id").and_then(|v| v.as_i64()) != Some(rid) {
-                            return Err(format!(
-                                "快照 {snapshot_id} 气泡 #{rid} 的 before.id 与外层 id 不一致"
-                            ));
-                        }
-                    }
-                    _ => {
-                        return Err(format!(
-                            "快照 {snapshot_id} 气泡 #{rid} 的 before 缺失或类型非法(应为对象或 null)"
-                        ));
-                    }
-                }
-            }
-        }
-        Some("bubble_insert") => {
-            payload
-                .get("message_id")
-                .and_then(|v| v.as_i64())
-                .ok_or_else(|| format!("快照 {snapshot_id} 缺气泡 id,无法回退"))?;
-        }
         Some("vars") => {
             let before = payload
                 .get("before")
@@ -416,6 +199,9 @@ fn precheck_payload(snapshot_id: &str, payload_raw: &str) -> Result<Value, Strin
                 .ok_or_else(|| format!("快照 {snapshot_id} 缺记忆 id,无法回退"))?;
         }
         Some("worldbook_update") => undo_worldbook::precheck(snapshot_id, &payload)?,
+        Some("files" | "replace" | "bubble_insert") => {
+            return Err("快照包含已停用的旧版操作，已保留原始资料".into())
+        }
         Some(other) => return Err(format!("快照 {snapshot_id} 类型未知({other}),无法回退")),
         None => return Err(format!("快照 {snapshot_id} 缺类型字段,无法回退")),
     }

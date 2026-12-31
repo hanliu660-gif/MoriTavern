@@ -177,8 +177,7 @@ mod tests {
     use axum::http::Request;
     use tower::ServiceExt;
 
-    /// 构建含三个契约引擎 HTTP 出口路由的测试应用(与 contract_history 测试
-    /// 同款隔离:独立 temp 目录 + mock 连接器 + 裸角色直插)。
+    /// 使用独立临时目录和模拟连接器测试三个变量运行时接口。
     fn app() -> (TempDataDir, axum::Router, Arc<AppState>) {
         let mut config = crate::config::AppConfig::from_env();
         config.auth_required = false;

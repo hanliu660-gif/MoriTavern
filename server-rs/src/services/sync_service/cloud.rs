@@ -13,8 +13,8 @@ use super::e2ee::{
     generate_vault_key, unwrap_vault_key, wrap_vault_key, DEFAULT_KDF_ITERS,
 };
 use super::{
-    apply_sync_bundle_mirror, apply_sync_bundle_scoped, export_sync_bundle_scoped,
-    normalize_http_url, prune_orphan_media_scoped, resolve_existing_media_path, resolve_media_path,
+    apply_sync_bundle_mirror_scoped, apply_sync_bundle_scoped, export_sync_bundle_scoped,
+    normalize_http_url, resolve_existing_media_path, resolve_media_path,
     scan_media_manifest_scoped, SyncBundle, SyncConfig, SyncReport,
 };
 use crate::models::db::Db;
@@ -146,7 +146,6 @@ struct CloudMediaIndexEntry {
 struct CloudSnapshotEnvelope {
     schema_version: u32,
     bundle: SyncBundle,
-    #[serde(default)]
     media_index: BTreeMap<String, CloudMediaIndexEntry>,
 }
 
@@ -170,7 +169,9 @@ fn decode_encrypted_envelope(
     let mut raw = Vec::new();
     dec.read_to_end(&mut raw)
         .map_err(|e| format!("解压云端同步快照失败: {e}"))?;
-    serde_json::from_slice::<CloudSnapshotEnvelope>(&raw)
+    let value: Value = serde_json::from_slice(&raw).map_err(|_| "云端快照格式无效")?;
+    super::bundle::validate_wire(&value["bundle"])?;
+    serde_json::from_value::<CloudSnapshotEnvelope>(value)
         .map_err(|e| format!("解析云端同步快照失败: {e}"))
 }
 
@@ -473,15 +474,66 @@ pub async fn run_cloud_sync(
     };
 
     // 1. Pull 阶段
-    if dir_mode == "pull" || dir_mode == "both" {
-        if let Some((env, rev)) = pull_cloud_snapshot(&client, &base, &token, &vault_key).await? {
-            current_rev = rev.max(current_rev);
-            remote_media_index = env.media_index.clone();
+    let scope = cfg.scope.with_media(cfg.sync_media);
+    let snapshot = pull_cloud_snapshot(&client, &base, &token, &vault_key).await?;
+    let mut previous = None;
+    if let Some((env, rev)) = snapshot {
+        current_rev = rev;
+        remote_media_index = env.media_index;
+        if dir_mode != "push" {
+            let included =
+                super::safeguards::effective_scope(&env.bundle, &scope, sync_mode == "mirror")?;
+            let mut media = super::media::MediaChanges::default();
+            if included.any_media() {
+                let local = scan_media_manifest_scoped(
+                    data_dir,
+                    images_dir,
+                    &cfg.device_name,
+                    included.avatars,
+                    included.gallery_images,
+                )?;
+                for (rel, entry) in &remote_media_index {
+                    if !included.includes_media(rel)
+                        || local
+                            .media
+                            .get(rel)
+                            .is_some_and(|m| m.sha256 == entry.sha256)
+                    {
+                        continue;
+                    }
+                    let dest = resolve_media_path(data_dir, images_dir, rel)?;
+                    let resp = client
+                        .get(format!("{base}/v1/vault/media/{}", entry.blind_id))
+                        .bearer_auth(&token)
+                        .send()
+                        .await
+                        .map_err(|_| "云端附件下载失败")?;
+                    if !resp.status().is_success() {
+                        return Err("云端清单中的附件缺失，已停止同步".into());
+                    }
+                    let cipher = resp.bytes().await.map_err(|_| "读取云端附件失败")?;
+                    let aad = format!("mori-cloud-media-v1:{}", entry.blind_id);
+                    let plain = decrypt_blob(&vault_key, aad.as_bytes(), &cipher)?;
+                    media.install(&dest, &plain, entry.size, &entry.sha256)?;
+                    report.media_downloaded += 1;
+                }
+            }
+            if sync_mode == "mirror" && included.any_media() {
+                let keep_rels: HashSet<String> = remote_media_index.keys().cloned().collect();
+                report.media_deleted += media.stage_prune(
+                    data_dir,
+                    images_dir,
+                    &keep_rels,
+                    included.avatars,
+                    included.gallery_images,
+                )?;
+            }
             let applied = if sync_mode == "mirror" {
-                apply_sync_bundle_mirror(db, data_dir, &env.bundle)?
+                apply_sync_bundle_mirror_scoped(db, data_dir, &env.bundle, &scope)?
             } else {
-                apply_sync_bundle_scoped(db, data_dir, &env.bundle, &cfg.scope)?
+                apply_sync_bundle_scoped(db, data_dir, &env.bundle, &scope)?
             };
+            report.script_authorization_reset_ids = applied.script_authorization_reset_ids;
             report.characters_merged = applied.characters_merged;
             report.sessions_merged = applied.sessions_merged;
             report.messages_merged = applied.messages_merged;
@@ -489,75 +541,22 @@ pub async fn run_cloud_sync(
             report.memory_merged = applied.memory_merged;
             report.usage_synced = applied.usage_synced;
             report.configs_updated = applied.configs_updated;
+            report.configs_applied = applied.configs_applied;
+            report.skipped_sessions += applied.skipped_sessions;
+            report.conflicts += applied.conflicts;
+            report.forks += applied.forks;
             report.characters_deleted = applied.characters_deleted;
             report.sessions_deleted = applied.sessions_deleted;
             report.world_books_deleted = applied.world_books_deleted;
             report.backup_created = applied.backup_created;
             report.backup_path = applied.backup_path;
 
-            if cfg.scope.any_media() {
-                let local_manifest = scan_media_manifest_scoped(
-                    data_dir,
-                    images_dir,
-                    &cfg.device_name,
-                    cfg.scope.avatars,
-                    cfg.scope.gallery_images,
-                );
-                for (rel, entry) in &env.media_index {
-                    let is_avatar = rel.starts_with("avatars/");
-                    let is_image = rel.starts_with("images/");
-                    if (is_avatar && !cfg.scope.avatars) || (is_image && !cfg.scope.gallery_images)
-                    {
-                        continue;
-                    }
-                    let need = local_manifest
-                        .media
-                        .get(rel)
-                        .is_none_or(|l| l.sha256 != entry.sha256);
-                    if !need {
-                        continue;
-                    }
-                    let Ok(dest) = resolve_media_path(data_dir, images_dir, rel) else {
-                        continue;
-                    };
-                    if let Ok(resp) = client
-                        .get(format!("{base}/v1/vault/media/{}", entry.blind_id))
-                        .bearer_auth(&token)
-                        .send()
-                        .await
-                    {
-                        if resp.status().is_success() {
-                            if let Ok(cipher) = resp.bytes().await {
-                                let aad = format!("mori-cloud-media-v1:{}", entry.blind_id);
-                                if let Ok(plain) = decrypt_blob(&vault_key, aad.as_bytes(), &cipher)
-                                {
-                                    if let Some(parent) = dest.parent() {
-                                        let _ = std::fs::create_dir_all(parent);
-                                    }
-                                    if std::fs::write(&dest, &plain).is_ok() {
-                                        report.media_downloaded += 1;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                if sync_mode == "mirror" {
-                    let keep_rels: HashSet<String> = env.media_index.keys().cloned().collect();
-                    report.media_deleted += prune_orphan_media_scoped(
-                        data_dir,
-                        images_dir,
-                        &keep_rels,
-                        cfg.scope.avatars,
-                        cfg.scope.gallery_images,
-                    );
-                }
-            }
-        } else if sync_mode == "mirror" {
-            return Err("云端尚无加密同步快照，已中止镜像拉取以防清空本地数据".into());
+            media.commit();
         }
+        previous = Some(env.bundle);
+    } else if dir_mode == "pull" || current_rev > 0 {
+        return Err("未找到云端快照，已停止同步".into());
     }
-
     // 2. Push 阶段
     let mut skipped_oversize_media = 0usize;
     if dir_mode == "push" || dir_mode == "both" {
@@ -570,32 +569,31 @@ pub async fn run_cloud_sync(
         };
 
         // 计算本地勾选范围内的媒体索引并增量上传缺失密文
-        let mut next_media_index: BTreeMap<String, CloudMediaIndexEntry> = if sync_mode == "mirror"
-        {
-            BTreeMap::new()
-        } else {
-            remote_media_index.clone()
-        };
-
-        if cfg.scope.any_media() {
+        let mut next_media_index = remote_media_index.clone();
+        if sync_mode == "mirror" {
+            next_media_index.retain(|rel, _| !scope.includes_media(rel));
+        }
+        if scope.any_media() {
             let local_manifest = scan_media_manifest_scoped(
                 data_dir,
                 images_dir,
                 &cfg.device_name,
-                cfg.scope.avatars,
-                cfg.scope.gallery_images,
-            );
+                scope.avatars,
+                scope.gallery_images,
+            )?;
             for (rel, entry) in &local_manifest.media {
                 let bid = blind_media_id(&vault_key, &entry.sha256);
                 if !remote_active_ids.contains(&bid) {
-                    let Ok(src) = resolve_existing_media_path(data_dir, images_dir, rel) else {
-                        continue;
-                    };
-                    let Ok(plain) = std::fs::read(&src) else {
-                        continue;
-                    };
+                    let src = resolve_existing_media_path(data_dir, images_dir, rel)?;
+                    let plain = std::fs::read(src).map_err(|_| "读取云端同步附件失败")?;
+                    if super::media::sha256_hex(&plain) != entry.sha256 {
+                        return Err("上传期间媒体已变化，请重新同步".into());
+                    }
                     // 预留 36B 密文容器头开销，超过单文件上限则跳过，不阻断核心文本快照
                     if (plain.len() as u64).saturating_add(64) > max_media_bytes {
+                        if let Some(old) = remote_media_index.get(rel) {
+                            next_media_index.insert(rel.clone(), old.clone());
+                        }
                         skipped_oversize_media += 1;
                         continue;
                     }
@@ -626,9 +624,13 @@ pub async fn run_cloud_sync(
             }
         }
 
-        // 提交加密快照（若遇 409 并发冲突则自动拉取合并并重试 1 次）
-        for attempt in 0..2 {
-            let bundle = export_sync_bundle_scoped(db, data_dir, &cfg.device_name, &cfg.scope)?;
+        // 冲突时保留已发布版本。自动重试不能拿旧附件索引覆盖并发修改。
+        {
+            let mut bundle = export_sync_bundle_scoped(db, data_dir, &cfg.device_name, &scope)?;
+            if let Some(old) = previous.take() {
+                report.remote_copies +=
+                    bundle.prepare_push(old, &scope, sync_mode == "mirror", data_dir)?;
+            }
             let envelope = CloudSnapshotEnvelope {
                 schema_version: 1,
                 bundle,
@@ -645,17 +647,8 @@ pub async fn run_cloud_sync(
                 .await
                 .map_err(|e| format!("推送加密快照失败: {e}"))?;
 
-            if resp.status() == StatusCode::CONFLICT && attempt == 0 && sync_mode != "mirror" {
-                if let Some((latest_env, latest_rev)) =
-                    pull_cloud_snapshot(&client, &base, &token, &vault_key).await?
-                {
-                    let _ = apply_sync_bundle_scoped(db, data_dir, &latest_env.bundle, &cfg.scope)?;
-                    current_rev = latest_rev;
-                    for (k, v) in latest_env.media_index {
-                        next_media_index.entry(k).or_insert(v);
-                    }
-                    continue;
-                }
+            if resp.status() == StatusCode::CONFLICT {
+                return Err("其他设备已修改云端快照，本次未覆盖，请重新同步".into());
             }
             if !resp.status().is_success() {
                 return Err(extract_server_error(resp, "推送加密快照失败").await);
@@ -665,7 +658,6 @@ pub async fn run_cloud_sync(
                 .await
                 .map_err(|e| format!("解析推送响应失败: {e}"))?;
             current_rev = val["rev"].as_u64().unwrap_or(current_rev + 1);
-            break;
         }
 
         // 镜像推送完成后触发服务端孤立媒体 GC，立刻释放云端配额

@@ -10,7 +10,6 @@ const status: DataLocationStatus = {
   root: null,
   data_dir: 'C:\\old\\data',
   images_dir: 'C:\\old\\data\\images',
-  task_records_dir: 'C:\\old\\task_scratch',
   imports_dir: 'C:\\old\\data\\imports',
   default_drive: 'D',
   drives: [{ letter: 'C' }, { letter: 'D' }],
@@ -50,44 +49,24 @@ describe('DataLocationChooser(盘符选择器)', () => {
     expect(apply?.attributes('disabled')).toBeDefined();
   });
 
-  it('Android:默认路径模式,缺权限时显示授权入口,确认 emit 绝对路径', async () => {
+  it('Android 使用应用内库时提示卸载前备份', () => {
     const wrapper = mount(DataLocationChooser, {
-      props: {
-        status: {
-          ...status,
-          platform: 'android',
-          suggested_root: '/storage/emulated/0/Download/Kedai-Data',
-          needs_permission: true,
-          drives: [],
-          default_drive: null,
-        },
-      },
+      props: { status: { ...status, platform: 'android', drives: [], default_drive: null } },
     });
-    // 不再展示盘符错误,而是默认路径 + 权限说明
-    expect(wrapper.text()).not.toContain('未检测到可用盘符');
-    expect(wrapper.text()).toContain('去授权所有文件访问');
-    const input = wrapper.find('input.sv-input');
-    expect((input.element as HTMLInputElement).value).toBe('/storage/emulated/0/Download/Kedai-Data');
-    const apply = wrapper.findAll('button').find((b) => b.text().includes('使用该位置'));
-    await apply?.trigger('click');
-    expect(wrapper.emitted('choose')).toEqual([['/storage/emulated/0/Download/Kedai-Data']]);
+    expect(wrapper.text()).toContain('应用内');
+    expect(wrapper.text()).toContain('卸载');
+    expect(wrapper.find('input').exists()).toBe(false);
+    expect(wrapper.find('button').exists()).toBe(false);
+    expect(wrapper.emitted('choose')).toBeUndefined();
   });
 
-  it('Android:授权后可点「重新检测」请求父级刷新', async () => {
+  it('Android 沿用外部目录时只显示当前状态，无需另行导入', () => {
     const wrapper = mount(DataLocationChooser, {
-      props: {
-        status: {
-          ...status,
-          platform: 'android',
-          suggested_root: '/storage/emulated/0/Download/Kedai-Data',
-          needs_permission: false,
-          drives: [],
-          default_drive: null,
-        },
-      },
+      props: { status: { ...status, platform: 'android', root: '/storage/emulated/0/Download/MoriTavern-Data', pending: false, managed: false } },
     });
-    const refresh = wrapper.findAll('button').find((b) => b.text().includes('重新检测'));
-    await refresh?.trigger('click');
-    expect(wrapper.emitted('refresh')).toHaveLength(1);
+    expect(wrapper.text()).toContain('沿用原目录');
+    expect(wrapper.text()).not.toMatch(/应用内|卸载/);
+    expect(wrapper.find('button').exists()).toBe(false);
+    expect(wrapper.emitted('choose')).toBeUndefined();
   });
 });

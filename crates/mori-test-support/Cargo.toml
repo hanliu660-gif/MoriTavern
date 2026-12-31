@@ -3,7 +3,7 @@ name = "mori-test-support"
 version = "0.4.5+st.1"
 edition = "2021"
 description = "Kedai 共享测试夹具(TempDataDir / PNG 炸弹头构造)，彻底消除 server-rs 上的 test-support feature 指纹分裂"
-license = "MIT"
+license-file = "../../LICENSE"
 
 [dependencies]
 uuid = { version = "1", features = ["v4"] }

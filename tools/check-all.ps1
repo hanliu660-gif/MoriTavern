@@ -165,9 +165,9 @@ if ($StaticOnly -or (-not $SkipWeb -and -not $AuditOnly)) {
         Invoke-Stage 'arch: check-arch self-test' { node --test tools/check-arch.test.mjs }
         # 日志摘要自测(2026-11-07):保护失败识别、重叠窗口合并、退出码和 BOM 解码。
         # 文本/JSON/头尾回退统一限字节，预算截断必须保留数量与回读位置。
-        # 评测自测不消耗模型额度：失败夹具、独立计分、对照分母和盲审映射必须可回归。
-        Invoke-Stage 'tools: logdigest / task-quality self-test' {
-            node --test tools/logdigest.test.mjs tools/bench/task-quality/quality.test.mjs tools/bench/task-quality/acceptance.test.mjs
+        # 离线检查打包版本、扩展协议、桥接边界与日志摘要。全部使用合成资料。
+        Invoke-Stage 'tools: version, SDK, bridge and logdigest tests' {
+            node --test tools/logdigest.test.mjs tools/perf-baseline.test.mjs tools/mori-version.test.mjs tools/select-android-apk.test.mjs tools/mori-sdk.test.mjs tools/mori-bridge.test.mjs
         }
         # 架构护栏:前端 store 循环依赖(A) + 组件直改 state(B) + 后端分层规则 C/D/E/G
         # + EJS 能力面冻结(H) + 代际归属 I + 跨代依赖方向 J(2026-09-14 新增)。
@@ -458,7 +458,7 @@ if ($runWebLane) {
 # 与审计段「离线才降 WARN」的例外语义区分开:性能门禁是本地可复现的,不该静默跳过)。
 if ($Perf) {
     Invoke-Stage 'perf: p95 gate' {
-        node tools/perf-baseline.mjs --base $PerfBase --max-p95-factor $PerfFactor
+        node tools/perf-baseline.mjs --strict --base $PerfBase --max-p95-factor $PerfFactor
     }
 } else {
     # 2026-09-17 P-12:跳过必须**显式可见**。此前该门禁默认关闭且无任何提示,

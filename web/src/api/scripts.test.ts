@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { getScriptTree, saveScriptTree } from './scripts';
+import { getScriptTree, saveScriptTree, getScriptAuthorization, grantScriptAuthorization, revokeScriptAuthorization } from './scripts';
+import * as client from './client';
 import { resetApiTokenForTest } from './client';
 
 describe('scripts API', () => {
@@ -61,5 +62,59 @@ describe('scripts API', () => {
     await saveScriptTree(tree, 'global');
     const req = vi.mocked(globalThis.fetch).mock.calls[1];
     expect(String(req[0])).toBe('/api/scripts/tree?scope=global');
+  });
+});
+
+describe('角色卡脚本授权回执', () => {
+  beforeEach(() => { vi.restoreAllMocks(); });
+
+  it('授权仅接受当前角色与所选版本的明确回执', async () => {
+    const request = vi.spyOn(client, 'request');
+    const generation = '00000000-1111-4000-8000-000000000001';
+    const expected = { ok: true, character_id: 'card-a', script_hash: 'revision-a', script_authorization_generation: generation };
+    for (const result of [
+      null, {}, { ok: true }, { ...expected, ok: false }, { ...expected, script_authorization_generation: undefined },
+      { ...expected, script_authorization_generation: '' },
+      { ...expected, character_id: 'card-b' }, { ...expected, script_hash: 'revision-b' },
+    ]) {
+      request.mockResolvedValueOnce(result);
+      await expect(grantScriptAuthorization('card-a', 'revision-a', generation)).rejects.toThrow('未确认');
+    }
+    request.mockResolvedValueOnce(expected);
+    await expect(grantScriptAuthorization('card-a', 'revision-a', generation)).resolves.toBeUndefined();
+    expect(request).toHaveBeenLastCalledWith('/script-authorizations', {
+      method: 'PUT', body: JSON.stringify({ character_id: 'card-a', script_hash: 'revision-a', script_authorization_generation: generation }),
+    });
+  });
+
+  it('授权状态必须明确给出执行状态、脚本版本和角色代次，原卡的空代次与空脚本仍合法', async () => {
+    const request = vi.spyOn(client, 'request');
+    const expected = { authorized: false, current_hash: '', script_authorization_generation: '' };
+    for (const reply of [null, {}, { ...expected, script_authorization_generation: null },
+      { ...expected, authorized: undefined }, { ...expected, current_hash: false }]) {
+      request.mockResolvedValueOnce(reply);
+      await expect(getScriptAuthorization('card-a')).rejects.toThrow('未确认');
+    }
+    request.mockResolvedValueOnce(expected);
+    await expect(getScriptAuthorization('card-a')).resolves.toEqual(expected);
+  });
+
+  it('补偿撤销限定原角色代次，原库空字符串与主动撤销不传代次分开处理', async () => {
+    const request = vi.spyOn(client, 'request').mockResolvedValue({ ok: true });
+    for (const generation of [undefined, '', '00000000-1111-4000-8000-000000000001']) {
+      await revokeScriptAuthorization('card-a', generation);
+      const suffix = generation === undefined ? '' : '&script_authorization_generation=' + generation;
+      expect(request).toHaveBeenLastCalledWith('/script-authorizations?character_id=card-a' + suffix, { method: 'DELETE' });
+    }
+  });
+
+  it('撤销必须得到成功回执', async () => {
+    const request = vi.spyOn(client, 'request');
+    for (const result of [null, {}, { ok: false }, { ok: 'true' }]) {
+      request.mockResolvedValueOnce(result);
+      await expect(revokeScriptAuthorization('card-a')).rejects.toThrow('未确认');
+    }
+    request.mockResolvedValueOnce({ ok: true });
+    await expect(revokeScriptAuthorization('card-a')).resolves.toBeUndefined();
   });
 });

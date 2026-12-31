@@ -8,7 +8,7 @@
 //   ② 对该库执行 Db::open(启动路径会跑全部 ensure_* 幂等迁移);
 //   ③ 另建全新库(Db::open 直接建全量 schema);
 //   ④ 逐表比对结构指纹:PRAGMA table_info(名称/类型/NOT NULL/默认值/主键)+ 索引清单。
-// 两侧必须完全一致;新增结构而漏写迁移 → 不一致 → 本测试失败。
+// 酒馆表两侧必须完全一致，历史退役表保持原样;新增结构而漏写迁移 → 不一致 → 本测试失败。
 //
 // 批次 3 扩测(2026-09-15,兑现 known-limitations L18「无 user_version」与
 // L21「升级链无事务」):补 7 条验收断言,方案与断言清单见
@@ -28,6 +28,109 @@ use std::path::Path;
 
 /// 冻结基线建表 SQL(**历史快照,不得随代码演进更新**;见文件头注释)
 const BASELINE_SQL: &str = include_str!("fixtures/schema_baseline_v0_3_0_beta.sql");
+
+const RETIRED_TABLES: [&str; 15] = [
+    "skills",
+    "agent_subtasks",
+    "tasks",
+    "task_subtasks",
+    "task_usage",
+    "task_llm_calls",
+    "task_messages",
+    "exec_audit",
+    "task_file_changes",
+    "task_scan_marks",
+    "task_events",
+    "task_trace",
+    "cu_audit",
+    "task_attachments",
+    "task_context_packs",
+];
+
+fn retired_schema(path: &Path) -> Vec<(String, String, String)> {
+    let conn = Connection::open(path).unwrap();
+    let mut stmt = conn
+        .prepare(
+            "SELECT tbl_name, name, COALESCE(sql, '') FROM sqlite_master
+        WHERE type IN ('table','index','trigger') ORDER BY tbl_name, name",
+        )
+        .unwrap();
+    stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .filter(|(name, _, _)| RETIRED_TABLES.contains(&name.as_str()))
+        .collect()
+}
+
+#[test]
+fn fresh_and_legacy_open_do_not_install_or_change_retired_objects() {
+    let current = temp_dir("schema-clean");
+    let fresh = current.join("kedai.db");
+    drop(Db::open(&fresh, &current).unwrap());
+    assert!(
+        retired_schema(&fresh).is_empty(),
+        "新库不能安装任务表或关联索引"
+    );
+    for table in [
+        "agent_sessions",
+        "tool_calls",
+        "undo_snapshots",
+        "scope_variables",
+        "script_authorizations",
+    ] {
+        assert!(table_exists(&fresh, table), "酒馆依赖表丢失 {table}");
+    }
+    let old = legacy_dir("schema-legacy");
+    let path = old.join("kedai.db");
+    let before = retired_schema(&path);
+    assert!(!before.is_empty());
+    drop(Db::open(&path, &old).unwrap());
+    assert_eq!(before, retired_schema(&path));
+    drop(Db::open(&path, &old).unwrap());
+    assert_eq!(before, retired_schema(&path));
+}
+
+#[test]
+fn retained_objects_and_rows_survive_upgrade_reopen_and_either_merge_direction() {
+    let old = temp_dir("old-unchanged");
+    let fresh = temp_dir("new-unchanged");
+    let path = old.join("kedai.db");
+    drop(Db::open(&fresh.join("kedai.db"), &fresh).unwrap());
+    drop(Db::open(&path, &old).unwrap());
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "CREATE TABLE tasks(id TEXT PRIMARY KEY, legacy TEXT);
+         CREATE INDEX IF NOT EXISTS idx_tasks_preserved ON tasks(id);
+         INSERT INTO tasks(id,legacy) VALUES('preserve','original');",
+        )
+        .unwrap();
+    let verify = |p: &Path| {
+        let conn = Connection::open(p).unwrap();
+        let data = conn
+            .query_row("SELECT legacy FROM tasks WHERE id='preserve'", [], |row| {
+                row.get::<_, String>(0)
+            })
+            .unwrap();
+        assert_eq!(data, "original");
+    };
+    let before = retired_schema(&path);
+    drop(Db::open(&path, &old).unwrap());
+    assert_eq!(before, retired_schema(&path));
+    verify(&path);
+    for (a, b, preserves) in [(&old, &fresh, true), (&fresh, &old, false)] {
+        let root = temp_dir("mixed-schema-merge");
+        let work = root.join("merge");
+        mori_server::migration::merge_data_dirs(a, b, &work).unwrap();
+        let merged = work.join("kedai.db");
+        assert_eq!(table_exists(&merged, "tasks"), preserves);
+        if preserves {
+            verify(&merged);
+            assert_eq!(before, retired_schema(&merged));
+        }
+        verify(&path);
+    }
+}
 
 /// 隔离临时数据目录(uuid 唯一 + 作用域结束自动清理);
 /// 用例内如需跨两次 open 复用同一路径,守卫绑定在测试函数作用域即可
@@ -152,6 +255,14 @@ fn old_database_upgrades_to_current_schema() {
         "0 保留给未标记的旧库,当前版本号必须是正数"
     );
 
+    let preserved = retired_schema(&old_path);
+    let mut expected_legacy: Vec<String> = preserved
+        .iter()
+        .filter(|(table, name, _)| table == name)
+        .map(|(table, _, _)| table.clone())
+        .collect();
+    expected_legacy.sort();
+
     // ② 升级:Db::open 跑 ensure_* 迁移(与真实启动路径一致)
     let upgraded = Db::open(&old_path, &old_dir).expect("老库应能被 Db::open 升级打开");
     assert_eq!(
@@ -175,9 +286,15 @@ fn old_database_upgrades_to_current_schema() {
 
     let only_upgraded: Vec<&String> = a.keys().filter(|k| !b.contains_key(*k)).collect();
     let only_fresh: Vec<&String> = b.keys().filter(|k| !a.contains_key(*k)).collect();
-    assert!(
-        only_upgraded.is_empty(),
-        "升级库存在全新库没有的表(迁移多建了表?):{only_upgraded:?}"
+    assert_eq!(
+        only_upgraded,
+        expected_legacy.iter().collect::<Vec<_>>(),
+        "升级库仅能比新库多出冻结基线已有的历史表"
+    );
+    assert_eq!(
+        preserved,
+        retired_schema(&old_path),
+        "历史表和索引必须原样保留"
     );
     assert!(
         only_fresh.is_empty(),
@@ -282,11 +399,11 @@ fn failed_ensure_rolls_back_whole_upgrade_chain_and_keeps_version() {
     //    (与 migration/ddl.rs 的 LLM_REQUESTS_DDL 原文同款),这样
     //    ensure_llm_requests_usage_columns 会在失败之前真执行 4 条 ALTER ADD COLUMN。
     //
-    // ② 让升级链第 2 步失败:老库的 skills 换成**同名视图**。为什么能可靠失败(已实测):
-    //    - CREATE_TABLES 里 skills 只有 CREATE TABLE IF NOT EXISTS,且 skills 无索引,
+    // ② 让升级链后续步骤失败:老库的 characters 换成**同名视图**。为什么能可靠失败(已实测):
+    //    - CREATE_TABLES 里 characters 只有 CREATE TABLE IF NOT EXISTS,且 characters 无索引,
     //      视图占名时被静默跳过 → 建表批不报错(不像 memory_entries 有索引,视图会被拒绝);
-    //    - ensure_skills_progressive_columns 用 PRAGMA table_info(skills) 探测列,
-    //      视图同样返回列(非零行)→ 判为「表已存在」→ ALTER TABLE skills ADD COLUMN
+    //    - ensure_characters_derived_json_column 用 PRAGMA table_info(characters) 探测列,
+    //      视图同样返回列(非零行)→ 判为「表已存在」→ ALTER TABLE characters ADD COLUMN
     //      → SQLite 报 "Cannot add a column to a view"。
     //    不能改用同名表:IF NOT EXISTS 跳过建表,且 ensure_* 探测到列齐全也跳过,永不失败。
     {
@@ -303,9 +420,9 @@ fn failed_ensure_rolls_back_whole_upgrade_chain_and_keeps_version() {
                model       TEXT NOT NULL DEFAULT '',
                created_at  TEXT NOT NULL
              );
-             -- ② 同名视图占住 skills
-             DROP TABLE skills;
-             CREATE VIEW skills AS SELECT 1 AS id;",
+             -- ② 同名视图占住 characters
+             DROP TABLE characters;
+             CREATE VIEW characters AS SELECT 1 AS id;",
         )
         .unwrap();
     }
@@ -321,8 +438,8 @@ fn failed_ensure_rolls_back_whole_upgrade_chain_and_keeps_version() {
         .err()
         .expect("ensure_* 失败必须让 Db::open 返回 Err(失败即退出,不静默降级)");
     assert!(
-        error.contains("skills"),
-        "错误文案应指向失败的升级步骤(skills 渐进披露列):{error}"
+        error.contains("characters"),
+        "错误文案应指向失败的升级步骤(characters 派生列):{error}"
     );
 
     // ① 版本不抬:失败时写版本会让下次启动误判「已最新」而跳过补迁
@@ -337,7 +454,7 @@ fn failed_ensure_rolls_back_whole_upgrade_chain_and_keeps_version() {
         "事务回滚应撤销 CREATE_TABLES 新建的表(script_authorizations 在冻结基线中不存在)"
     );
     // ③ 结构回滚:失败**之前**已执行成功的 ensure_* 补列必须撤销
-    //    (ensure_llm_requests_usage_columns 是升级链第 1 步,先于 skills 失败)
+    //    (ensure_llm_requests_usage_columns 是升级链第 1 步,先于 characters 失败)
     assert!(
         !columns_of(&path, "llm_requests")
             .iter()
@@ -346,7 +463,7 @@ fn failed_ensure_rolls_back_whole_upgrade_chain_and_keeps_version() {
     );
     // ④ 注入的既有对象原样保留(回滚不等于把老库清空)
     assert!(
-        view_exists(&path, "skills"),
+        view_exists(&path, "characters"),
         "回滚后老库原有的视图应原样保留"
     );
     // ⑤ 不把连接留在打开的事务里:失败的 Db::open 返回后,另起连接必须能立刻写。
@@ -366,15 +483,15 @@ fn failed_ensure_rolls_back_whole_upgrade_chain_and_keeps_version() {
     // ⑥ 恢复路径:移除注入后同一个库能一次升级成功——失败态可收敛,且没有残留写事务锁
     {
         let conn = Connection::open(&path).unwrap();
-        conn.execute_batch("DROP VIEW skills").unwrap();
+        conn.execute_batch("DROP VIEW characters").unwrap();
     }
     let db = Db::open(&path, &dir).expect("移除冲突后应能正常升级");
     assert_eq!(user_version(&path), SCHEMA_VERSION);
     assert!(
-        columns_of(&path, "skills")
+        columns_of(&path, "characters")
             .iter()
-            .any(|c| c == "allowed_tools"),
-        "恢复升级后 skills 应补齐渐进披露列"
+            .any(|c| c == "derived_json"),
+        "恢复升级后 characters 应补齐派生列"
     );
     assert!(
         columns_of(&path, "llm_requests")
@@ -387,6 +504,111 @@ fn failed_ensure_rolls_back_whole_upgrade_chain_and_keeps_version() {
 
 /// 【断言 6】合并产物(工作库)的 user_version 对齐 SCHEMA_VERSION:
 /// 输入是未标记老库时也要对齐(否则合并产物的降级检测形同虚设)
+#[test]
+fn merged_scripts_keep_only_matching_original_grants_and_get_local_generations() {
+    let old = temp_dir("merge-grants-old");
+    let source = temp_dir("merge-grants-new");
+    for (dir, text) in [(&old, "local"), (&source, "incoming")] {
+        let db = Db::open(&dir.join("kedai.db"), dir).unwrap();
+        let conn = db.write();
+        conn.execute(
+            "INSERT INTO characters(id, name, chara_name, file_path, data_raw, created_at)
+            VALUES ('shared', ?1, 'c', '', '{}', 'time')",
+            [text],
+        )
+        .unwrap();
+        conn.execute_batch(
+            "INSERT INTO script_authorizations VALUES
+              ('shared','original-hash','time'), ('new','stale','time');
+            INSERT INTO backfill_meta VALUES ('script-trust-v1:shared','original-generation');",
+        )
+        .unwrap();
+        if text == "incoming" {
+            conn.execute_batch(
+                "INSERT INTO characters(id,name,chara_name,file_path,data_raw,created_at)
+                   VALUES ('new','new','c','','{}','time');
+                INSERT INTO backfill_meta VALUES ('script-trust-v1:new','foreign-generation');
+                UPDATE script_authorizations SET script_hash='foreign-hash';",
+            )
+            .unwrap();
+        }
+    }
+    let root = temp_dir("merge-grants-work");
+    let work = root.join("merge");
+    mori_server::migration::merge_data_dirs(&old, &source, &work).unwrap();
+    let conn = Connection::open(work.join("kedai.db")).unwrap();
+    assert_eq!(
+        conn.query_row("SELECT count(*) FROM script_authorizations", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+    let grants = conn
+        .query_row(
+            "SELECT character_id,script_hash FROM script_authorizations",
+            [],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+        )
+        .unwrap();
+    assert_eq!(grants, ("shared".to_owned(), "original-hash".to_owned()));
+    let imported: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM characters c JOIN backfill_meta m
+        ON m.key='script-trust-v1:'||c.id WHERE c.id!='shared' AND length(m.value)=36",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(imported, 2);
+    assert_eq!(
+        conn.query_row(
+            "SELECT value FROM backfill_meta WHERE key='script-trust-v1:shared'",
+            [],
+            |r| r.get::<_, String>(0)
+        )
+        .unwrap(),
+        "original-generation"
+    );
+    for dir in [&old, &source] {
+        let db = Connection::open(dir.join("kedai.db")).unwrap();
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM script_authorizations", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            2
+        );
+    }
+}
+
+#[test]
+fn merge_refuses_newer_schema_on_either_side_without_downgrading_snapshots() {
+    let old = temp_dir("merge-current");
+    let future = temp_dir("merge-future");
+    for dir in [&old, &future] {
+        drop(Db::open(&dir.join("kedai.db"), dir).unwrap());
+    }
+    let future_path = future.join("kedai.db");
+    Connection::open(&future_path)
+        .unwrap()
+        .pragma_update(None, "user_version", SCHEMA_VERSION + 1)
+        .unwrap();
+    for (a, b, backup) in [
+        (&future, &old, "kedai.db"),
+        (&old, &future, ".source-snapshot.db"),
+    ] {
+        let root = temp_dir("merge-newer-reject");
+        let work = root.join("merge");
+        let error = mori_server::migration::merge_data_dirs(a, b, &work)
+            .expect_err("双库合并必须拒绝来自更高版本的资料");
+        assert!(error.contains("版本"));
+        assert_eq!(user_version(&future_path), SCHEMA_VERSION + 1);
+        assert_eq!(user_version(&old.join("kedai.db")), SCHEMA_VERSION);
+        if work.join(backup).exists() {
+            assert_eq!(user_version(&work.join(backup)), SCHEMA_VERSION + 1);
+        }
+    }
+}
+
 #[test]
 fn merge_aligns_schema_version_on_output() {
     // ① 两侧都是老库(未标记):预补 DDL 后必须把工作库标到当前版本
@@ -423,26 +645,26 @@ fn merge_aligns_schema_version_on_output() {
 /// 构造「N-1 库 ↔ N 库」的真实跨版本形态:基线侧是没有新表的旧库(拿当前库删掉新表模拟,
 /// 而不是用 0.3.0-beta 冻结基线——那份基线在别的表上本来就有差异,合并会先报 schema 冲突,
 /// 测不出新表这一项),源侧是含新表的当前库。
-/// 若基线侧漏补,合并会以「基线缺少源表 task_scan_marks」中止。
+/// 若基线侧漏补,合并会以「基线缺少源表 user_scripts」中止。
 #[test]
 fn merge_prealigns_new_table_on_both_sides() {
     let baseline = temp_dir("merge-prealign-baseline");
     Db::open(&baseline.join("kedai.db"), &baseline).expect("基线库应能建立");
     {
         let conn = Connection::open(baseline.join("kedai.db")).unwrap();
-        conn.execute_batch("DROP TABLE task_scan_marks")
+        conn.execute_batch("DROP TABLE user_scripts")
             .expect("应能删掉新表以模拟 N-1 旧库");
     }
     assert!(
-        !table_exists(&baseline.join("kedai.db"), "task_scan_marks"),
-        "前置条件:基线侧应已不含 task_scan_marks"
+        !table_exists(&baseline.join("kedai.db"), "user_scripts"),
+        "前置条件:基线侧应已不含 user_scripts"
     );
 
     let source = temp_dir("merge-prealign-source");
     Db::open(&source.join("kedai.db"), &source).expect("源侧全新库应能建立");
     assert!(
-        table_exists(&source.join("kedai.db"), "task_scan_marks"),
-        "前置条件:全新库应含 task_scan_marks(建表批口径)"
+        table_exists(&source.join("kedai.db"), "user_scripts"),
+        "前置条件:全新库应含 user_scripts(建表批口径)"
     );
 
     let work_root = temp_dir("merge-prealign-work");
@@ -450,8 +672,8 @@ fn merge_prealigns_new_table_on_both_sides() {
     mori_server::migration::merge_data_dirs(&baseline, &source, &work)
         .expect("N-1 基线 + 当前源快照应能合并(新表须在两侧预补)");
     assert!(
-        table_exists(&work.join("kedai.db"), "task_scan_marks"),
-        "合并产物应包含 task_scan_marks"
+        table_exists(&work.join("kedai.db"), "user_scripts"),
+        "合并产物应包含 user_scripts"
     );
 }
 
@@ -471,11 +693,22 @@ fn ddl_texts_match_create_tables_after_normalize() {
     let schema_text = normalize_sql(&strip_line_comments(&create_tables_text(&schema_source)));
 
     let constants = ddl_constants(&ddl_source);
-    assert!(
-        constants.len() >= 12,
-        "ddl.rs 的 DDL 常量抽取失败(应 ≥12 个,实际 {}):护栏已失效",
-        constants.len()
-    );
+    for required in [
+        "SCOPE_VARIABLES_DDL",
+        "USER_SCRIPTS_DDL",
+        "SESSION_COMPACTIONS_DDL",
+        "LLM_REQUESTS_DDL",
+        "CONTRACT_CHANGELOG_DDL",
+        "KALEIDO_STATE_DDL",
+        "MEMORY_ENTRIES_DDL",
+        "MEMORY_ENTRIES_FTS_DDL",
+        "PERF_INDEX_DDL",
+    ] {
+        assert!(
+            constants.iter().any(|(name, _)| name == required),
+            "未找到现行酒馆建表常量 {required}"
+        );
+    }
 
     let mut checked = 0usize;
     for (name, text) in &constants {
@@ -498,7 +731,7 @@ fn ddl_texts_match_create_tables_after_normalize() {
         }
     }
     assert!(
-        checked >= 20,
+        checked >= 14, // 9 组有效 DDL 中的全部建表、索引和触发器，除已单独检查的历史 llm_requests。
         "实际检查到的语句数偏少({checked}):抽取逻辑失效会让本护栏变成空转"
     );
 }
@@ -636,7 +869,7 @@ fn create_tables_text(source: &str) -> String {
 
 /// 抽出 ddl.rs 中所有 `const <名字>_DDL: &str = "…";` / `r#"…"#` 的字符串正文。
 /// 只认这两种书写形态(与本文件现状一致),不做通用 Rust 解析——护栏只需在写法改变时
-/// 因「抽取数量不足」报错(见调用处的 len 断言)。
+/// 通过逐项检查在漏掉任一仍使用的 DDL 时报告错误。
 fn ddl_constants(source: &str) -> Vec<(String, String)> {
     const MARKER: &str = "_DDL: &str =";
     let mut out = Vec::new();
@@ -647,7 +880,7 @@ fn ddl_constants(source: &str) -> Vec<(String, String)> {
             .rfind("const ")
             .map(|index| index + "const ".len())
             .unwrap_or(marker);
-        let name = source[name_start..marker].trim().to_string();
+        let name = source[name_start..marker + "_DDL".len()].trim().to_string();
         let tail = &source[marker + MARKER.len()..];
         let body = tail.trim_start();
         let (text, rest) = if let Some(raw) = body.strip_prefix("r#\"") {

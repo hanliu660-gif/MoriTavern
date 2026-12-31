@@ -8,12 +8,27 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use uuid::Uuid;
 
+#[path = "session_greeting.rs"]
+mod greeting;
+pub(crate) use greeting::{GreetingError, GreetingTarget};
+
+pub(crate) mod manual_mvu;
+mod mvu_archive;
+pub(crate) use crate::models::mvu_archive::unpack_mvu;
+
 pub struct SessionService {
     db: Arc<Db>,
 }
 
+#[derive(serde::Serialize)]
+pub(crate) struct CountedSession {
+    #[serde(flatten)]
+    session: SessionWithCharacter,
+    pub(crate) message_count: i64,
+}
+
 /// 会话压缩摘要持久化记录（含覆盖截止楼层、摘要正文、模型名与生成时间）。
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CompactionRecord {
     pub upto_message_id: i64,
     pub summary: String,
@@ -33,12 +48,17 @@ fn row_to_session(row: &rusqlite::Row) -> rusqlite::Result<SessionRecord> {
 
 fn row_to_message(row: &rusqlite::Row) -> rusqlite::Result<MessageRecord> {
     let extra: String = row.get(4)?;
+    let mut extra = serde_json::from_str(&extra).unwrap_or(Value::Object(Default::default()));
+    // 列表会跳过无法转换的行。派生信息损坏时保留正文、原始归档和完整变量树。
+    if unpack_mvu(&mut extra).is_err() {
+        tracing::warn!("消息变量的显示归档无法展开，已保留原始记录");
+    }
     Ok(MessageRecord {
         id: row.get(0)?,
         session_id: row.get(1)?,
         role: row.get(2)?,
         content: row.get(3)?,
-        extra: serde_json::from_str(&extra).unwrap_or(Value::Object(Default::default())),
+        extra,
         created_at: row.get(5)?,
     })
 }
@@ -112,23 +132,48 @@ impl SessionService {
         }
     }
 
-    /// 全部会话(联表角色名),按 updated_at DESC —— 聊天记录面板
+    /// 导出和画廊不需要计数，避免额外扫描消息索引。
     pub fn list_all(&self) -> Vec<SessionWithCharacter> {
+        self.query_sessions(
+            "SELECT s.id, s.character_id, s.title, s.created_at, s.updated_at, c.chara_name
+             FROM sessions s LEFT JOIN characters c ON c.id = s.character_id
+             ORDER BY s.updated_at DESC",
+            row_to_session_with_char,
+        )
+    }
+
+    /// 聊天记录面板只借一次读连接。关联计数走 idx_messages_session，也保留空会话。
+    pub(crate) fn list_all_with_counts(&self) -> Vec<CountedSession> {
+        self.query_sessions(
+            "SELECT s.id, s.character_id, s.title, s.created_at, s.updated_at, c.chara_name,
+                    (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id)
+             FROM sessions s LEFT JOIN characters c ON c.id = s.character_id
+             ORDER BY s.updated_at DESC",
+            |row| {
+                Ok(CountedSession {
+                    session: row_to_session_with_char(row)?,
+                    message_count: row.get(6)?,
+                })
+            },
+        )
+    }
+
+    fn query_sessions<T>(
+        &self,
+        sql: &str,
+        map: impl FnMut(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
+    ) -> Vec<T> {
         let conn = match self.db.read() {
             Ok(c) => c,
-            Err(e) => return log_read_pool_failure("会话消息列表", e),
+            Err(e) => return log_read_pool_failure("会话列表(全部)", e),
         };
-        let mut stmt = match conn.prepare(
-            "SELECT s.id, s.character_id, s.title, s.created_at, s.updated_at, c.chara_name \
-                 FROM sessions s LEFT JOIN characters c ON c.id = s.character_id \
-                 ORDER BY s.updated_at DESC",
-        ) {
+        let mut stmt = match conn.prepare_cached(sql) {
             Ok(s) => s,
             Err(e) => return log_query_failure("会话列表(全部) prepare", e),
         };
-        let query = stmt.query_map([], row_to_session_with_char);
+        let query = stmt.query_map([], map);
         match query {
-            Ok(rows) => rows.filter_map(|r| r.ok()).collect(),
+            Ok(rows) => rows.filter_map(Result::ok).collect(),
             Err(e) => log_query_failure("会话列表(全部) query_map", e),
         }
     }
@@ -246,74 +291,38 @@ impl SessionService {
         }
     }
 
-    /// 保存/覆盖会话的上下文压缩摘要(按 (session_id, upto_message_id) 幂等 upsert)。
-    /// 摘要覆盖到 upto_message_id(含)为止的历史;原文消息不删除,删该行即可恢复完整历史。
-    pub fn save_compaction(
-        &self,
-        session_id: &str,
-        upto_message_id: i64,
-        summary: &str,
-        model: &str,
-    ) -> Result<(), String> {
-        let conn = self.db.write();
-        conn.execute(
-            "INSERT INTO session_compactions (session_id, upto_message_id, summary, model, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5)
-             ON CONFLICT(session_id, upto_message_id) DO UPDATE SET
-               summary = excluded.summary,
-               model = excluded.model,
-               created_at = excluded.created_at",
-            params![session_id, upto_message_id, summary, model, now_iso()],
-        )
-        .map_err(|e| format!("保存压缩摘要失败: {e}"))?;
-        // 保留策略(2026-09-13 批次 2):此前每次压缩新增一行且全仓无 GC,长期会话行数
-        // 线性增长。保留最近 20 条(回溯用),更旧的删除;失败仅告警不影响本次保存。
-        if let Err(e) = conn.execute(
-            "DELETE FROM session_compactions
-             WHERE session_id = ?1 AND upto_message_id NOT IN (
-               SELECT upto_message_id FROM session_compactions
-               WHERE session_id = ?1 ORDER BY upto_message_id DESC LIMIT 20
-             )",
-            params![session_id],
-        ) {
-            tracing::warn!(
-                session_id,
-                error = e.to_string(),
-                "压缩摘要保留策略清理失败"
-            );
-        }
-        Ok(())
+    /// 与 get_messages 同序，只取计数使用的原文。读取失败不能当作空会话。
+    pub(crate) fn count_texts(&self, session_id: &str) -> Result<Vec<(String, String)>, String> {
+        let conn = self.db.read().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT role, content FROM messages WHERE session_id = ?1 ORDER BY id ASC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![session_id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<_, _>>().map_err(|e| e.to_string())
     }
 
-    /// 会话删除前清理无 FK 级联的从属表(message 作用域变量 / undo_snapshots / kaleido_changelog)。
-    pub fn cleanup_dependent_rows_before_delete(&self, session_id: &str) -> Result<(), String> {
-        let conn = self.db.write();
-        let mut first_err: Option<String> = None;
-        let mut run = |sql: &str, label: &str| {
-            if let Err(e) = conn.execute(sql, params![session_id]) {
-                let msg = format!("{label}: {e}");
-                tracing::warn!(session_id, error = e.to_string(), "会话从属数据清理失败");
-                if first_err.is_none() {
-                    first_err = Some(msg);
-                }
-            }
-        };
-        run(
-            &message_scope_cleanup_sql("session_id = ?1"),
-            "message 作用域变量",
-        );
-        run(
+    /// 所有从属清理和正文删除共用事务，任一步失败均可恢复。
+    pub(crate) fn delete_in_transaction(
+        tx: &rusqlite::Transaction<'_>,
+        id: &str,
+    ) -> rusqlite::Result<()> {
+        tx.execute(&message_scope_cleanup_sql("session_id = ?1"), [id])?;
+        for sql in [
+            "DELETE FROM scope_variables WHERE scope = 'chat' AND scope_id = ?1",
             "DELETE FROM undo_snapshots WHERE session_id = ?1",
-            "回退快照",
-        );
-        run(
             "DELETE FROM kaleido_changelog WHERE session_id = ?1",
-            "契约变更日志",
-        );
-        match first_err {
-            Some(e) => Err(e),
-            None => Ok(()),
+            "DELETE FROM kaleido_state WHERE session_id = ?1",
+        ] {
+            tx.execute(sql, [id])?;
         }
+        if tx.execute("DELETE FROM sessions WHERE id = ?1", [id])? != 1 {
+            return Err(rusqlite::Error::QueryReturnedNoRows);
+        }
+        Ok(())
     }
 
     /// 读取该会话最新一条压缩摘要(按 upto_message_id 最大),返回 (upto_message_id, summary)。
@@ -325,80 +334,10 @@ impl SessionService {
     /// 读取该会话最新一条压缩摘要完整元数据。
     pub fn get_compaction_detail(&self, session_id: &str) -> Option<CompactionRecord> {
         let conn = self.db.read().ok()?;
-        conn.query_row(
-            "SELECT upto_message_id, summary, model, created_at FROM session_compactions WHERE session_id = ?1 ORDER BY upto_message_id DESC LIMIT 1",
-            params![session_id],
-            |row| {
-                Ok(CompactionRecord {
-                    upto_message_id: row.get(0)?,
-                    summary: row.get(1)?,
-                    model: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
-                    created_at: row.get::<_, Option<String>>(3)?.unwrap_or_default(),
-                })
-            },
-        )
-        .optional()
-        .ok()
-        .flatten()
+        compactions::latest(&conn, session_id, None).ok().flatten()
     }
 
-    /// 列出该会话保留的全部压缩快照（按 upto_message_id 倒序，最多 20 条）。
-    pub fn list_compactions(&self, session_id: &str) -> Vec<CompactionRecord> {
-        let Ok(conn) = self.db.read() else {
-            return Vec::new();
-        };
-        let Ok(mut stmt) = conn.prepare(
-            "SELECT upto_message_id, summary, model, created_at FROM session_compactions WHERE session_id = ?1 ORDER BY upto_message_id DESC LIMIT 20",
-        ) else {
-            return Vec::new();
-        };
-        stmt.query_map(params![session_id], |row| {
-            Ok(CompactionRecord {
-                upto_message_id: row.get(0)?,
-                summary: row.get(1)?,
-                model: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
-                created_at: row.get::<_, Option<String>>(3)?.unwrap_or_default(),
-            })
-        })
-        .ok()
-        .map(|rows| rows.flatten().collect())
-        .unwrap_or_default()
-    }
-
-    /// 仅回退最新一条压缩快照（恢复到上一次摘要或完整原文）。
-    pub fn rollback_latest_compaction(&self, session_id: &str) -> Result<bool, String> {
-        let conn = self.db.write();
-        let latest_upto: Option<i64> = conn
-            .query_row(
-                "SELECT upto_message_id FROM session_compactions WHERE session_id = ?1 ORDER BY upto_message_id DESC LIMIT 1",
-                params![session_id],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(|e| format!("查询最新压缩快照失败: {e}"))?;
-        let Some(upto) = latest_upto else {
-            return Ok(false);
-        };
-        conn.execute(
-            "DELETE FROM session_compactions WHERE session_id = ?1 AND upto_message_id = ?2",
-            params![session_id, upto],
-        )
-        .map_err(|e| format!("回退压缩快照失败: {e}"))?;
-        Ok(true)
-    }
-
-    /// 删除会话的压缩摘要(可逆:删摘要即恢复完整原文历史)。
-    pub fn delete_compaction(&self, session_id: &str) -> Result<(), String> {
-        let conn = self.db.write();
-        conn.execute(
-            "DELETE FROM session_compactions WHERE session_id = ?1",
-            params![session_id],
-        )
-        .map_err(|e| format!("删除压缩摘要失败: {e}"))?;
-        Ok(())
-    }
-
-    /// 保存一次 LLM 请求快照(第四点·主题 A):记录真正下发给模型的完整消息数组 JSON。
+    /// 保存一次 LLM 请求快照，记录实际下发的消息数组。
     pub fn save_llm_request(
         &self,
         session_id: &str,
@@ -596,13 +535,37 @@ impl SessionService {
         id: i64,
         patch: Value,
     ) -> Option<MessageRecord> {
-        let existing = self.get_message(session_id, id)?;
-        let mut extra = existing.extra;
-        if let (Some(obj), Some(patch_obj)) = (extra.as_object_mut(), patch.as_object()) {
-            for (k, v) in patch_obj {
-                obj.insert(k.clone(), v.clone());
+        self.update_message_extra(session_id, id, |extra| {
+            if let (Some(obj), Value::Object(fields)) = (extra.as_object_mut(), patch) {
+                obj.extend(fields);
             }
-        }
+        })
+    }
+
+    /// 只合并 extra.mvu 的直接字段，保留未提交的元数据。每棵变量树仍整树替换。
+    pub(crate) fn patch_message_mvu(
+        &self,
+        session_id: &str,
+        id: i64,
+        patch: serde_json::Map<String, Value>,
+    ) -> Option<MessageRecord> {
+        self.update_message_extra(session_id, id, |extra| {
+            if let Some(snapshot) = extra.get_mut("mvu").and_then(Value::as_object_mut) {
+                snapshot.extend(patch);
+            } else if extra.is_object() {
+                extra["mvu"] = Value::Object(patch);
+            }
+        })
+    }
+
+    fn update_message_extra(
+        &self,
+        session_id: &str,
+        id: i64,
+        update: impl FnOnce(&mut Value),
+    ) -> Option<MessageRecord> {
+        let mut extra = self.get_message(session_id, id)?.extra;
+        update(&mut extra);
         let extra_str = serde_json::to_string(&extra).ok()?;
         {
             let conn = self.db.write();
@@ -723,29 +686,6 @@ impl SessionService {
         }
     }
 
-    /// 清空会话消息及伴生状态(同事务清理 message 作用域变量、压缩摘要、会话变量、变量树与 kaleido 运行态)。
-    pub fn clear_messages(&self, session_id: &str) {
-        let mut conn = self.db.write();
-        let Ok(tx) = conn.transaction() else {
-            return;
-        };
-        let _ = tx.execute(
-            &message_scope_cleanup_sql("session_id = ?1"),
-            params![session_id],
-        );
-        for sql in [
-            "DELETE FROM messages WHERE session_id = ?1",
-            "DELETE FROM session_compactions WHERE session_id = ?1",
-            "DELETE FROM session_vars WHERE session_id = ?1",
-            "DELETE FROM session_assistant_vars WHERE session_id = ?1",
-            "DELETE FROM kaleido_state WHERE session_id = ?1",
-            "DELETE FROM kaleido_changelog WHERE session_id = ?1",
-        ] {
-            let _ = tx.execute(sql, params![session_id]);
-        }
-        let _ = tx.commit();
-    }
-
     /// 导出(SillyTavern 兼容):StMessage 数组
     pub fn export_chat(&self, session_id: &str) -> Vec<StMessage> {
         self.get_messages(session_id)
@@ -802,6 +742,11 @@ impl SessionService {
             params![session_id],
         )
         .map_err(|e| format!("清理旧压缩摘要失败: {e}"))?;
+        tx.execute(
+            "DELETE FROM compaction_edit_backups WHERE session_id = ?1",
+            [session_id],
+        )
+        .map_err(|e| format!("清理旧校订副本失败: {e}"))?;
         for (role, content, extra_str) in &prepared {
             tx.execute(
                 "INSERT INTO messages (session_id, role, content, extra, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -997,3 +942,7 @@ impl SessionService {
 #[cfg(test)]
 #[path = "session_service_tests.rs"]
 mod tests;
+
+#[path = "session_compactions.rs"]
+mod compactions;
+pub(crate) use compactions::{CompactionRollback, CompactionSource};

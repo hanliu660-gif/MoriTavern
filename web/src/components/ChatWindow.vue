@@ -1,6 +1,9 @@
 <script setup lang="ts">
-// 聊天窗口:顶栏(ChatTopbar)+ 消息列表(编辑/删除,画布容器 RenderPanelHost)+ 底部输入区
-import { ref, nextTick, watch, computed, onMounted, onBeforeUnmount, defineAsyncComponent } from 'vue';
+import { prefersReducedMotion } from '../theme';
+import SceneCover from './scene/SceneCover.vue';
+import { illustrated } from './scene/reader';
+// 仅承载互动消息、隔离卡片与脚本。标题、导航和输入区由 Volume 常驻。
+import { ref, proxyRefs, nextTick, watch, computed, onMounted, onBeforeUnmount, defineAsyncComponent } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useAppStore } from '../store';
 import { hasStatusPlaceholderScript, buildMessageRenderText } from '../render';
@@ -15,6 +18,7 @@ import {
   worldbookBoundScriptsOf,
 } from '../cardScripts';
 import { useVirtualMessages } from '../composables/useVirtualMessages';
+import { groupSize, useMessageDepth, useReaderBlocks } from './reader/readerBlocks';
 import { useResourceFrames } from '../composables/useResourceFrames';
 import { useTavernRuntimeHub } from '../composables/useTavernRuntimeHub';
 import { characterGreetingsOf } from '../composables/resourceFrameUtils';
@@ -27,7 +31,8 @@ import {
   globalScriptsSig,
   type ScriptPanelTarget,
 } from '../composables/useGlobalTavernScripts';
-import { analyzeTavernScriptCapabilities } from '../utils/tavernScriptDetect';
+import { useActiveScriptPreset } from '../composables/useActiveScriptPreset';
+import { scriptPanelsOf, useReaderScriptPanels } from './reader/useReaderScriptPanels';
 import { useComposerDraftsStore } from '../stores/composerDrafts';
 import { broadcastCardEvent } from '../utils/sandboxBroadcast';
 import {
@@ -35,7 +40,6 @@ import {
   unregisterSandboxReloadSink,
 } from '../utils/sandboxOutboundBridge';
 import { showToast } from '../composables/useFeedback';
-import { useChatImageGen } from '../composables/useChatImageGen';
 import { useHtmlRenderDepth } from '../composables/useHtmlRenderDepth';
 import { safeModeActive } from '../composables/useSafeMode';
 import { createScriptBlocksRender } from '../scriptBlocksRender';
@@ -47,34 +51,33 @@ import {
 } from '../utils/renderTemplates';
 import { getCharacterWorldEntries } from '../api/worldbooks';
 import type { UiMessage } from '../sseReducer';
-import ChatInput from './ChatInput.vue';
 import ChatMessageItem from './ChatMessageItem.vue';
 const DeferredHtmlBar = defineAsyncComponent(() => import('./DeferredHtmlBar.vue'));
-import ChatTopbar from './ChatTopbar.vue';
-import ChatEmptyStage from './ChatEmptyStage.vue';
 import RenderPanelHost from './RenderPanelHost.vue';
-const CardScriptButtonsBar = defineAsyncComponent(() => import('./CardScriptButtonsBar.vue'));
 const ScriptPanelModal = defineAsyncComponent(() => import('./ScriptPanelModal.vue'));
-const GreetingPickerModal = defineAsyncComponent(() => import('./GreetingPickerModal.vue'));
 const ChatErrorBanner = defineAsyncComponent(() => import('./ChatErrorBanner.vue'));
 import TitleText from './TitleText.vue';
 
+const emit = defineEmits<{ open: [id: string] }>();
 const store = useAppStore();
+const owner = store.chatRevision;
+let disposed = false;
+const live = () => !disposed && owner === store.chatRevision && !store.chatUnavailable;
+const scriptActive = () => live() && !safeModeActive.value;
 const { userName } = useUserPersona();
 const {
   messages, loadingHistory, generating, currentSessionId, currentCharacterId, currentCharacter, currentCharacterName,
   renderHtml, htmlRenderDepth, currentScriptHash, currentScriptAuthorized, renderScriptVersion, mvuVariables, initVarEntries, lastError,
   regexScripts, presetRegexScripts, sessions, worldBooks, promptInject, model,
 } = storeToRefs(store);
-const activePresetDoc = computed(() => promptInject.value?.st_preset ?? null);
-const activePresetScriptSig = computed(() =>
-  presetScriptsOf(activePresetDoc.value)
-    .map((s) => `${s.id}:${s.enabled ? 1 : 0}:${s.content.length}`)
-    .join('|'),
-);
-useChatImageGen(generating, currentSessionId, messages);
+const activePresetDoc = useReaderScriptPanels()?.preset ?? useActiveScriptPreset(currentCharacterId, promptInject);
+const presetScripts = computed(() => presetScriptsOf(activePresetDoc.value));
+const activePresetScriptSig = ref(0);
+watch(presetScripts, (next, prev) => {
+  if (next.length || prev?.length) activePresetScriptSig.value++;
+}, { flush: 'sync' });
 const depthGate = useHtmlRenderDepth(currentSessionId);
-const messageDepths = computed(() => depthGate.computeDepths(messages.value));
+const messageDepth = useMessageDepth(messages, depthGate.computeDepths);
 const renderScriptHash = computed(() => `${currentScriptHash.value}:${renderScriptVersion.value}`);
 
 /** 角色卡 [RENDER:BEFORE]/[RENDER:AFTER] 展示层 EJS 界面模板（对齐 ST-Prompt-Template） */
@@ -124,7 +127,6 @@ const currentSessionTitle = computed(
   () => sessions.value.find((s) => s.id === currentSessionId.value)?.title || '当前会话',
 );
 
-/** 回顶/回底浮钮与智能吸底态:离底 ≤80px 自动跟滚,用户上滚自动松手 */
 const showScrollButton = ref(false);
 const showScrollTopButton = ref(false);
 const isPinnedToBottom = ref(true);
@@ -142,10 +144,6 @@ function updateScrollButton(): void {
   isPinnedToBottom.value = dist <= 80;
   showScrollButton.value = dist > SCROLL_BOTTOM_THRESHOLD;
   showScrollTopButton.value = el.scrollTop > SCROLL_BOTTOM_THRESHOLD;
-}
-
-function prefersReducedMotion(): boolean {
-  return typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
 function scrollToLatest(): void {
@@ -191,15 +189,14 @@ function retryLastError(): void {
   void store.resendMessage(retryTarget.value);
 }
 
-/** 消息画布宿主(渲染面板折叠切换与水合的实现组件;el 为原 scrollArea 容器) */
 const panelHost = ref<InstanceType<typeof RenderPanelHost> | null>(null);
 const scrollArea = computed<HTMLElement | null>(() => panelHost.value?.el ?? null);
-/** 脚本执行器(内部含 [InitVar] 解析缓存;角色切换/条目变化自动失效) */
 const scriptRunner = new ScriptRunner();
 
-/** 滚动容器挂载/换会话后接线「回到底部」判定;监听在卸载时显式摘除。 */
 watch(scrollArea, (el, old) => {
   old?.removeEventListener('scroll', updateScrollButton);
+  // 先定位长会话的末尾。新挂载容器的默认位置 0 不代表用户已经回看。
+  if (el && isPinnedToBottom.value && messages.value.length > 3) el.scrollTop = el.scrollHeight;
   el?.addEventListener('scroll', updateScrollButton, { passive: true });
   updateScrollButton();
 }, { flush: 'post' });
@@ -273,6 +270,7 @@ async function messageRpcExtensions(): Promise<SandboxRpcExtensions | undefined>
 
 // 脚本执行:非流式 assistant 消息渲染完成后,按 scopeId 定位容器并执行脚本
 async function executeCurrentMessageScripts(): Promise<void> {
+  if (!live()) return;
   const canRun = renderHtml.value && !safeModeActive.value && currentScriptAuthorized.value;
   await scheduleCurrentMessageScripts({
     renderHtml: renderHtml.value && !safeModeActive.value,
@@ -287,33 +285,54 @@ async function executeCurrentMessageScripts(): Promise<void> {
     userName: userName.value,
     rpcExtensions: canRun ? await messageRpcExtensions() : undefined,
     runtimeHub,
-    isAuthorized: store.isCharacterScriptAuthorized,
+    isAuthorized: (id, hash) => scriptActive() && renderHtml.value && store.isCharacterScriptAuthorized(id, hash),
     getScrollArea: () => scrollArea.value,
     afterRender: nextTick,
     renderText: renderTextFor,
-    depthOf: (_m, i) => messageDepths.value[i] ?? 0,
+    depthOf: (_m, i) => messageDepth(i),
+    mountedRows: () => vm.mountedRows(),
     renderScripts: renderScriptsCached,
     runMessageScripts: (...args) => scriptRunner.runMessageScripts(...args),
   });
 }
 
-function handleCardSend(text: string): void {
-  void store.sendMessage(text || '开始游戏');
+async function handleCardSend(text: string): Promise<void> {
+  if (!scriptActive()) throw new Error('当前卡片已失效。');
+  const drafts = useComposerDraftsStore();
+  const draft = drafts.chatDraft(currentCharacterId.value, currentSessionId.value);
+  await drafts.sendCardText(draft, text, async value => {
+    const result = await store.sendMessage(value);
+    if (!result.accepted) throw new Error('消息未受理，请核对会话后重试。');
+    return result;
+  });
 }
 function handleCardFill(text: string): void {
+  if (!scriptActive()) return;
   const drafts = useComposerDraftsStore();
-  drafts.setChatText(drafts.chatDraft(currentCharacterId.value, currentSessionId.value), text);
+  drafts.fillCardText(drafts.chatDraft(currentCharacterId.value, currentSessionId.value), text);
 }
-function handleCardSwitchGreeting(greetingIndex: number): Promise<void> {
-  return store.switchGreeting(greetingIndex);
+async function handleCardSwitchGreeting(greetingIndex: number): Promise<void> {
+  if (!scriptActive()) throw new Error('当前卡片暂时不能切换开场。');
+  try {
+    await store.switchGreeting(greetingIndex, store.currentGreetings);
+  } catch (error) {
+    if (scriptActive()) showToast(error instanceof Error ? error.message : '无法切换开场。', 'error');
+    throw error;
+  }
+}
+function switchPanelGreeting(index: number) {
+  // 面板事件没有对应 RPC 接收者，错误已在宿主显示。
+  void handleCardSwitchGreeting(index).catch(() => undefined);
 }
 function handleCardContinue(): void {
+  if (!scriptActive()) return;
   const lastAssistant = [...messages.value].reverse().find((m) => m.role === 'assistant' && m.id > 0);
   if (lastAssistant) void store.continueMessage(lastAssistant.id);
 }
 async function handleScriptSetChatMessages(patches: Array<Record<string, unknown>>): Promise<void> {
   const list = messages.value;
   for (const p of patches) {
+    if (!scriptActive()) return;
     const mid = Number(p.message_id ?? p.id);
     const target = Number.isInteger(mid) && mid >= 0 && mid < list.length ? list[mid] : undefined;
     const text = typeof p.message === 'string' ? p.message : typeof p.content === 'string' ? p.content : null;
@@ -322,6 +341,7 @@ async function handleScriptSetChatMessages(patches: Array<Record<string, unknown
 }
 async function handleScriptCreateChatMessages(items: Array<Record<string, unknown>>): Promise<void> {
   for (const it of items) {
+    if (!scriptActive()) return;
     const text = typeof it.message === 'string' ? it.message : typeof it.content === 'string' ? it.content : '';
     if (text.trim()) await store.sendMessage(text.trim());
   }
@@ -329,6 +349,7 @@ async function handleScriptCreateChatMessages(items: Array<Record<string, unknow
 async function handleScriptDeleteChatMessages(ids: number[]): Promise<void> {
   const list = messages.value;
   for (const idx of ids) {
+    if (!scriptActive()) return;
     const target = list[idx];
     if (target && target.id > 0) await store.removeMessage(target.id);
   }
@@ -339,6 +360,7 @@ function getSlashBridge() {
   if (!slashBridgePromise) {
     slashBridgePromise = import('../composables/useTavernSlashBridge').then(({ useTavernSlashBridge }) =>
       useTavernSlashBridge({
+        isCurrent: scriptActive,
         getSessionId: () => currentSessionId.value,
         getMessages: () => messages.value,
         getGreetings: () => characterGreetingsOf(currentCharacter.value),
@@ -347,7 +369,7 @@ function getSlashBridge() {
         onSwitchGreeting: handleCardSwitchGreeting,
         onContinue: handleCardContinue,
         onEmitEvent: (name, args) => runtimeHub.broadcastLifecycleEvent(name, ...args),
-        onVariablesChanged: (vars) => runtimeHub.applySlashVarUpdates(vars),
+        beginVariableUpdate: () => runtimeHub.beginSlashVarUpdate(),
       }),
     );
   }
@@ -368,13 +390,12 @@ const runtimeHub = useTavernRuntimeHub({
   modelName: model,
   globalRegexScripts: regexScripts,
   presetRegexScripts,
-  executeSlash: async (cmd) => (await getSlashBridge()).executeTavernSlash(cmd),
+  executeSlash: async (cmd, stillHere) => (await getSlashBridge()).executeTavernSlash(cmd, { isCurrent: stillHere }),
   onMvuReplace: (data) => void store.replaceMvuVariables(data),
   onRefreshMessage: () => {
     listEpoch.value += 1;
   },
 });
-
 async function buildResourceCompatScript(
   snapshot: Parameters<typeof import('../sandbox/th-runtime').buildUnifiedCompatScript>[0]['snapshot'],
   nonce: string,
@@ -387,7 +408,6 @@ async function buildResourceCompatScript(
     snapshot,
   });
 }
-
 async function handlePresetChanged(): Promise<void> {
   if (typeof store.loadPromptInject === 'function') {
     await store.loadPromptInject().catch(() => {});
@@ -398,25 +418,15 @@ async function handlePresetChanged(): Promise<void> {
 }
 
 /** 带控制面板的已启用全局/预设酒馆脚本（在输入区上方呈现轻量一键唤出按钮） */
+const cardPanelSource = ref<{ id: string; hash: string; scripts: ReturnType<typeof enabledCardScriptsOf> } | null>(null);
 const panelCapableScripts = computed<ScriptPanelTarget[]>(() => {
+  if (safeModeActive.value) return [];
   const out: ScriptPanelTarget[] = [];
-  const seen = new Set<string>();
-  const pushFrom = (list: ReturnType<typeof presetScriptsOf>, scope: 'global' | 'preset') => {
-    for (const s of list) {
-      if (!s.enabled || !s.content.trim() || seen.has(s.id)) continue;
-      if (!analyzeTavernScriptCapabilities(s.content, s.buttons?.length ?? 0).hasPanelUi) continue;
-      seen.add(s.id);
-      out.push({
-        id: s.id,
-        name: s.name,
-        content: s.content,
-        buttons: s.buttons,
-        scope,
-      });
-    }
-  };
-  pushFrom(enabledGlobalScripts.value, 'global');
-  pushFrom(presetScriptsOf(activePresetDoc.value), 'preset');
+  const source = cardPanelSource.value;
+  if (currentScriptAuthorized.value && source?.id === currentCharacterId.value && source?.hash === currentScriptHash.value) {
+    out.push(...scriptPanelsOf(source.scripts, 'character'));
+  }
+  out.push(...scriptPanelsOf(enabledGlobalScripts.value, 'global'), ...scriptPanelsOf(presetScripts.value, 'preset'));
   return out;
 });
 
@@ -466,6 +476,7 @@ onMounted(async () => {
   void ensureGlobalScriptsLoaded();
   window.addEventListener('message', frames.handleMessage);
   await executeCurrentMessageScripts();
+  if (!live()) return;
   await frames.hydrate();
   await hydrateRenderPanels();
   await scrollToBottom();
@@ -473,6 +484,9 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
+  disposed = true;
+  syncVersion++;
+  closeScriptPanel();
   unregisterSandboxReloadSink(reloadCardSandboxNow);
   window.removeEventListener('message', frames.handleMessage);
   scrollArea.value?.removeEventListener('scroll', updateScrollButton);
@@ -486,7 +500,6 @@ onBeforeUnmount(() => {
  */
 const listEpoch = ref(0);
 
-/** 编辑中的消息 id(单编辑语义;编辑文本由子组件本地管理,击键不触发列表重渲染) */
 const editingId = ref<number | null>(null);
 
 async function scrollToBottom(force = false): Promise<void> {
@@ -550,7 +563,7 @@ watch(
       last?.id ?? 0,
       last?.streaming ? 1 : 0,
       last?.streaming ? '' : (last ? renderTextFor(last) : ''),
-      renderHtml.value,
+      renderHtml.value && !safeModeActive.value,
       currentScripts.value.length,
       renderScriptHash.value,
       renderTemplates.value.hash,
@@ -574,21 +587,36 @@ watch(
   { flush: 'post', immediate: true },
 );
 
-watch([currentCharacterId, renderHtml, currentScriptAuthorized], ([_cid, htmlOn, authed], [prevCid]) => {
-  if (_cid !== prevCid || !htmlOn || !authed) scriptRunner.cleanup();
-});
+watch([currentCharacterId, renderHtml, currentScriptAuthorized, safeModeActive], ([id, htmlOn, authed, safe], [previous]) => {
+  if (id !== previous || !htmlOn || !authed || safe) scriptRunner.cleanup();
+}, { flush: 'sync' });
 
 // 卡级/全局/预设脚本(tavern_helper)长驻沙箱:按 characterId:scriptHash 幂等管理生命周期
 // 用户主动导入并启用的全局脚本（如双马尾/卢克）与预设脚本（如呼噜呼噜）即使当前卡未单独点「授权脚本」
 // 也可在隔离沙箱运行；角色卡与世界书内嵌脚本仍严格受逐卡授权门禁（currentScriptAuthorized）控制。
+let syncVersion = 0;
+// 同库导入或被动同步可能替换相同编号和内容的角色。异步复核开始前立即停止旧卡。
+watch(currentScriptAuthorized, authorized => {
+  if (authorized) return;
+  ++syncVersion;
+  cardPanelSource.value = null;
+  if (activeScriptPanel.value?.scope === 'character') closeScriptPanel();
+  cleanupCardScriptSandboxIfLoaded();
+}, { flush: 'sync' });
 async function syncCardScriptSandbox(force = false): Promise<void> {
+  if (!live()) return;
+  const version = ++syncVersion;
+  if (safeModeActive.value) {
+    cleanupCardScriptSandboxIfLoaded();
+    return;
+  }
   const id = currentCharacterId.value;
   const authorized = currentScriptAuthorized.value;
   const hash = currentScriptHash.value;
   const trustedHostScripts = mergeEnabledCardScripts(
     enabledGlobalScripts.value,
     globalScriptsOf(),
-    presetScriptsOf(activePresetDoc.value),
+    presetScripts.value,
   );
   const canRunCardScripts = Boolean(authorized && hash);
   if (!id || (!canRunCardScripts && trustedHostScripts.length === 0)) {
@@ -605,7 +633,10 @@ async function syncCardScriptSandbox(force = false): Promise<void> {
   // 列表项无 data_raw(体积大):卡级脚本与主世界书名必须读详情缓存
   const detail = await store.fetchCharacterDetail(id);
   // await 期间可能已切卡/撤授权/哈希升级:以最新值为准,失效则放弃本次启动
-  if (currentCharacterId.value !== id || (canRunCardScripts && (!currentScriptAuthorized.value || currentScriptHash.value !== hash))) return;
+  if (version !== syncVersion || safeModeActive.value || currentCharacterId.value !== id || (canRunCardScripts && (!currentScriptAuthorized.value || currentScriptHash.value !== hash))) return;
+  cardPanelSource.value = canRunCardScripts && hash
+    ? { id, hash, scripts: enabledCardScriptsOf(detail) }
+    : null;
   const rawBookEntries =
     (detail?.data_raw as { character_book?: { entries?: unknown }; data?: { character_book?: { entries?: unknown } } } | undefined)?.character_book?.entries ??
     (detail?.data_raw as { data?: { character_book?: { entries?: unknown } } } | undefined)?.data?.character_book?.entries;
@@ -625,7 +656,7 @@ async function syncCardScriptSandbox(force = false): Promise<void> {
     return;
   }
   const { ensureCardScriptSandbox } = await loadCardScriptHost();
-  if (currentCharacterId.value !== id || (canRunCardScripts && (!currentScriptAuthorized.value || currentScriptHash.value !== hash)) || !scrollArea.value) return;
+  if (version !== syncVersion || safeModeActive.value || currentCharacterId.value !== id || (canRunCardScripts && (!currentScriptAuthorized.value || currentScriptHash.value !== hash)) || !scrollArea.value) return;
   const book = (detail?.data_raw as Record<string, unknown> | undefined)?.character_book as
     | { name?: unknown }
     | undefined;
@@ -650,7 +681,17 @@ async function syncCardScriptSandbox(force = false): Promise<void> {
     force,
   });
 }
-watch([currentCharacterId, currentScriptAuthorized, currentScriptHash, activePresetScriptSig, globalScriptsSig], (_next, prev) => {
+watch([currentCharacterId, currentScriptAuthorized, currentScriptHash, activePresetScriptSig, globalScriptsSig, safeModeActive], (_next, prev) => {
+  const target = activeScriptPanel.value;
+  if (target && (safeModeActive.value || _next[0] !== prev[0] ||
+      (target.scope === 'character' && (!_next[1] || _next[2] !== prev[2])) ||
+      (target.fromShortcut && !panelCapableScripts.value.some(s => s.scope === target.scope && s.id === target.id && s.content === target.content)))) {
+    closeScriptPanel();
+  }
+  if (_next[0] !== prev[0] || _next[1] !== prev[1] || _next[2] !== prev[2] || safeModeActive.value) {
+    cardPanelSource.value = null;
+    cleanupCardScriptSandboxIfLoaded();
+  }
   const scriptSourceChanged = prev !== undefined && (_next[3] !== prev[3] || _next[4] !== prev[4]);
   void syncCardScriptSandbox(scriptSourceChanged);
 });
@@ -674,17 +715,6 @@ watch(
 );
 
 // ===== 多开场切换 =====
-/** 开场选择器:null=关闭;mode='new'=新建会话时选择开场,'switch'=当前会话内重置开场 */
-const greetingPickerOpen = ref(false);
-const greetingPickerMode = ref<'new' | 'switch'>('new');
-
-/** 打开开场选择器(调用方已保证 currentGreetings.length > 1) */
-function openGreetingPicker(mode: 'new' | 'switch'): void {
-  if (generating.value) return;
-  greetingPickerMode.value = mode;
-  greetingPickerOpen.value = true;
-}
-
 /** 头像来源(优先角色头像) */
 const avatarUrl = computed(() => {
   const c = currentCharacter.value;
@@ -700,9 +730,9 @@ function startEdit(m: UiMessage): void {
   editingId.value = m.id;
 }
 
-/** 保存编辑:resend=true 时保存并丢弃其后所有消息重新生成;成功后推进列表纪元(触发脚本重跑) */
+/** 保存编辑:resend=true 时在有后文的情况下切入新分支;成功后推进列表纪元(触发脚本重跑) */
 async function saveEdit(payload: { id: number; text: string; resend: boolean }): Promise<void> {
-  if (!currentSessionId.value) return;
+  if (!currentSessionId.value || !live()) return;
   try {
     if (payload.resend) {
       await store.resendMessage(payload.id, payload.text);
@@ -713,6 +743,7 @@ async function saveEdit(payload: { id: number; text: string; resend: boolean }):
     showToast(`编辑失败：${(err as Error).message}`, 'error');
     return;
   }
+  if (!live() || payload.id !== editingId.value) return;
   editingId.value = null;
   listEpoch.value += 1;
 }
@@ -737,33 +768,59 @@ const vm = useVirtualMessages({
   },
 });
 
-type VmRowTarget = Parameters<typeof vm.bindRow>[1];
+const { RowGroup } = useReaderBlocks(proxyRefs({ messages, stream: scrollArea, editing: editingId, session: currentSessionId }), vm, true);
 function bindRowRef(id: number, target: unknown): void {
-  vm.bindRow(id, target as VmRowTarget);
+  vm.bindRow(id, target as Parameters<typeof vm.bindRow>[1]);
 }
+// 画廊可指向虚拟列表中尚未挂载的消息。先恢复实际行，再滚动。
+async function reveal(id: number, current: () => boolean) {
+  if (!current() || !live()) return;
+  const visible = vm.state.visible.has(id);
+  if (vm.enabled.value && !visible) vm.state.markVisible(id);
+  isPinnedToBottom.value = false;
+  await nextTick();
+  if (!current() || !live()) {
+    if (!visible) vm.state.markHidden(id, 0);
+    return;
+  }
+  const row = scrollArea.value?.querySelector<HTMLElement>(`[data-kd-vm-id="n:${id}"],[data-kd-msg-id="${id}"]`);
+  row?.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+}
+defineExpose({
+  reveal, editingId, beginSlashVarUpdate: runtimeHub.beginSlashVarUpdate, emitSlashEvent: runtimeHub.broadcastLifecycleEvent,
+});
 </script>
 
 <template>
   <section class="sv-roleplay-view flex min-h-0 min-w-0 flex-1 flex-col">
-    <!-- 顶栏(含渲染引导条):会话/开场/渲染开关/JS 授权/Agent 面板/token 统计 -->
-    <ChatTopbar @open-greeting-picker="openGreetingPicker" />
-
-    <!-- 舞台:消息/空态在墨石暖白纸面上(z-index 1) -->
     <div class="sv-stage">
       <RenderPanelHost
         ref="panelHost"
         transparent
         :runtime-hub="runtimeHub"
         @fill-input="handleCardFill"
-        @send-message="handleCardSend"
-        @switch-greeting="handleCardSwitchGreeting"
+        @send-message="handleCardSend($event).catch(() => showToast('消息未受理，请核对会话后重试。', 'error'))"
+        @switch-greeting="switchPanelGreeting"
         @mvu-replace="(data) => void store.replaceMvuVariables(data)"
       >
         <div id="chat" class="sv-chat-host">
-          <ChatEmptyStage v-if="messages.length === 0 && !loadingHistory" />
+          <SceneCover
+            v-if="illustrated && !loadingHistory"
+            :title="messages.length ? currentSessionTitle : (currentCharacterName || '森屿酒馆')"
+            :character="messages.length ? currentCharacterName : ''"
+            :session-id="currentSessionId"
+            :count="messages.length"
+          />
+          <section v-if="!messages.length && !loadingHistory" class="sv-scene-welcome" aria-label="开始聊天">
+            <p>{{ currentCharacterId ? '发一条消息，开始新的故事。' : '选择角色或导入角色卡，开始会话。' }}</p>
+            <div>
+              <button v-if="currentCharacterId" type="button" @click="emit('open', 'sessions')">查看会话</button>
+              <button type="button" @click="emit('open', 'import')">导入角色卡</button>
+            </div>
+          </section>
 
         <!-- 有消息时只展示会话与条数；角色留在顶栏，模型留在输入区。 -->
-        <div v-else class="sv-chat-masthead">
+        <div v-else-if="!illustrated" class="sv-chat-masthead">
           <div class="sv-chat-masthead-main">
             <span class="sv-chat-masthead-kicker">角色扮演 / 当前会话</span>
             <h2 class="sv-chat-masthead-title"><TitleText :text="currentSessionTitle" /></h2>
@@ -773,37 +830,39 @@ function bindRowRef(id: number, target: unknown): void {
           </div>
         </div>
 
-        <!-- 消息列表(渲染缓存:每条消息独立子组件,流式仅重算当前消息;
-             props 未变的子组件在父重渲染时自动跳过;长会话虚拟滚动:缓冲区外渲染等高占位) -->
-        <template v-for="(m, i) in messages" :key="m.id">
-          <div
-            v-if="!vm.isActive(m.id, i)"
-            :ref="(el) => bindRowRef(m.id, el)"
-            :style="vm.placeholderStyle(m)"
-          ></div>
-          <template v-else>
-            <ChatMessageItem
-              :ref="(inst) => bindRowRef(m.id, inst)"
-              :m="m"
-              :editing="editingId === m.id"
-              :avatar-url="avatarUrl"
-              :character-name="currentCharacterName"
-              :render-html="renderHtml && !safeModeActive"
-              :defer-heavy-html="safeModeActive || depthGate.isDeferred(m, messageDepths[i] ?? 0, renderHtml, htmlRenderDepth)"
-              :scripts="currentScripts"
-              :script-hash="renderScriptHash"
-              :script-authorized="currentScriptAuthorized && !safeModeActive"
-              :render-templates="renderTemplates"
-              :mvu-rev="mvuRev"
-              :depth="messageDepths[i] ?? 0"
-              @start-edit="startEdit"
-              @save-edit="saveEdit"
-              @cancel-edit="editingId = null"
-              @mutated="listEpoch += 1"
-            />
-            <DeferredHtmlBar v-if="depthGate.showBar(m, messageDepths[i] ?? 0, renderHtml, htmlRenderDepth, currentScripts.length)" :depth="htmlRenderDepth" @reveal="onRevealDeferred(m.id)" />
+        <RowGroup
+          v-for="n in Math.ceil(messages.length / groupSize)" :key="n"
+          v-slot="{ start, batch }" :start="(n - 1) * groupSize">
+          <template v-for="(m, i) in batch" :key="m.id">
+            <div
+              v-if="!vm.isActive(m.id, start + i)"
+              :ref="(el) => bindRowRef(m.id, el)"
+              :style="vm.placeholderStyle(m)"
+            ></div>
+            <template v-else>
+              <ChatMessageItem
+                :ref="(inst) => bindRowRef(m.id, inst)" :m="m"
+                :editing="editingId === m.id"
+                :avatar-url="avatarUrl"
+                :character-name="currentCharacterName"
+                :render-html="renderHtml && !safeModeActive"
+                :defer-heavy-html="safeModeActive || depthGate.isDeferred(m, messageDepth(start + i), renderHtml, htmlRenderDepth)"
+                :scripts="currentScripts"
+                :script-hash="renderScriptHash"
+                :script-authorized="currentScriptAuthorized && !safeModeActive"
+                :render-templates="renderTemplates"
+                :mvu-rev="mvuRev"
+                :depth="messageDepth(start + i)"
+                @vue:before-unmount="scriptRunner.releaseMessage(m.id)"
+                @start-edit="startEdit"
+                @save-edit="saveEdit"
+                @cancel-edit="editingId = null"
+                @mutated="listEpoch += 1"
+              />
+              <DeferredHtmlBar v-if="depthGate.showBar(m, messageDepth(start + i), renderHtml, htmlRenderDepth, currentScripts.length)" :depth="htmlRenderDepth" @reveal="onRevealDeferred(m.id)" />
+            </template>
           </template>
-        </template>
+        </RowGroup>
 
         <!-- 思考中占位:流式 assistant 气泡已出现时隐藏,避免出现双气泡 -->
         <div
@@ -843,17 +902,9 @@ function bindRowRef(id: number, target: unknown): void {
       @dismiss="store.dismissLastError()"
     />
 
-    <!-- 卡级/全局脚本按钮区(C9 + Route B) & 底部输入区 -->
-    <CardScriptButtonsBar
-      v-if="currentScriptAuthorized || panelCapableScripts.length > 0"
-      :show-card-buttons="currentScriptAuthorized"
-      :panel-scripts="panelCapableScripts"
-    />
-    <ChatInput />
-
     <!-- 独立可见酒馆脚本控制面板弹窗（Route B：隔离沙箱视口运行带面板脚本） -->
     <ScriptPanelModal
-      v-if="activeScriptPanel"
+      v-if="activeScriptPanel && !safeModeActive && (activeScriptPanel.scope !== 'character' || currentScriptAuthorized)"
       :target="activeScriptPanel"
       :runtime-hub="runtimeHub"
       :build-compat-script="buildResourceCompatScript"
@@ -874,8 +925,6 @@ function bindRowRef(id: number, target: unknown): void {
       @close="closeScriptPanel"
     />
 
-    <!-- 开场选择器(多开场角色:新建会话选择 / 会话内切换) -->
-    <GreetingPickerModal v-if="greetingPickerOpen" :mode="greetingPickerMode" @close="greetingPickerOpen = false" />
   </section>
 </template>
 

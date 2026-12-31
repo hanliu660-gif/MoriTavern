@@ -1,193 +1,124 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-palette="mori">
+<html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="color-scheme" content="light dark" />
   <script>
-    (function () {
-      try {
-        var r = document.documentElement;
-        var p = localStorage.getItem('mori_site_palette');
-        if (p && ['mori','synth','clay','aqua','glass'].indexOf(p) !== -1) r.setAttribute('data-palette', p);
-        var s = localStorage.getItem('mori_site_color_scheme');
-        if (s !== 'dark' && s !== 'light') {
-          var leg = localStorage.getItem('mori_site_dark');
-          if (leg === '1') s = 'dark';
-          else if (leg === '0') s = 'light';
-        }
-        var m = document.querySelector('meta[name="color-scheme"]');
-        if (m) m.content = s || 'light dark';
-        var dark = s === 'dark' || (!s && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
-        if (dark) r.setAttribute('data-theme', 'dark');
-        else r.removeAttribute('data-theme');
-      } catch (_) {}
-    })();
+    try {
+      const scheme = localStorage.getItem('mori_site_color_scheme');
+      if (scheme === 'dark' || (scheme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches)) document.documentElement.dataset.theme = 'dark';
+    } catch {}
   </script>
-  <title>系统架构与安全模型 — MoriTavern 官方文档</title>
-  <meta name="description" content="了解 MoriTavern 的 Tauri 2 + Rust 后端分层架构、Vue 3 现代前端、本地密钥加密、资源帧沙箱与自动化门禁体系。" />
-  <link rel="icon" href="../favicon.ico" />
+  <title>本机资料与服务连接 · 森屿酒馆使用指南</title>
+  <meta name="description" content="阅读器、资料目录、模型服务和同步各自负责什么，换设备前应检查哪些文件。" />
+  <link rel="icon" href="../assets/sail.svg" />
   <link rel="stylesheet" href="../assets/site-common.css" />
   <link rel="stylesheet" href="../assets/docs-page.css" data-page-css="docs" />
 </head>
 <body data-mori-page="docs">
   <header class="site-header">
     <div class="site-header-inner">
-      <a class="site-brand" href="../index.html">
-        <img src="../logo.png" alt="MoriTavern 图标" width="32" height="32" />
-        <span class="site-brand-name">
-          <span>MoriTavern<span class="site-brand-extra"> · 森屿酒馆</span></span>
-          <span id="nav-ver" class="ver-pill">v0.5.3</span>
-        </span>
-      </a>
-
-      <nav class="site-nav" aria-label="主导航">
-        <button type="button" class="site-menu-btn" popovertarget="site-menu" popovertargetaction="toggle" aria-controls="site-menu">
-          <span aria-hidden="true">☰</span>
-          <span>菜单</span>
-        </button>
-        <ul id="site-menu" class="site-menu" popover="auto">
-          <li><a href="../index.html">首页</a></li>
-          <li><a href="../downloads.html">下载</a></li>
-          <li><a href="./index.html" aria-current="page">文档</a></li>
-          <li><a href="./agent-workspace.html">Agent</a></li>
-          <li><a href="./sync-server.html">多端同步</a></li>
-          <li><a href="./widget-plugin-sdk.html">API</a></li>
-          <li><a href="./changelog.html">更新日志</a></li>
-          <li class="menu-mobile-only"><a href="https://github.com/hanliu660-gif/MoriTavern" target="_blank" rel="noopener">GitHub ↗</a></li>
-        </ul>
+      <a class="site-brand" href="../index.html"><svg viewBox="0 0 44 44" width="39" height="39" fill="none" aria-hidden="true">
+  <path d="M22 4C12 13 8 19 5 27l13-3L22 4Zm2 5-2 15 13 4L24 9Z" fill="currentColor"/>
+  <path d="M3 31c14-9 24 7 38-2C32 46 16 28 3 35zM32 2l1.4 4.6L38 8l-4.6 1.4L32 14l-1.4-4.6L26 8l4.6-1.4L32 2Z" fill="var(--gilt)"/>
+</svg><span>森屿酒馆</span></a>
+      <nav class="site-links" id="site-menu" aria-label="主导航">
+        <a href="../index.html">首页</a>
+        <a href="../downloads.html">下载中心</a>
+        <a href="../docs/index.html" aria-current="page">使用指南</a>
+        <a href="../docs/changelog.html">更新日志</a>
+        <a class="nav-small" href="../platforms.html">所有平台</a>
       </nav>
-
       <div class="site-tools">
-        <div class="palette-dots" role="group" aria-label="切换站点皮肤">
-          <button type="button" class="palette-dot active" data-set-palette="mori" title="森屿木屋" aria-label="森屿木屋皮肤" style="background:#c69638"></button>
-          <button type="button" class="palette-dot" data-set-palette="synth" title="实体合成器" aria-label="实体合成器皮肤" style="background:#ef5a08"></button>
-          <button type="button" class="palette-dot" data-set-palette="clay" title="重浮雕陶瓷" aria-label="重浮雕陶瓷皮肤" style="background:#24614b"></button>
-          <button type="button" class="palette-dot" data-set-palette="aqua" title="晨露晶透" aria-label="晨露晶透皮肤" style="background:#33b07f"></button>
-          <button type="button" class="palette-dot" data-set-palette="glass" title="深海液态玻璃" aria-label="深海液态玻璃皮肤" style="background:#38bdf8"></button>
-        </div>
-        <button type="button" class="t-pill" data-theme-toggle aria-pressed="false">🌙 黑夜</button>
-        <a class="t-pill nav-gh-desktop" href="https://github.com/hanliu660-gif/MoriTavern" target="_blank" rel="noopener">GitHub ↗</a>
+        <button class="scheme" type="button" data-theme-toggle aria-label="切换明暗主题"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.7 13.4A9 9 0 0 1 10.6 3.3a9 9 0 1 0 10.1 10.1Z"/><path d="M17.5 3v5M15 5.5h5"/></svg><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg></button>
+        <a class="git-link" href="https://github.com/hanliu660-gif/MoriTavern" aria-label="GitHub 项目" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .9a11.3 11.3 0 0 0-3.6 22c.6.1.8-.2.8-.5v-2.2c-3.2.7-3.9-1.3-3.9-1.3-.5-1.3-1.2-1.6-1.2-1.6-1-.7.1-.7.1-.7 1.1 0 1.7 1.2 1.7 1.2 1 1.8 2.8 1.3 3.4 1 .1-.7.4-1.2.7-1.5-2.5-.3-5.2-1.3-5.2-5.6 0-1.2.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2a11 11 0 0 1 5.8 0c2.2-1.5 3.2-1.2 3.2-1.2.6 1.6.2 2.8.1 3.1.7.8 1.2 1.9 1.2 3.1 0 4.3-2.7 5.3-5.2 5.6.4.4.8 1.1.8 2.2v2.9c0 .3.2.6.8.5A11.3 11.3 0 0 0 12 .9Z"/></svg><span>GitHub</span></a>
+        <button type="button" class="menu-toggle" aria-controls="site-menu" aria-expanded="false" aria-label="打开导航"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
       </div>
     </div>
   </header>
-
   <div class="docs-layout">
     <aside class="sidebar" aria-label="文档导航">
       <div class="search-box">
-        <input id="doc-search" class="search-input" type="search" placeholder="搜索文档与 API…" autocomplete="off" aria-label="搜索全部文档" />
+        <input id="doc-search" class="search-input" type="search" placeholder="搜索使用指南…" autocomplete="off" aria-label="搜索全部文档" />
         <span class="search-kbd" aria-hidden="true">/</span>
         <div id="search-results" class="search-results" role="region" aria-label="搜索结果"></div>
       </div>
-      <div class="nav-group"><div class="nav-group-title">指南</div><a class="nav-link" href="./index.html">森屿酒馆官方文档</a><a class="nav-link" href="./quickstart.html">30 秒极速上手</a><a class="nav-link" href="./prompt-inspector.html">请求透视镜与四协议直连</a><a class="nav-link" href="./channels.html">正式版与金丝雀渠道</a></div><div class="nav-group"><div class="nav-group-title">Agent 与架构</div><a class="nav-link" href="./agent-workspace.html">任务模式与 Agent 工作台</a><a class="nav-link" href="./sync-server.html">多端同步与自建 MoriSync</a><a class="nav-link active" href="./architecture.html" aria-current="page">系统架构与安全模型</a></div><div class="nav-group"><div class="nav-group-title">创作者与 API</div><a class="nav-link" href="./card-compat.html">写卡作者兼容规范</a><a class="nav-link" href="./theme-sdk.html">5 分钟制作森屿皮肤包</a><a class="nav-link" href="./widget-plugin-sdk.html">开放 API 与挂件/插件开发</a></div><div class="nav-group"><div class="nav-group-title">版本与更新</div><a class="nav-link" href="./changelog.html">版本更新日志</a></div>
+      <details id="guide-directory" open><summary>文档目录</summary><div class="nav-group"><div class="nav-group-title">开始使用</div><a class="nav-link" href="./index.html">森屿酒馆使用指南</a><a class="nav-link" href="./quickstart.html">从导卡到第一条回复</a><a class="nav-link" href="./reader.html">角色库、会话与剧情分支</a><a class="nav-link" href="./appearance.html">阅读主题与排版</a></div><div class="nav-group"><div class="nav-group-title">模型与创作</div><a class="nav-link" href="./prompt-inspector.html">模型与请求预览</a><a class="nav-link" href="./card-compat.html">互动卡、脚本与变量</a><a class="nav-link" href="./extensions.html">扩展管理与插件工作台</a></div><div class="nav-group"><div class="nav-group-title">资料与设备</div><a class="nav-link" href="./sync-server.html">备份与多端同步</a><a class="nav-link active" href="./architecture.html" aria-current="page">本机资料与服务连接</a></div><div class="nav-group"><div class="nav-group-title">版本与更新</div><a class="nav-link" href="./channels.html">下载与更新</a><a class="nav-link" href="./changelog.html">版本更新日志</a></div></details>
     </aside>
 
     <main class="article">
       <div class="article-toolbar">
-        <span class="article-sec-pill">Agent 与架构</span>
+        <span class="article-sec-pill">资料与设备</span>
         <div class="md-actions">
-          <button type="button" id="copy-page-md" class="md-btn">📋 复制 Markdown</button>
-          <a class="md-btn" href="./raw/architecture.md" target="_blank" rel="noopener">查看 .md 原文 ↗</a>
+          <button type="button" id="copy-page-md" class="md-btn">复制 Markdown</button>
+          <a class="md-btn" href="./raw/architecture.md" target="_blank" rel="noopener">查看原文</a>
         </div>
       </div>
 
-      <h1 id="系统架构与安全模型">系统架构与安全模型</h1>
-<p>MoriTavern 采用 <strong>Tauri 2 + Rust 本地服务内核 + Vue 3 现代前端</strong> 的轻量双端原生架构，Windows 桌面端与 Android 手机端共享同一套 Rust 核心与前端代码，不依赖 Termux、Node.js 或 Python 运行时。</p>
-<h2 id="一、整体分层架构">一、整体分层架构<a class="heading-anchor" href="#一、整体分层架构" aria-label="链接到此节">#</a></h2>
-<div class="code-wrap"><div class="code-bar"><span>text</span><button type="button" class="copy-code">复制</button></div><pre><code>┌─────────────────────────────────────────────────────────────┐
-│  Vue 3 + TypeScript + Pinia（web/src）                       │
-│  酒馆聊天界面 · 5 套双色实体皮肤 · 任务工作台 · 请求透视镜     │
-│  隔离沙箱帧（MVU / TavernHelper / 真 jQuery 3.7.1 + Lodash） │
-└──────────────────────────┬──────────────────────────────────┘
-                           │ HTTP / SSE（本机回环 + 令牌鉴权）
-┌──────────────────────────▼──────────────────────────────────┐
-│  Rust 本地后端（server-rs，axum + tokio + rusqlite）         │
-│  ├── routes/       HTTP / SSE 路由边界与参数校验             │
-│  ├── services/     聊天编排、世界书、迁移、同步、任务引擎     │
-│  ├── llm/          四协议原生适配器（OpenAI / Resp / Claude / Gemini）
-│  ├── ejs/ &amp; mvu/   真 V8 EJS 引擎与 MVU 容错抢救解析器       │
-│  └── db/           SQLite 持久化、WAL 并发与升级前自动备份   │
-└──────────────────────────┬──────────────────────────────────┘
-                           │
-┌──────────────────────────▼──────────────────────────────────┐
-│  原生壳与配套组件                                            │
-│  ├── src-tauri/    Tauri 2 桌面与 Android 壳、通知、安全存储 │
-│  ├── launcher/     Windows 单实例便携启动器                  │
-│  └── sync-server/  可选开源自建零知识 E2EE 同步服务端        │
-└─────────────────────────────────────────────────────────────┘</code></pre></div>
-<h2 id="二、核心安全设计原则">二、核心安全设计原则<a class="heading-anchor" href="#二、核心安全设计原则" aria-label="链接到此节">#</a></h2>
-<ol><li><strong>本机密钥硬隔离</strong></li></ol>
-<ul><li>API Key 在 Windows 通过 <strong>DPAPI</strong> 加密，在 Android 通过 <strong>Android Keystore</strong> 加密；</li><li>请求透视镜导出快照内置递归脱敏，自动把 <code>api_key</code>、<code>authorization</code>、<code>sk-...</code>、<code>AIza...</code>、<code>Bearer ...</code> 替换为 <code>[REDACTED]</code>；</li><li>局域网同步、WebDAV / MoriSync 云同步、抢救备份与 ST/TT 搬家流程永久排除密钥文件。</li></ul>
-<ol><li><strong>前端角色卡与小挂件沙箱隔离</strong></li></ol>
-<ul><li>所有角色卡 HTML/JS 状态栏与第三方 Widget 均运行在受限 <code>iframe</code> 沙箱中，禁用直接外网请求（防止恶意卡片偷发对话或探测内网）；</li><li>跨帧交互统一通过受控 <code>postMessage</code> 桥接完成，且支持聊天顶栏一键关闭 HTML/JS 渲染。</li></ul>
-<ol><li><strong>重卡救砖与数据库保护</strong></li></ol>
-<ul><li><strong>连续崩溃自动安全模式</strong>：若重型魔改卡导致连续 3 次启动异常，下一次启动自动进入安全模式（临时暂停 HTML/JS 渲染且绝不覆写原有设置）；</li><li><strong><code>DB-2</code> 升级前自动备份</strong>：SQLite 执行结构迁移前自动落盘备份副本，降低跨版本升级丢档风险。</li></ul>
-<ol><li><strong>扩展来源域名审批与 SSRF 防护</strong></li></ol>
-<ul><li>扩展与皮肤工坊默认仅白名单放行主流托管域（<code>github.com</code>、<code>gitee.com</code>、<code>gitlab.com</code>、<code>ota.huyasi.top</code>），从自定义域名安装前弹窗要求用户显式信任，并阻断 <code>http://</code> 明文与内网回环地址。</li></ul>
-<h2 id="三、工程质量护栏">三、工程质量护栏<a class="heading-anchor" href="#三、工程质量护栏" aria-label="链接到此节">#</a></h2>
-<p>仓库内建 20+ 项自动化静态契约门禁（架构依赖方向检查、前后端类型契约一致性检查、设置项双端对齐、单文件体量门禁、CSS 纪律与包体积基线）以及 5,000+ 条前后端单测与集成测试，任何重构与发版均需全绿通过。</p>
+      <h1 id="本机资料与服务连接">本机资料与服务连接</h1>
+<blockquote><p>此页介绍当前开发源码的运行方式。不同平台的存储和备份入口见<a href="./sync-server.html">备份与多端同步</a>。</p></blockquote>
+<h2 id="你的故事保存在哪里">你的故事保存在哪里<a class="heading-anchor" href="#你的故事保存在哪里" aria-label="链接到此节">#</a></h2>
+<p>角色、会话和设置保存在设备的本机资料库中。生成图片与导入文件可能另有存储位置。在「设置 → 数据与记忆 → 数据与备份 → 存储管理」核对当前设备的目录和占用空间。</p>
+<ul><li><strong>Windows</strong>。程序所在文件夹与资料目录可能不同。更换程序前，记下现有资料位置。如果首次启动时发现旧资料库，先核对目录再选择。仅解压一份新程序不能保证资料彼此隔离。</li><li><strong>Android</strong>。新建资料默认在应用内部。卸载会清除应用内资料，请提前把需要保留的文件导出到应用外。从 0.5.4 覆盖升级时优先沿用已选资料库。原公共目录可能需要系统授权，只有主动复制到应用内才使用「导入旧版酒馆资料库」。</li><li><strong>Linux 本机服务</strong>。创建整库备份前，确认图片与导入目录位于资料目录中。需要更换数据位置时，先停止写入并保留原库。</li></ul>
+<h2 id="哪些操作会连接服务">哪些操作会连接服务<a class="heading-anchor" href="#哪些操作会连接服务" aria-label="链接到此节">#</a></h2>
+<div class="table-wrap" tabindex="0" role="region" aria-label="文档数据表格"><table><thead><tr><th>操作</th><th>需要核对的对象</th></tr></thead><tbody><tr><td>刷新模型、测试连接、发送消息</td><td>当前选中的连接地址、模型和服务提供方</td></tr><tr><td>压缩记忆、生成插画或朗读</td><td>辅助模型、生图或语音服务。部分功能可以自动触发，请检查各自开关</td></tr><tr><td>跨设备同步</td><td>配对设备、WebDAV 或自建服务的地址与同步范围</td></tr><tr><td>检查更新</td><td>更新来源、版本号与目标平台</td></tr></tbody></table></div>
+<p>使用远程模型时，生成所需的对话和上下文会发给相应服务。选择生图、语音或同步服务前，也要考虑将要发送的文字和图片。分享排查材料时先删去个人信息、私人剧情和连接凭据。</p>
+<h2 id="程序由哪些部分组成">程序由哪些部分组成<a class="heading-anchor" href="#程序由哪些部分组成" aria-label="链接到此节">#</a></h2>
+<ul><li><code>web</code> 提供 Vue 阅读器、工具箱和设置。互动卡片使用隔离的页面环境，卡片脚本另行授权。</li><li><code>server-rs</code> 管理本机资料、会话、提示词和模型请求。文字与角色卡界面共用同一个会话和输入框。</li><li><code>src-tauri</code> 负责原生窗口和系统功能。Windows 启动器位于 <code>launcher</code>。</li><li><code>sync-server</code> 提供可选的自建同步服务。只在一台设备上阅读和写作时，无需部署它。</li></ul>
+<p>遇到卡片渲染异常，先在「设置 → 帮助与应用」选择「进入安全模式」。需要提供排查信息时，记录应用版本、平台和具体操作步骤。</p>
 
       <div class="doc-meta-bar">
-        <span>最后更新于 2026-12-08 · MIT 开源文档</span>
-        <a href="https://github.com/hanliu660-gif/MoriTavern/blob/main/docs-site/content/architecture.md" target="_blank" rel="noopener">在 GitHub 上编辑此页 ↗</a>
+        <span>最后更新于 2027-01-01 · <a href="license.txt">许可与上游声明（MITNC-1.0）</a></span>
+        <a href="https://github.com/hanliu660-gif/MoriTavern/issues" target="_blank" rel="noopener">反馈文档问题</a>
       </div>
-      <nav class="pager" aria-label="文档翻页"><a class="pager-card" href="./sync-server.html"><small>← 上一篇</small><strong>多端同步与自建 MoriSync</strong></a><a class="pager-card next" href="./card-compat.html"><small>下一篇 →</small><strong>写卡作者兼容规范</strong></a></nav>
+      <nav class="pager" aria-label="文档翻页"><a class="pager-card" href="./sync-server.html"><small>上一篇</small><strong>备份与多端同步</strong></a><a class="pager-card next" href="./channels.html"><small>下一篇</small><strong>下载与更新</strong></a></nav>
     </main>
 
     <aside class="toc" aria-label="本页目录">
       <div class="toc-title">本页目录</div>
-      <a class="toc-link lvl-2" href="#一、整体分层架构" data-toc-target="一、整体分层架构">一、整体分层架构</a><a class="toc-link lvl-2" href="#二、核心安全设计原则" data-toc-target="二、核心安全设计原则">二、核心安全设计原则</a><a class="toc-link lvl-2" href="#三、工程质量护栏" data-toc-target="三、工程质量护栏">三、工程质量护栏</a>
+      <a class="toc-link lvl-2" href="#你的故事保存在哪里" data-toc-target="你的故事保存在哪里">你的故事保存在哪里</a><a class="toc-link lvl-2" href="#哪些操作会连接服务" data-toc-target="哪些操作会连接服务">哪些操作会连接服务</a><a class="toc-link lvl-2" href="#程序由哪些部分组成" data-toc-target="程序由哪些部分组成">程序由哪些部分组成</a>
     </aside>
   </div>
 
-  <script type="text/plain" id="raw-md"># 系统架构与安全模型
+  <footer class="site-footer"><div><a href="../index.html" class="site-brand"><svg viewBox="0 0 44 44" width="39" height="39" fill="none" aria-hidden="true">
+  <path d="M22 4C12 13 8 19 5 27l13-3L22 4Zm2 5-2 15 13 4L24 9Z" fill="currentColor"/>
+  <path d="M3 31c14-9 24 7 38-2C32 46 16 28 3 35zM32 2l1.4 4.6L38 8l-4.6 1.4L32 14l-1.4-4.6L26 8l4.6-1.4L32 2Z" fill="var(--gilt)"/>
+</svg><span>森屿酒馆</span></a>
+    <nav aria-label="页脚"><a href="../docs/quickstart.html">快速开始</a><a href="../platforms.html">所有平台</a><a href="https://github.com/hanliu660-gif/MoriTavern/issues">问题反馈</a><a href="../docs/license.txt">许可协议</a></nav>
+    <p>© 千飞夏 · MoriTavern 基于 <a href="https://github.com/Sata1949/kedai">Kedai</a> 开发，森屿原创部分采用 MITNC-1.0 许可。</p>
+  </div></footer>
+  <script type="text/plain" id="raw-md"># 本机资料与服务连接
 
-MoriTavern 采用 **Tauri 2 + Rust 本地服务内核 + Vue 3 现代前端** 的轻量双端原生架构，Windows 桌面端与 Android 手机端共享同一套 Rust 核心与前端代码，不依赖 Termux、Node.js 或 Python 运行时。
+> 此页介绍当前开发源码的运行方式。不同平台的存储和备份入口见[备份与多端同步](./sync-server.md)。
 
-## 一、整体分层架构
+## 你的故事保存在哪里
 
-```text
-┌─────────────────────────────────────────────────────────────┐
-│  Vue 3 + TypeScript + Pinia（web/src）                       │
-│  酒馆聊天界面 · 5 套双色实体皮肤 · 任务工作台 · 请求透视镜     │
-│  隔离沙箱帧（MVU / TavernHelper / 真 jQuery 3.7.1 + Lodash） │
-└──────────────────────────┬──────────────────────────────────┘
-                           │ HTTP / SSE（本机回环 + 令牌鉴权）
-┌──────────────────────────▼──────────────────────────────────┐
-│  Rust 本地后端（server-rs，axum + tokio + rusqlite）         │
-│  ├── routes/       HTTP / SSE 路由边界与参数校验             │
-│  ├── services/     聊天编排、世界书、迁移、同步、任务引擎     │
-│  ├── llm/          四协议原生适配器（OpenAI / Resp / Claude / Gemini）
-│  ├── ejs/ & mvu/   真 V8 EJS 引擎与 MVU 容错抢救解析器       │
-│  └── db/           SQLite 持久化、WAL 并发与升级前自动备份   │
-└──────────────────────────┬──────────────────────────────────┘
-                           │
-┌──────────────────────────▼──────────────────────────────────┐
-│  原生壳与配套组件                                            │
-│  ├── src-tauri/    Tauri 2 桌面与 Android 壳、通知、安全存储 │
-│  ├── launcher/     Windows 单实例便携启动器                  │
-│  └── sync-server/  可选开源自建零知识 E2EE 同步服务端        │
-└─────────────────────────────────────────────────────────────┘
-```
+角色、会话和设置保存在设备的本机资料库中。生成图片与导入文件可能另有存储位置。在「设置 → 数据与记忆 → 数据与备份 → 存储管理」核对当前设备的目录和占用空间。
 
-## 二、核心安全设计原则
+- **Windows**。程序所在文件夹与资料目录可能不同。更换程序前，记下现有资料位置。如果首次启动时发现旧资料库，先核对目录再选择。仅解压一份新程序不能保证资料彼此隔离。
+- **Android**。新建资料默认在应用内部。卸载会清除应用内资料，请提前把需要保留的文件导出到应用外。从 0.5.4 覆盖升级时优先沿用已选资料库。原公共目录可能需要系统授权，只有主动复制到应用内才使用「导入旧版酒馆资料库」。
+- **Linux 本机服务**。创建整库备份前，确认图片与导入目录位于资料目录中。需要更换数据位置时，先停止写入并保留原库。
 
-1. **本机密钥硬隔离**
-   - API Key 在 Windows 通过 **DPAPI** 加密，在 Android 通过 **Android Keystore** 加密；
-   - 请求透视镜导出快照内置递归脱敏，自动把 `api_key`、`authorization`、`sk-...`、`AIza...`、`Bearer ...` 替换为 `[REDACTED]`；
-   - 局域网同步、WebDAV / MoriSync 云同步、抢救备份与 ST/TT 搬家流程永久排除密钥文件。
-2. **前端角色卡与小挂件沙箱隔离**
-   - 所有角色卡 HTML/JS 状态栏与第三方 Widget 均运行在受限 `iframe` 沙箱中，禁用直接外网请求（防止恶意卡片偷发对话或探测内网）；
-   - 跨帧交互统一通过受控 `postMessage` 桥接完成，且支持聊天顶栏一键关闭 HTML/JS 渲染。
-3. **重卡救砖与数据库保护**
-   - **连续崩溃自动安全模式**：若重型魔改卡导致连续 3 次启动异常，下一次启动自动进入安全模式（临时暂停 HTML/JS 渲染且绝不覆写原有设置）；
-   - **`DB-2` 升级前自动备份**：SQLite 执行结构迁移前自动落盘备份副本，降低跨版本升级丢档风险。
-4. **扩展来源域名审批与 SSRF 防护**
-   - 扩展与皮肤工坊默认仅白名单放行主流托管域（`github.com`、`gitee.com`、`gitlab.com`、`ota.huyasi.top`），从自定义域名安装前弹窗要求用户显式信任，并阻断 `http://` 明文与内网回环地址。
+## 哪些操作会连接服务
 
-## 三、工程质量护栏
+| 操作 | 需要核对的对象 |
+| --- | --- |
+| 刷新模型、测试连接、发送消息 | 当前选中的连接地址、模型和服务提供方 |
+| 压缩记忆、生成插画或朗读 | 辅助模型、生图或语音服务。部分功能可以自动触发，请检查各自开关 |
+| 跨设备同步 | 配对设备、WebDAV 或自建服务的地址与同步范围 |
+| 检查更新 | 更新来源、版本号与目标平台 |
 
-仓库内建 20+ 项自动化静态契约门禁（架构依赖方向检查、前后端类型契约一致性检查、设置项双端对齐、单文件体量门禁、CSS 纪律与包体积基线）以及 5,000+ 条前后端单测与集成测试，任何重构与发版均需全绿通过。
+使用远程模型时，生成所需的对话和上下文会发给相应服务。选择生图、语音或同步服务前，也要考虑将要发送的文字和图片。分享排查材料时先删去个人信息、私人剧情和连接凭据。
+
+## 程序由哪些部分组成
+
+- `web` 提供 Vue 阅读器、工具箱和设置。互动卡片使用隔离的页面环境，卡片脚本另行授权。
+- `server-rs` 管理本机资料、会话、提示词和模型请求。文字与角色卡界面共用同一个会话和输入框。
+- `src-tauri` 负责原生窗口和系统功能。Windows 启动器位于 `launcher`。
+- `sync-server` 提供可选的自建同步服务。只在一台设备上阅读和写作时，无需部署它。
+
+遇到卡片渲染异常，先在「设置 → 帮助与应用」选择「进入安全模式」。需要提供排查信息时，记录应用版本、平台和具体操作步骤。
 </script>
   <script src="../assets/site-pages.js"></script>
   <script src="../assets/site-shell.js"></script>

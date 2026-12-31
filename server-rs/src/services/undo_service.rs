@@ -1,7 +1,5 @@
 // 回退快照服务(批次 6.1「undo」,L3):写工具执行前取逆操作负载落 undo_snapshots 表,
 // 供「回退到此处」按快照逆序恢复。覆盖范围仅工具写入:
-//   write/replace/create 的角色文件区文件与对话气泡、update_variables 变量树、
-//   memory_write 记忆行;引擎自动落库的气泡不在范围。
 // 两段式生命周期(快照点在 tools/registry.rs run_tool,所有工具执行唯一收口):
 //   执行前 snapshot_before 取旧状态(内存暂存,不落库)→ 原执行 →
 //   成功 commit(补记 inserted id 等执行后信息并落库)/ 失败 discard(直接丢弃)。
@@ -15,48 +13,26 @@ use crate::services::memory_service::MemoryService;
 use crate::services::session_service::SessionService;
 use crate::services::settings_service::RuntimeSettings;
 use crate::services::world_book_service::WorldBookService;
-use crate::utils::char_paths::{resolve_character_file_rel, safe_rel_path};
 use rusqlite::{params, OptionalExtension};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// 纳入回退快照的写工具名单(其余工具不产生快照)
-const WRITE_TOOLS: [&str; 6] = [
-    "write",
-    "replace",
-    "create",
+const WRITE_TOOLS: [&str; 4] = [
+    "apply_patch",
     "update_variables",
     "memory_write",
     "worldbook_update",
 ];
 
-/// 单文件快照内容上限(256KB):超出记 truncated=true,restore 拒绝并中文提示
-pub(super) const MAX_SNAPSHOT_FILE_BYTES: usize = 256 * 1024;
-
-/// 单次快照可容纳的文件条目上限(replace 一次操作 N 个文件的峰值保护)。
-/// 超出后剩余文件项记 truncated=true —— restore 侧已对 truncated 项拒绝,
-/// 语义与「单个文件超 256KB」一致,不会产生「看起来能回退实际不能」的假象。
-const MAX_SNAPSHOT_FILE_ENTRIES: usize = 64;
-
-/// 单次快照全部文件内容的字节总预算(4MB = 16 个满额 256KB 文件)。
-/// 单独的文件上限挡不住「N 个小文件累加」,这里按累计量兜底。
-const MAX_SNAPSHOT_TOTAL_BYTES: usize = 4 * 1024 * 1024;
+pub(super) const MAX_SNAPSHOT_CONTENT_BYTES: usize = 256 * 1024;
 
 /// 每个会话保留的快照条数上限(3.8:undo_snapshots 原本只增不减)。
 /// 取 200 而非 2000:回退是交互操作,超过 200 步的撤销深度实际不可用,
 /// 而单条 payload 上限 256KB,200 条 ≈ 50MB 属可接受的单会话占用。
 const UNDO_SNAPSHOTS_KEEP_PER_SESSION: i64 = 200;
-
-/// 任务引擎的虚拟会话 id 前缀(`task:{id}`,见 `task_engine/solo.rs`)。
-const TASK_SESSION_PREFIX: &str = "task:";
-
-/// 该会话 id 是否为任务引擎的虚拟会话(没有 `sessions` 行,快照无法恢复)。
-pub(crate) fn is_task_virtual_session(session_id: &str) -> bool {
-    session_id.starts_with(TASK_SESSION_PREFIX)
-}
 
 /// 恢复被同会话生成占位拒绝时的固定文案(API 层据此映射 409;codex 复审 P1-1)。
 pub const RESTORE_BUSY_MESSAGE: &str = "该会话正在生成中,请先停止生成再回退";
@@ -97,8 +73,6 @@ pub struct UndoService {
     memory: Arc<MemoryService>,
     /// 运行期设置(读 undo_enabled;全局开关,非双模式覆盖字段,故直接读基础值)
     settings: Arc<Mutex<RuntimeSettings>>,
-    /// 数据目录(角色文件区 = data_dir/character_files/{character_id})
-    data_dir: PathBuf,
     /// 世界书服务(懒注入;worldbook_update 回退恢复正文时同步触发 write_hook)
     world_books: OnceLock<Arc<WorldBookService>>,
     /// 恢复期互斥(批 D-2):串行化并发/重复的 restore 请求
@@ -142,14 +116,12 @@ impl UndoService {
         sessions: Arc<SessionService>,
         memory: Arc<MemoryService>,
         settings: Arc<Mutex<RuntimeSettings>>,
-        data_dir: PathBuf,
     ) -> Self {
         UndoService {
             db,
             sessions,
             memory,
             settings,
-            data_dir,
             world_books: OnceLock::new(),
             restore_gate: Mutex::new(()),
             session_locks: Mutex::new(HashMap::new()),
@@ -185,10 +157,6 @@ impl UndoService {
             .undo_enabled
     }
 
-    fn file_root(&self, character_id: &str) -> PathBuf {
-        self.data_dir.join("character_files").join(character_id)
-    }
-
     /// 快照时该会话 max(messages.id)(无消息为 NULL)
     fn max_message_id(&self, session_id: &str) -> Option<i64> {
         let conn = self.db.read().ok()?;
@@ -214,10 +182,7 @@ impl UndoService {
         if !WRITE_TOOLS.contains(&tool_name) || !self.enabled() {
             return None;
         }
-        // UNDOFIX2-L1:任务引擎用 `task:{id}` 作为虚拟会话 id,没有 sessions 行。
-        // 这类快照即使写入也永远恢复不了(restore 以 sessions 为权威),只会在
-        // 库里留下删不掉的孤儿行,故整类跳过。
-        if is_task_virtual_session(&ctx.session_id) {
+        if self.sessions.get(&ctx.session_id)?.character_id != ctx.character_id {
             return None;
         }
         let (payload, label) = self.build_payload(tool_name, args, ctx)?;
@@ -242,10 +207,7 @@ impl UndoService {
         ctx: &ToolContext,
     ) -> Option<(Value, String)> {
         match tool_name {
-            "write" => self.build_write(args, ctx),
-            "replace" => self.build_replace(args, ctx),
-            "create" => self.build_create(args, ctx),
-            "update_variables" => {
+            "apply_patch" | "update_variables" => {
                 // 逆操作 = 整树写回(save_assistant_vars);原状态无记录时 before 为空树。
                 // 读失败返回 None(不产快照):把读失败退化成空树会让回退把整棵树写空。
                 let before = self
@@ -274,214 +236,6 @@ impl UndoService {
         }
     }
 
-    /// 文件快照项:old = 执行前内容;不存在为 null(逆操作 = 删除);
-    /// 内容超限或不可读(非 UTF-8)标 truncated=true(逆操作拒绝)
-    ///
-    /// UNDOFIX2-L3:上限判定必须在**读入正文之前**——先 `metadata().len()` 判大小,
-    /// 超限直接标 truncated 不读正文。`replace` 一次恢复 N 个文件,旧实现(先
-    /// `read_to_string` 再比长度)的峰值内存是 N 倍文件大小。
-    fn file_entry(&self, character_id: &str, rel: &str, entry_type: &str) -> Value {
-        self.file_entry_within(character_id, rel, entry_type, MAX_SNAPSHOT_TOTAL_BYTES)
-    }
-
-    /// `file_entry` 的本体,`budget` 为该文件可占用的剩余字节额度。
-    ///
-    /// UNDOFIX2-L3 剩余项:`replace` 一次 N 个文件时,单一文件上限(256KB)挡不住
-    /// 累加量,由调用方按 [`MAX_SNAPSHOT_TOTAL_BYTES`] 递减传入剩余额度;超出额度的
-    /// 文件与「单文件超限」同语义标 truncated(restore 侧已有拒绝逻辑)。
-    fn file_entry_within(
-        &self,
-        character_id: &str,
-        rel: &str,
-        entry_type: &str,
-        budget: usize,
-    ) -> Value {
-        let full = self.file_root(character_id).join(rel);
-        if !full.exists() {
-            return json!({
-                "path": rel, "entry_type": entry_type,
-                "existed": false, "truncated": false, "old": Value::Null,
-            });
-        }
-        if entry_type == "dir" {
-            // 目录无内容快照;create 目录逆操作 = 删除空目录
-            return json!({
-                "path": rel, "entry_type": entry_type,
-                "existed": true, "truncated": false, "old": Value::Null,
-            });
-        }
-        let truncated = || {
-            json!({
-                "path": rel, "entry_type": entry_type,
-                "existed": true, "truncated": true, "old": Value::Null,
-            })
-        };
-        // 单文件上限与本次剩余额度取小;额度已耗尽时不必再读
-        let limit = MAX_SNAPSHOT_FILE_BYTES.min(budget);
-        // 先按文件长度判上限(≤ 语义:恰好等于上限仍可快照)
-        match std::fs::metadata(&full) {
-            Ok(meta) if meta.len() as usize <= limit => {}
-            // 超限:不读正文直接标截断(避免把超大文件读进内存)
-            Ok(_) => return truncated(),
-            // 取不到元数据(权限/竞态删除):与读取失败同语义
-            Err(_) => return truncated(),
-        }
-        match std::fs::read_to_string(&full) {
-            Ok(content) if content.len() <= limit => json!({
-                "path": rel, "entry_type": entry_type,
-                "existed": true, "truncated": false, "old": content,
-            }),
-            // 非 UTF-8 或读取中途变化:都无法精确恢复,统一按截断拒绝语义处理
-            _ => truncated(),
-        }
-    }
-
-    fn build_write(&self, args: &Value, ctx: &ToolContext) -> Option<(Value, String)> {
-        let target = args.get("target").and_then(|v| v.as_str())?;
-        match target {
-            "file" => {
-                let path = args.get("path").and_then(|v| v.as_str())?;
-                let rel = resolve_character_file_rel(&ctx.session_id, path).ok()?;
-                let entry = self.file_entry(&ctx.character_id, &rel, "file");
-                Some((
-                    json!({ "kind": "files", "entries": [entry] }),
-                    format!("写入文件 {rel}"),
-                ))
-            }
-            // 气泡插入:执行前无 id 可记,commit 时从工具输出补 message_id(逆操作 = 删除该行)
-            "bubble" => Some((
-                json!({ "kind": "bubble_insert", "message_id": Value::Null }),
-                "写入对话气泡".to_string(),
-            )),
-            _ => None,
-        }
-    }
-
-    fn build_replace(&self, args: &Value, ctx: &ToolContext) -> Option<(Value, String)> {
-        let ops = args.get("operations")?.as_array()?;
-        let mut files: Vec<Value> = Vec::new();
-        let mut bubbles: Vec<Value> = Vec::new();
-        let mut seen_files: Vec<String> = Vec::new();
-        let mut seen_bubbles: Vec<i64> = Vec::new();
-        // UNDOFIX2-L3 剩余项:一次 replace 的累计预算(条目数 + 字节总量)。
-        // 超出的项按「truncated」记录——不静默丢弃,restore 侧会明确报「快照不完整」。
-        let mut remaining_bytes = MAX_SNAPSHOT_TOTAL_BYTES;
-        for op in ops {
-            match op.get("target").and_then(|v| v.as_str()) {
-                Some("file") => {
-                    let Some(path) = op.get("path").and_then(|v| v.as_str()) else {
-                        continue;
-                    };
-                    let Ok(rel) = resolve_character_file_rel(&ctx.session_id, path) else {
-                        continue; // 单项会失败,无状态变化,无需快照
-                    };
-                    // 同一路径多次操作:以执行前整文件快照为准,只记一次
-                    if seen_files.contains(&rel) {
-                        continue;
-                    }
-                    seen_files.push(rel.clone());
-                    if files.len() >= MAX_SNAPSHOT_FILE_ENTRIES || remaining_bytes == 0 {
-                        // 条目超限:仍记录该路径(否则 restore 不知道有文件被改),
-                        // 但正文不存、标 truncated 让 restore 明确拒绝
-                        files.push(json!({
-                            "path": rel, "entry_type": "file",
-                            "existed": true, "truncated": true, "old": Value::Null,
-                        }));
-                        continue;
-                    }
-                    let entry =
-                        self.file_entry_within(&ctx.character_id, &rel, "file", remaining_bytes);
-                    // 完整快照才扣减预算;truncated 项本就没读正文
-                    if entry.get("truncated") == Some(&Value::Bool(false)) {
-                        if let Some(len) = entry.get("old").and_then(|v| v.as_str()) {
-                            remaining_bytes = remaining_bytes.saturating_sub(len.len());
-                        }
-                    }
-                    files.push(entry);
-                }
-                Some("bubble") => {
-                    let Some(id) = op.get("id").and_then(|v| v.as_i64()) else {
-                        continue;
-                    };
-                    if seen_bubbles.contains(&id) {
-                        continue;
-                    }
-                    seen_bubbles.push(id);
-                    // 执行前整行快照(行不存在 → before:null,该单项会失败,restore 跳过)
-                    let before = self
-                        .sessions
-                        .get_message(&ctx.session_id, id)
-                        .map(|m| {
-                            json!({
-                                "id": m.id, "role": m.role, "content": m.content,
-                                "extra": m.extra, "created_at": m.created_at,
-                            })
-                        })
-                        .unwrap_or(Value::Null);
-                    bubbles.push(json!({ "id": id, "before": before }));
-                }
-                _ => {}
-            }
-        }
-        if files.is_empty() && bubbles.is_empty() {
-            return None;
-        }
-        let label = if !files.is_empty() && !bubbles.is_empty() {
-            "修改文件与气泡".to_string()
-        } else if !files.is_empty() {
-            format!("修改文件 {}", truncate_chars(&seen_files.join("、"), 40))
-        } else if seen_bubbles.len() == 1 {
-            format!("修改气泡 #{}", seen_bubbles[0])
-        } else {
-            format!("修改 {} 个气泡", seen_bubbles.len())
-        };
-        Some((
-            json!({ "kind": "replace", "files": files, "bubbles": bubbles }),
-            label,
-        ))
-    }
-
-    fn build_create(&self, args: &Value, ctx: &ToolContext) -> Option<(Value, String)> {
-        let items = args.get("items")?.as_array()?;
-        let mut entries: Vec<Value> = Vec::new();
-        for it in items {
-            let Some(ty) = it.get("type").and_then(|v| v.as_str()) else {
-                continue;
-            };
-            let Some(path) = it.get("path").and_then(|v| v.as_str()) else {
-                continue;
-            };
-            let Ok(rel) = resolve_character_file_rel(&ctx.session_id, path) else {
-                continue;
-            };
-            if !matches!(ty, "dir" | "file") {
-                continue;
-            }
-            // 已存在的项 create 会单项失败(无状态变化),不需要逆操作
-            if self.file_root(&ctx.character_id).join(&rel).exists() {
-                continue;
-            }
-            entries.push(json!({
-                "path": rel, "entry_type": ty,
-                "existed": false, "truncated": false, "old": Value::Null,
-            }));
-        }
-        if entries.is_empty() {
-            return None;
-        }
-        let label = if entries.len() == 1 {
-            let ty = if entries[0]["entry_type"].as_str() == Some("dir") {
-                "目录"
-            } else {
-                "文件"
-            };
-            format!("新建{} {}", ty, entries[0]["path"].as_str().unwrap_or(""))
-        } else {
-            format!("新建 {} 项", entries.len())
-        };
-        Some((json!({ "kind": "files", "entries": entries }), label))
-    }
-
     /// 两段式第二段:补记执行后信息并以**执行前生成好的 id** 落库;失败只记日志。
     /// 返回落库成功的快照 id(供引擎绑定工具调用;失败/丢弃为 None)。
     fn commit_staged(&self, stager: SnapshotStager, tool_output: &str) -> Option<String> {
@@ -500,16 +254,6 @@ impl UndoService {
             .and_then(|v| v.as_str())
             .map(str::to_owned);
         match kind.as_deref() {
-            Some("bubble_insert") => {
-                let mid = serde_json::from_str::<Value>(tool_output)
-                    .ok()
-                    .and_then(|out| out.get("message_id").and_then(|v| v.as_i64()));
-                let Some(mid) = mid else {
-                    tracing::warn!(session_id, "回退快照丢弃:write 气泡输出缺 message_id");
-                    return None;
-                };
-                payload["message_id"] = json!(mid);
-            }
             Some("memory_insert") => {
                 let out: Value = match serde_json::from_str(tool_output) {
                     Ok(v) => v,
@@ -643,7 +387,7 @@ impl UndoService {
 #[path = "undo_service_restore.rs"]
 mod restore;
 
-/// 中文 label 辅助:按字符数截断(避免超长路径/事实撑爆列表展示)
+/// 中文 label 辅助:按字符数截断(避免超长标题或记忆撑爆列表展示)
 pub(super) fn truncate_chars(s: &str, max: usize) -> String {
     if s.chars().count() <= max {
         s.to_string()
@@ -652,9 +396,6 @@ pub(super) fn truncate_chars(s: &str, max: usize) -> String {
     }
 }
 
-#[path = "undo_snapshot_precheck.rs"]
-mod undo_snapshot_precheck;
-use undo_snapshot_precheck::precheck_file_entry;
 #[path = "undo_worldbook.rs"]
 mod undo_worldbook;
 

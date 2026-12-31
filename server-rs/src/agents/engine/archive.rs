@@ -8,7 +8,6 @@ use super::*;
 pub struct DeferredArchive {
     pub(super) session_id: String,
     pub(super) agent_session: AgentSessionRecord,
-    pub(super) step: PlanStep,
     pub(super) step_msgs: Vec<LlmMessage>,
     pub(super) step_params: GenerationParams,
     pub(super) tool_ctx: ToolContext,
@@ -36,30 +35,19 @@ impl AgentEngine {
         let _ = tx
             .send(step_evt(
                 "归档与词条同步中…",
-                Some("后台更新大纲/人物关系,并同步世界书词条".into()),
+                Some("同步已启用的世界书词条".into()),
                 job.progress.0,
                 job.progress.1,
             ))
             .await;
 
-        // 后台归档不弹交互式授权窗:白名单内工具自动放行,名单外拒绝(防止后台永久挂起)
-        let gate = match job.step.tools.as_deref() {
-            Some(list) if !list.is_empty() => crate::agents::engine::executor::ToolGate {
-                whitelist: Some(list),
-                no_ui_authorization: true,
-                hard_exclude_outside: false,
-            },
-            _ => crate::agents::engine::executor::ToolGate {
-                whitelist: None,
-                no_ui_authorization: true,
-                hard_exclude_outside: false,
-            },
-        };
+        // 只执行与本轮实际下发名单一致的归档工具。
+        let gate = crate::agents::engine::executor::ToolGate::archive(&job.step_params.tools);
 
         let res = run_tool_loop(ToolLoopRequest {
             engine: self,
             state_machine: &mut state_machine,
-            agent_session: Some(&job.agent_session),
+            agent_session: &job.agent_session,
             session_id: &job.session_id,
             llm_messages: &mut job.step_msgs,
             params: &job.step_params,
@@ -68,10 +56,8 @@ impl AgentEngine {
             abort: &abort_rx,
             flag: &flag,
             total_usage: &mut archive_usage,
-            self_heals: &mut Vec::new(),
             run_id: &job.run_id,
             gate,
-            call_timeout: None,
             emit_tokens: false,
             emit_reasoning: false,
         })

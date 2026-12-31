@@ -1,0 +1,100 @@
+/* 同一套操作键在宿主与阅读器两个文档中加载。图标、列表项、内容卡片保留各自布局。 */
+:root {
+  --action-text: var(--sv-ink);
+  --action-surface: var(--sv-surface);
+  --action-accent: var(--sv-pink-deep);
+  --action-fill: var(--scene-btn, var(--sv-pink-deep));
+  --action-contrast: var(--scene-btnInk, var(--sv-accent-fg));
+  --action-danger: #9c2929;
+}
+body[data-skin] {
+  --action-text: var(--ink, var(--fg));
+  --action-surface: var(--panel);
+  --action-accent: var(--accent);
+  --action-fill: var(--btn);
+  --action-contrast: var(--btnInk);
+}
+:root[data-theme="dark"], body[data-skin]:not(.light) {
+  --action-danger: #ffaaa6;
+}
+
+:root .sv-btn,
+.mori-extensions :is(.ext-actions button, button.primary),
+:root .mori-studio .ms-btn:not(.ms-quiet),
+body[data-skin] button:is(.send,.primary,.outline,.dangerFill,.newBtn,.quickBtn,.toolBtn,.pill,.addQuick,.searchBtn,.import):not(:where(.prose *)) {
+  --key-base: var(--action-surface);
+  --key-normal: color-mix(in srgb, var(--action-text) 6%, var(--key-base));
+  --key-edge: color-mix(in srgb, var(--action-text) 12%, transparent);
+  --key-ink: var(--action-text);
+  --key-hover: color-mix(in srgb, var(--action-accent) 13%, var(--key-base));
+  --key-down: color-mix(in srgb, var(--action-accent) 21%, var(--key-base));
+  --key-depth: none;
+  -webkit-tap-highlight-color: transparent;
+  background: var(--key-face, var(--key-normal));
+  border: 1px solid var(--key-edge);
+  border-radius: var(--key-radius, 16px);
+  color: var(--key-ink);
+  box-shadow: var(--key-depth);
+  text-shadow: none;
+  transition: background-color 150ms ease-out, color 150ms ease-out, border-color 150ms ease-out, box-shadow 150ms ease-out;
+}
+
+.sv-btn.sv-btn-sm, .sv-btn.sv-btn-square,
+body[data-skin] :is(.quickBtn,.addQuick,.searchBtn,.pill) { --key-radius: 13px; }
+
+.sv-btn.primary, :root .mori-extensions button.primary, :root .mori-studio .ms-btn.ms-primary,
+body[data-skin] button:is(.send,.primary):not(:where(.prose *)) {
+  --key-normal: var(--action-fill);
+  --key-ink: var(--action-contrast);
+  --key-edge: transparent;
+  --key-depth: 0 2px 6px color-mix(in srgb, var(--action-fill) 13%, transparent);
+  --key-hover: color-mix(in srgb, var(--action-fill) 92%, var(--action-text));
+  --key-down: color-mix(in srgb, var(--action-fill) 86%, var(--action-contrast));
+}
+
+.sv-btn.ghost.sv-btn-on, .sv-btn[aria-pressed=true]:not(.primary), :root .mori-studio .ms-btn[aria-pressed=true],
+body[data-skin] button:is(.toolBtn,.newBtn,.quickBtn:first-child) {
+  --key-normal: color-mix(in srgb, var(--action-accent) 12%, var(--key-base));
+  --key-edge: color-mix(in srgb, var(--action-accent) 24%, transparent);
+  --key-ink: var(--action-accent);
+}
+
+.sv-btn:is(.danger,.stop,.memory-danger), body[data-skin] button:is(.dangerFill,.send.stop,.outline.danger) {
+  --key-normal: color-mix(in srgb, var(--action-danger) 10%, var(--key-base));
+  --key-edge: color-mix(in srgb, var(--action-danger) 26%, transparent);
+  --key-ink: var(--action-danger);
+  --key-depth: none;
+  --key-hover: color-mix(in srgb, var(--action-danger) 15%, var(--key-base));
+  --key-down: color-mix(in srgb, var(--action-danger) 22%, var(--key-base));
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :is(.sv-btn,.ms-btn,.mori-extensions button,body[data-skin] button):enabled:hover {
+    --key-face: var(--key-hover);
+  }
+}
+:is(.sv-btn,.ms-btn,.mori-extensions button,body[data-skin] button):enabled:active {
+  --key-face: var(--key-down);
+  --key-depth: none;
+}
+:root .sv-btn:focus-visible, .mori-extensions :is(.ext-actions button, button.primary):focus-visible,
+.mori-studio .ms-btn:focus-visible, body[data-skin] :is(.primary,.outline,.send,.dangerFill):focus-visible {
+  outline: 2px solid var(--action-accent);
+  outline-offset: 3px;
+}
+
+:root .sv-btn:disabled, .mori-extensions :is(.ext-actions button, button.primary):disabled, :root .mori-studio .ms-btn:disabled,
+body[data-skin] button:is(.send,.primary,.outline,.dangerFill,.newBtn,.quickBtn,.toolBtn,.pill,.addQuick,.searchBtn,.import):disabled:not(:where(.prose *)) {
+  --key-face: var(--action-off, color-mix(in srgb, var(--action-text) 7%, var(--action-surface)));
+  --key-ink: var(--action-off-ink, color-mix(in srgb, var(--action-text) 66%, var(--action-surface)));
+  --key-edge: transparent;
+  --key-depth: none;
+  filter: none;
+  opacity: 1;
+  cursor: not-allowed;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root .sv-btn, .mori-extensions :is(.ext-actions button, button.primary), .mori-studio .ms-btn, body[data-skin] button {
+    transition: none;
+  }
+}

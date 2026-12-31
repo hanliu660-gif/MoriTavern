@@ -112,6 +112,18 @@ pub fn extract_swipe_ids_from_extra(extra: &serde_json::Value) -> (Option<usize>
     (Some(1), Some(1))
 }
 
+/// 仅用于消息显示的快速判断。涵盖 eval 的宏、旧标签、转义括号和后处理标记。
+/// 其他消息照常进入原文历史，供后续的 lastMessage 等宏读取。
+pub fn needs_display_expansion(text: &str) -> bool {
+    text.contains("{{")
+        || text.contains("<USER>")
+        || text.contains("<BOT>")
+        || text.contains(r"\{")
+        || text.contains(r"\}")
+        || text.contains(builtins::TRIM_MARKER)
+        || text.contains(builtins::ELSE_MARKER)
+}
+
 /// 展开文本中的全部宏(ST 兼容四层流水线)
 pub fn expand_macros(text: &str, ctx: &mut MacroCtx<'_>) -> String {
     let ext = MacroExt::default();

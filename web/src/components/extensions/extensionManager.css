@@ -1,0 +1,84 @@
+.mori-extensions {
+  min-width: 0; width: 100%; box-sizing: border-box; padding: clamp(12px, 3vw, 24px);
+  container: extensions / inline-size; color: var(--sv-ink); font: .94rem/1.6 var(--font-body);
+  overflow-wrap: anywhere; text-align: start;
+}
+.ext-head, .ext-actions, .ext-heading, .ext-delete, footer {
+  display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
+}
+.ext-head, .ext-delete, footer { justify-content: space-between; }
+.ext-head { padding-bottom: 16px; }
+.ext-heading h3, h4, p { margin: 0; padding: 0; font: inherit; }
+.ext-heading h3 { font-size: 1.14rem; font-weight: 650; }
+h4 { font-size: 1.06rem; font-weight: 650; }
+.ext-heading span, .ext-info span, .ext-note, .ext-debug {
+  color: color-mix(in srgb, var(--sv-ink) 75%, var(--sv-ink-dim)); font-size: .86rem;
+}
+.ext-info span { display: block; padding-top: 3px; }
+button, input:not([type=checkbox]), select {
+  max-width: 100%; min-height: 44px; box-sizing: border-box; padding: 8px 13px;
+  border-radius: var(--radius, 10px); border: 1px solid var(--sv-line-strong);
+  font: inherit; color: inherit; background: var(--sv-surface);
+}
+input[hidden] { display: none; }
+button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-width: 44px;
+  white-space: normal; cursor: pointer; font-weight: 550; line-height: 1.4;
+}
+button:disabled { cursor: default; opacity: .58; }
+button:not(.ext-actions button,.primary):hover:enabled { background-color: var(--sv-pink-light); }
+:is(button,input,select,summary):focus-visible { outline: 2px solid var(--sv-ink); outline-offset: 3px; }
+.ext-empty {
+  display: grid; place-items: center; gap: 9px; padding: 38px 14px; text-align: center;
+  background: color-mix(in srgb, var(--sv-ink) 4%, transparent); border-radius: var(--radius-lg, 16px);
+}
+.ext-empty p { max-width: 28em; }
+.ext-empty strong { font-weight: 600; font-size: 1rem; }
+.ext-empty svg { margin-bottom: 4px; }
+.ext-search { display: block; width: 100%; margin-bottom: 15px; }
+.ext-row { padding: 18px 0 12px; border-top: 1px solid var(--sv-line); }
+.ext-main { display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center; gap: 13px; }
+.ext-glyph {
+  display: grid; place-items: center; width: 44px; height: 44px; background: var(--sv-surface);
+  border: 1px solid var(--sv-line); border-radius: 14px;
+}
+.ext-desc { margin: 10px 0; }
+.ext-expand, footer button { padding-inline: 6px; background: transparent; border-color: transparent; }
+.ext-expand { margin-top: 3px; }
+.ext-expand[aria-expanded=true] svg:last-child { transform: rotate(180deg); }
+.ext-detail { display: grid; gap: 14px; margin: 4px 0 12px; background: var(--sv-surface); border-radius: var(--radius-lg, 16px); padding: 16px; }
+.ext-detail ul { padding-inline-start: 1.3rem; margin: 0; }
+.ext-detail form { display: grid; gap: 12px; }
+label { display: flex; gap: 10px; align-items: center; min-height: 44px; }
+form label { justify-content: space-between; }
+form label > :is(select,input:not([type=checkbox])) { width: min(58%, 24em); background: var(--sv-paper); }
+input[type=checkbox] { height: 19px; width: 19px; margin: 0; accent-color: var(--sv-ink); }
+.ext-delete { padding-top: 12px; border-top: 1px solid var(--sv-line); }
+.ext-delete button:last-child { color: var(--sv-danger, var(--sv-ink)); }
+.ext-issue {
+  display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap;
+  background: color-mix(in srgb, var(--sv-ink) 6%, transparent); border-inline-start: 3px solid var(--sv-ink);
+  padding: 12px; margin: 8px 0;
+}
+summary { cursor: pointer; min-height: 44px; padding-block: 10px; box-sizing: border-box; }
+.ext-debug p { white-space: pre-wrap; }
+.ext-archive, footer { padding-top: 12px; margin-top: 14px; border-top: 1px solid var(--sv-line); }
+@container extensions (max-width: 460px) {
+  .ext-head { gap: 14px; }
+  .ext-head .ext-actions { width: 100%; }
+  .ext-head .ext-actions button { flex: 1; padding-inline: 6px; }
+  .ext-main { gap: 8px; }
+  .ext-glyph { width: 36px; height: 36px; border-radius: 10px; }
+  .ext-detail { padding: 12px; }
+  .ext-actions { gap: 8px; }
+  form label { flex-wrap: wrap; }
+  form label > :is(select,input:not([type=checkbox])) { width: 100%; }
+}
+@container extensions (max-width: 285px) {
+  .ext-glyph, .ext-head .ext-actions svg { display: none; }
+  .ext-main { grid-template-columns: 1fr auto; }
+}
+.mori-extensions :deep(.icon) {
+  flex: none; fill: none; stroke: currentColor; stroke-width: 1.8;
+  stroke-linejoin: round; stroke-linecap: round;
+}

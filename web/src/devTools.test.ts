@@ -14,8 +14,8 @@ function entry(ts: number, event: SseEvent, sessionId = 's1'): ApiEventLogEntry 
 }
 
 describe('事件类型标签映射(6c)', () => {
-  it('11 类事件全覆盖', () => {
-    expect(EVENT_TYPES).toHaveLength(11);
+  it('14 类事件全覆盖', () => {
+    expect(EVENT_TYPES).toHaveLength(14);
     expect(EVENT_TYPE_LABELS).toEqual({
       token: '文本流',
       draft: '隐藏草稿',
@@ -27,7 +27,10 @@ describe('事件类型标签映射(6c)', () => {
       interrupted: '中断',
       error: '错误',
       finish: '完成',
-      task: '任务',
+      reasoning: '推理过程',
+      content_replace: '正文替换',
+      retry: '重试',
+      tool_authorization_resolved: '工具确认结果',
     });
   });
 
@@ -44,7 +47,7 @@ describe('事件过滤(6c)', () => {
     entry(2, { type: 'step', step: '计划', detail: 'x' }, 's1'),
     entry(3, { type: 'token', text: 'b' }, 's2'),
     entry(4, { type: 'error', code: 'E', message: 'm', retryable: false }, 's1'),
-    entry(5, { type: 'task', task_id: 't1', title: '目标', status: 'running', detail: '执行已启动' }, ''),
+    entry(5, { type: 'reasoning', text: '核对设定' }, 's1'),
   ];
 
   it('全部(空/all)返回原列表', () => {
@@ -60,20 +63,12 @@ describe('事件过滤(6c)', () => {
     ]);
   });
 
-  it('按会话过滤(任务事件始终可见)', () => {
+  it('按会话过滤，隐藏其他会话的推理', () => {
     const got = filterEventLog(log, '', 's2');
-    expect(got).toHaveLength(2);
-    expect(got.map((e) => e.event.type)).toEqual(['token', 'task']);
+    expect(got).toHaveLength(1);
+    expect(got.map((e) => e.event.type)).toEqual(['token']);
   });
 
-  it('任务事件不隶属会话:会话过滤下始终可见', () => {
-    const got = filterEventLog(log, '', 's1');
-    expect(got).toHaveLength(4);
-    expect(got.map((e) => e.event.type)).toContain('task');
-    const onlyTask = filterEventLog(log, 'task', 's2');
-    expect(onlyTask).toHaveLength(1);
-    expect(onlyTask[0].event.type).toBe('task');
-  });
 
   it('类型 + 会话组合过滤', () => {
     const got = filterEventLog(log, 'token', 's1');

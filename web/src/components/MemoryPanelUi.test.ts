@@ -71,7 +71,7 @@ describe('MemoryPanel(SSR 渲染)', () => {
     const { html, calls } = await renderPanel({});
     expect(calls).toHaveLength(0); // 不发任何请求(token 为惰性获取,无目标请求则 bootstrap 也不发)
     expect(html).toContain('请先选择角色');
-    expect(html).not.toContain('蒸馏当前会话');
+    expect(html).not.toContain('从当前会话提取（蒸馏）');
     expect(html).not.toContain('添加');
   });
 
@@ -97,7 +97,7 @@ describe('MemoryPanel(SSR 渲染)', () => {
     expect(html).toContain('工具写入的记忆');
     expect(html).toMatch(/type="checkbox"[^>]*checked/);
     // 操作按钮
-    expect(html).toContain('蒸馏当前会话');
+    expect(html).toContain('从当前会话提取（蒸馏）');
     expect(html).toContain('编辑');
     expect(html).toContain('删除');
     expect(html).toContain('添加');
@@ -109,7 +109,7 @@ describe('MemoryPanel(SSR 渲染)', () => {
       { body: { memories: [] } },
     );
     expect(html).toContain('暂无记忆');
-    expect(html).toContain('蒸馏当前会话');
+    expect(html).toContain('从当前会话提取（蒸馏）');
     expect(html).not.toContain('disabled');
   });
 
@@ -118,7 +118,7 @@ describe('MemoryPanel(SSR 渲染)', () => {
       { characterId: 'charA' },
       { body: { memories: [] } },
     );
-    expect(html).toContain('蒸馏当前会话');
+    expect(html).toContain('从当前会话提取（蒸馏）');
     expect(html).toContain('disabled');
   });
 

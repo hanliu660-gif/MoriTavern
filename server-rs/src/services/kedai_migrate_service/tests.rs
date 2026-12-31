@@ -131,6 +131,266 @@ fn seed_db(dir: &Path, char_id: &str, sess_id: &str, msg: &str, tokens: i64) -> 
 }
 
 #[test]
+fn partial_kedai_sources_remain_scannable_and_mergeable_but_cannot_replace() {
+    for schema in [
+        "CREATE TABLE characters(id TEXT);",
+        "CREATE TABLE characters(name TEXT); CREATE TABLE sessions(id TEXT, character_id TEXT); CREATE TABLE messages(id INTEGER,session_id TEXT);",
+        "CREATE TABLE characters(id TEXT); CREATE TABLE sessions(id TEXT, character_id TEXT); CREATE TABLE messages(session_id TEXT);",
+    ] {
+        let source=make_temp_dir("partial-source");
+        let dest=make_temp_dir("partial-dest");
+        rusqlite::Connection::open(source.join("kedai.db")).unwrap()
+            .execute_batch(schema).unwrap();
+        let target=seed_db(&dest,"current","live","原文",123);
+        let staged=open_local_kedai_source(&source.to_string_lossy(),&dest).unwrap();
+        assert!(scan_kedai_source(&staged).is_ok());
+        let config=test_config(&dest);
+        let mut opts=KedaiImportOptions{mode:"replace".into(),..Default::default()};
+        let error=execute_kedai_import(&staged,&target,&config,&opts).unwrap_err();
+        assert!(error.contains("合并"));
+        assert!(!dest.join("backups").exists());
+        opts.mode="merge".into();
+        execute_kedai_import(&staged,&target,&config,&opts).unwrap();
+        assert_eq!(target.write().query_row("SELECT id FROM sessions",[],|r|r.get::<_,String>(0)).unwrap(),"live");
+        drop(target);
+        fs::remove_dir_all(source).unwrap();
+        fs::remove_dir_all(dest).unwrap();
+    }
+}
+
+#[test]
+fn concurrent_imports_take_distinct_snapshots_and_only_reset_an_inserted_card_once() {
+    let src = make_temp_dir("concurrent-src");
+    let dst = make_temp_dir("concurrent-dst");
+    let source = seed_db(&src, "new", "incoming", "传入", 700);
+    let target = seed_db(&dst, "old", "local", "原有", 300);
+    let inputs = [0, 1].map(|_| open_local_kedai_source(&src.to_string_lossy(), &dst).unwrap());
+    let cfg = test_config(&dst);
+    let options = KedaiImportOptions {
+        mode: "merge".into(),
+        ..Default::default()
+    };
+    let barrier = std::sync::Barrier::new(2);
+    let run = |input: &StagedKedaiSource| {
+        barrier.wait();
+        execute_kedai_import(input, &target, &cfg, &options).unwrap()
+    };
+    let reports = std::thread::scope(|scope| {
+        let other = scope.spawn(|| run(&inputs[0]));
+        [run(&inputs[1]), other.join().unwrap()]
+    });
+    assert_ne!(reports[0].backup_path, reports[1].backup_path);
+    let mut counts = reports.each_ref().map(|r| {
+        let conn = rusqlite::Connection::open(r.backup_path.as_ref().unwrap()).unwrap();
+        conn.query_row("SELECT count(*) FROM characters", [], |row| {
+            row.get::<_, i64>(0)
+        })
+        .unwrap()
+    });
+    counts.sort();
+    assert_eq!(counts, [1, 2]);
+    assert_eq!(
+        reports
+            .into_iter()
+            .flat_map(|r| r.script_authorization_reset_ids)
+            .collect::<Vec<_>>(),
+        ["new"]
+    );
+    drop(target);
+    drop(source);
+    fs::remove_dir_all(src).unwrap();
+    fs::remove_dir_all(dst).unwrap();
+}
+
+#[test]
+fn kedai_import_refuses_future_versions_and_missing_safety_snapshots() {
+    for future in [true, false] {
+        let src = make_temp_dir("safety-src");
+        let dst = make_temp_dir("safety-dst");
+        let source = seed_db(&src, "new", "incoming", "传入", 700);
+        let target = seed_db(&dst, "old", "local", "原有", 300);
+        let staged = open_local_kedai_source(&src.to_string_lossy(), &dst).unwrap();
+        if future {
+            rusqlite::Connection::open(&staged.db_path)
+                .unwrap()
+                .execute_batch("PRAGMA user_version=999;")
+                .unwrap();
+        } else {
+            fs::write(dst.join("backups"), b"busy").unwrap();
+        }
+        let options = KedaiImportOptions {
+            mode: "replace".into(),
+            ..Default::default()
+        };
+        let error =
+            execute_kedai_import(&staged, &target, &test_config(&dst), &options).unwrap_err();
+        assert!(error.contains(if future { "版本" } else { "备份" }));
+        assert_eq!(
+            target
+                .write()
+                .query_row("SELECT id FROM characters", [], |r| r.get::<_, String>(0))
+                .unwrap(),
+            "old"
+        );
+        drop(target);
+        drop(source);
+        fs::remove_dir_all(src).unwrap();
+        fs::remove_dir_all(dst).unwrap();
+    }
+}
+
+#[test]
+fn imported_script_grants_reset_only_for_written_cards_and_roll_back_with_the_data() {
+    for (mode, existing, fail) in [
+        ("merge", true, false),
+        ("merge", false, false),
+        ("replace", true, false),
+        ("replace", true, true),
+    ] {
+        let src = make_temp_dir("trust-src");
+        let dst = make_temp_dir("trust-dst");
+        let source = seed_db(&src, "c", "incoming", "传入", 700);
+        let target = seed_db(
+            &dst,
+            if existing { "c" } else { "local" },
+            "local",
+            "原有",
+            300,
+        );
+        source.write().execute_batch(
+            "INSERT INTO script_authorizations VALUES('c','same','time'), ('other','never','time');
+             INSERT INTO backfill_meta VALUES('script-trust-v1:c','from-source');"
+        ).unwrap();
+        target.write().execute_batch(
+            "INSERT INTO script_authorizations VALUES('c','same','time'), ('untouched','preserve','time');
+             INSERT INTO backfill_meta VALUES('script-trust-v1:c','previous');"
+        ).unwrap();
+        if fail {
+            target
+                .write()
+                .execute_batch(
+                    "CREATE TRIGGER reject_late BEFORE INSERT ON sessions
+                BEGIN SELECT RAISE(ABORT, 'abort for test'); END;",
+                )
+                .unwrap();
+        }
+        let staged = open_local_kedai_source(&src.to_string_lossy(), &dst).unwrap();
+        let options = KedaiImportOptions {
+            mode: mode.to_string(),
+            ..Default::default()
+        };
+        let result = execute_kedai_import(&staged, &target, &test_config(&dst), &options);
+        let changed = !fail && (mode == "replace" || !existing);
+        if fail {
+            assert!(result.is_err());
+        } else {
+            let report = serde_json::to_value(result.unwrap()).unwrap();
+            assert_eq!(
+                report["script_authorization_reset_ids"],
+                if changed {
+                    serde_json::json!(["c"])
+                } else {
+                    serde_json::json!([])
+                }
+            );
+        }
+        let grant = |db: &Db, id: &str| {
+            db.write()
+                .query_row(
+                    "SELECT COUNT(*) FROM script_authorizations WHERE character_id=?1",
+                    [id],
+                    |r| r.get::<_, i64>(0),
+                )
+                .unwrap()
+        };
+        let generation = |db: &Db| {
+            db.write()
+                .query_row(
+                    "SELECT value FROM backfill_meta WHERE key='script-trust-v1:c'",
+                    [],
+                    |r| r.get::<_, String>(0),
+                )
+                .unwrap()
+        };
+        assert_eq!(grant(&target, "c"), i64::from(!changed));
+        assert_eq!(grant(&target, "other"), 0);
+        assert_eq!(grant(&target, "untouched"), 1);
+        if changed {
+            assert_eq!(generation(&target).len(), 36);
+        } else {
+            assert_eq!(generation(&target), "previous");
+        }
+        assert_eq!(grant(&source, "c"), 1);
+        assert_eq!(generation(&source), "from-source");
+        drop(target);
+        drop(source);
+        fs::remove_dir_all(src).unwrap();
+        fs::remove_dir_all(dst).unwrap();
+    }
+}
+
+#[test]
+fn retired_rows_survive_merge_and_replace_rejects_only_new_orphans() {
+    for (mode, session, blocked) in [
+        ("merge", "other", false),
+        ("replace", "other", true),
+        ("replace", "same", false),
+    ] {
+        let src = make_temp_dir("retired-src");
+        let dst = make_temp_dir("retired-dst");
+        let source = seed_db(&src, "src", session, "来源", 700);
+        let target = seed_db(&dst, "old", "same", "原文", 300);
+        target.write().execute_batch(
+            "CREATE TABLE agent_subtasks(id TEXT, session_id TEXT REFERENCES sessions(id) ON DELETE CASCADE);
+             INSERT INTO agent_subtasks VALUES('archived', 'same');
+             CREATE TABLE skills(id TEXT);
+             INSERT INTO skills VALUES('keep');"
+        ).unwrap();
+        source
+            .write()
+            .execute_batch("CREATE TABLE skills(id TEXT); INSERT INTO skills VALUES('never');")
+            .unwrap();
+        let staged = open_local_kedai_source(&src.to_string_lossy(), &dst).unwrap();
+        let options = KedaiImportOptions {
+            mode: mode.to_string(),
+            ..Default::default()
+        };
+        let result = execute_kedai_import(&staged, &target, &test_config(&dst), &options);
+        if blocked {
+            assert!(
+                matches!(result, Err(reason) if reason.contains("合并") && reason.contains("保留")),
+                "覆盖会新增无效外键，应中止并提示合并"
+            );
+        } else {
+            assert!(result.is_ok(), "无新增失效引用时应可继续");
+        }
+        {
+            let db = target.write();
+            let count = |sql| db.query_row(sql, [], |row| row.get::<_, i64>(0)).unwrap();
+            assert_eq!(count("SELECT COUNT(*) FROM skills WHERE id='keep'"), 1);
+            assert_eq!(count("SELECT COUNT(*) FROM skills WHERE id='never'"), 0);
+            assert_eq!(
+                count("SELECT COUNT(*) FROM agent_subtasks WHERE id='archived'"),
+                1
+            );
+            assert_eq!(count("SELECT COUNT(*) FROM pragma_foreign_key_check"), 0);
+            assert_eq!(count("PRAGMA foreign_keys"), 1);
+            assert_eq!(
+                count("SELECT COUNT(*) FROM characters WHERE id='src'"),
+                i64::from(!blocked)
+            );
+            if blocked {
+                assert_eq!(count("SELECT COUNT(*) FROM characters WHERE id='old'"), 1);
+            }
+        }
+        drop(target);
+        drop(source);
+        fs::remove_dir_all(&src).unwrap();
+        fs::remove_dir_all(&dst).unwrap();
+    }
+}
+
+#[test]
 fn merge_imports_characters_messages_and_sums_global_usage() {
     let src_dir = make_temp_dir("src");
     let dst_dir = make_temp_dir("dst");

@@ -55,6 +55,7 @@ export async function saveTtsConfig(config: TtsConfig): Promise<TtsConfig> {
     method: 'PUT',
     body: JSON.stringify(config),
   });
+  if (res?.ok !== true || !res.config) throw new Error('服务未确认语音设置已保存，请重试。');
   return res.config;
 }
 

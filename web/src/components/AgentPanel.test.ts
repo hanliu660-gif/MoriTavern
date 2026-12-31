@@ -25,6 +25,7 @@ vi.stubGlobal('localStorage', {
 async function renderPanel(seed: (store: ReturnType<typeof useAppStore>) => void): Promise<string> {
   const pinia: Pinia = createPinia();
   setActivePinia(pinia);
+  useAppStore().openAgentPanel();
   seed(useAppStore());
   const app = createSSRApp({ render: () => h(AgentPanel) });
   app.use(pinia);
@@ -43,7 +44,7 @@ describe('AgentPanel 回退到此处按钮(批次 6.1b;批 D-1 快照绑定)', (
       store.agent = {
         ...idleAgent(),
         toolCalls: [
-          { name: 'write', input: { path: 'notes.md' }, status: 'done', callId: 'c1', snapshotId: 'snap-1' },
+          { name: 'memory_write', input: { path: 'notes.md' }, status: 'done', callId: 'c1', snapshotId: 'snap-1' },
           { name: 'read', input: { path: 'notes.md' }, status: 'done', callId: 'c2' },
         ],
       };
@@ -58,7 +59,7 @@ describe('AgentPanel 回退到此处按钮(批次 6.1b;批 D-1 快照绑定)', (
       store.undoEnabled = true;
       store.agent = {
         ...idleAgent(),
-        toolCalls: [{ name: 'write', input: {}, status: 'done', callId: 'c1', snapshotId: 'snap-1' }],
+        toolCalls: [{ name: 'memory_write', input: {}, status: 'done', callId: 'c1', snapshotId: 'snap-1' }],
       };
     });
     // 有绑定:按钮存在且不因缺标识禁用(SSR 输出中无 disabled 属性;生成态此时为 false)
@@ -71,7 +72,7 @@ describe('AgentPanel 回退到此处按钮(批次 6.1b;批 D-1 快照绑定)', (
       store.undoEnabled = true;
       store.agent = {
         ...idleAgent(),
-        toolCalls: [{ name: 'write', input: {}, status: 'done', callId: 'c2' }],
+        toolCalls: [{ name: 'memory_write', input: {}, status: 'done', callId: 'c2' }],
       };
     });
     // 无绑定:按钮存在但禁用,title 给出原因(旧记录/开关未开——不伪造对应)
@@ -87,7 +88,7 @@ describe('AgentPanel 回退到此处按钮(批次 6.1b;批 D-1 快照绑定)', (
       store.undoEnabled = false;
       store.agent = {
         ...idleAgent(),
-        toolCalls: [{ name: 'write', input: {}, status: 'done', callId: 'c1', snapshotId: 'snap-1' }],
+        toolCalls: [{ name: 'memory_write', input: {}, status: 'done', callId: 'c1', snapshotId: 'snap-1' }],
       };
     });
     expect(htmlOff).not.toContain('回退到此处');
@@ -97,7 +98,7 @@ describe('AgentPanel 回退到此处按钮(批次 6.1b;批 D-1 快照绑定)', (
       store.undoEnabled = true;
       store.agent = {
         ...idleAgent(),
-        toolCalls: [{ name: 'write', input: {}, status: 'done', callId: 'c1', snapshotId: 'snap-1' }],
+        toolCalls: [{ name: 'memory_write', input: {}, status: 'done', callId: 'c1', snapshotId: 'snap-1' }],
       };
     });
     expect(htmlNoSession).not.toContain('回退到此处');
@@ -110,7 +111,7 @@ describe('AgentPanel 回退到此处按钮(批次 6.1b;批 D-1 快照绑定)', (
       store.generating = true;
       store.agent = {
         ...idleAgent(),
-        toolCalls: [{ name: 'write', input: {}, status: 'done', callId: 'c1', snapshotId: 'snap-1' }],
+        toolCalls: [{ name: 'memory_write', input: {}, status: 'done', callId: 'c1', snapshotId: 'snap-1' }],
       };
     });
     const btn = html.match(/<button[^>]*>回退到此处<\/button>/)?.[0] ?? '';
@@ -121,50 +122,30 @@ describe('AgentPanel 回退到此处按钮(批次 6.1b;批 D-1 快照绑定)', (
 
 describe('AgentPanel 合并结构(调用情况收编为内部 tab)', () => {
   it('渲染分区标签页;callTraceOpen 记忆决定默认落 tab', async () => {
-    // 默认(false):落在「Agent 状态」tab
+    // 默认(false):落在「生成状态」tab
     const htmlAgent = await renderPanel((store) => {
       store.currentSessionId = 's1';
     });
-    expect(htmlAgent).toContain('Agent 状态');
-    expect(htmlAgent).toContain('调用情况');
-    expect(htmlAgent).toContain('role="tablist"');
+    expect(htmlAgent).toContain('生成状态');
+    expect(htmlAgent).toContain('调用记录');
+    expect(htmlAgent).toContain('aria-label="排查工具"');
 
-    // callTraceOpen = true:落在「调用情况」tab(aria-selected 标识)
+    // callTraceOpen = true:落在「调用情况」tab(aria-pressed 标识)
     const htmlTrace = await renderPanel((store) => {
       store.currentSessionId = 's1';
       store.callTraceOpen = true;
     });
-    expect(htmlTrace).toMatch(/role="tab"[^>]*aria-selected="false"[^>]*>\s*Agent 状态/);
-    expect(htmlTrace).toMatch(/role="tab"[^>]*aria-selected="true"[^>]*>\s*调用情况/);
+    expect(htmlTrace).toMatch(/data-check="agent"[^>]*aria-pressed="false"[^>]*>\s*生成状态/);
+    expect(htmlTrace).toMatch(/data-check="trace"[^>]*aria-pressed="true"[^>]*>\s*调用记录/);
   });
 
-  it('「调用情况」tab 内容(内嵌 CallTracePanel)常驻挂载:任务模式渲染调用记录区', async () => {
-    const html = await renderPanel((store) => {
-      store.appMode = 'task';
-      store.currentTaskId = 't1';
-      store.taskCalls = [];
-    });
-    // v-show 双 tab 常驻:Agent 状态(任务执行状态)与调用情况(调用记录)内容同输出
-    expect(html).toContain('计划步骤');
+  it('「调用情况」tab 内容(内嵌 CallTracePanel)常驻挂载:酒馆生成调用记录区', async () => {
+    const html = await renderPanel(() => {});
+    expect(html).toContain('推理链');
     expect(html).toContain('调用记录');
   });
 });
 
-// CU-1:电脑操作急停入口(与 Agent 的 stop_computer_control 工具写同一后端状态)
-describe('AgentPanel 电脑操作急停按钮(CU-1)', () => {
-  it('面板头渲染「停止操作电脑」入口(默认未停止)', async () => {
-    const html = await renderPanel((store) => {
-      store.currentSessionId = 's1';
-    });
-    // SSR 不跑 onMounted:cuStopped 默认 false → 显示「停止」形态与完整提示
-    expect(html).toContain('停止操作电脑');
-    expect(html).toContain('立即停止电脑操作');
-    expect(html).not.toContain('恢复操作电脑');
-  });
-});
-
-// 回归:面板开合只由 agentPanelOpen 决定,生成状态不再强行锁死展开。
-// 历史 bug:showPanel = generating || agentPanelOpen,生成期间关闭按钮写 false 无效。
 describe('AgentPanel 面板开合不再被生成状态锁死', () => {
   it('generating=true 但 agentPanelOpen=false 时面板不展开', async () => {
     const html = await renderPanel((store) => {
@@ -185,13 +166,6 @@ describe('AgentPanel 面板开合不再被生成状态锁死', () => {
     expect(html).toMatch(/class="sv-agent-panel open"/);
   });
 
-  it('任务执行态但 agentPanelOpen=false 时面板不展开', async () => {
-    const html = await renderPanel((store) => {
-      store.appMode = 'task';
-      store.agentPanelOpen = false;
-    });
-    expect(html).not.toMatch(/class="sv-agent-panel open"/);
-  });
 });
 
 describe('AgentPanel 视觉工具缩略图(视觉能力包 D4)', () => {
@@ -201,7 +175,7 @@ describe('AgentPanel 视觉工具缩略图(视觉能力包 D4)', () => {
         ...idleAgent(),
         toolCalls: [
           {
-            name: 'view_image',
+            name: 'generate_image',
             input: { path: 'shot.png' },
             output: {
               text: '已加载图像「shot.png」:400×300,12KB',

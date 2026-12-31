@@ -1,8 +1,9 @@
 // 聊天 store:会话/消息/流式生成(SSE)/swipe/重发/重生成、Token 统计、mvu 变量树、
 // SSE 事件日志采集、会话压缩与聊天导入导出。
 // 从 store.ts 按领域拆分。eventLog 留在本 store:SSE 事件采集是聊天流基础设施
-// (任务事件的合成上报也经 onSseEvent 入口)。跨 store 引用(currentCharacterId /
+// 。跨 store 引用(currentCharacterId /
 // 生成参数 / agentPanelOpen)均在动作或回调运行时解析,setup 阶段不实例化其他 store。
+import { useComposerDraftsStore } from './composerDrafts';
 import { defineStore } from 'pinia';
 import { ref, watch } from 'vue';
 import * as api from '../api';
@@ -21,13 +22,14 @@ import { emptyVariables } from '../mvu/variables';
 import type { AgentActivity, UiMessage } from '../sseReducer';
 import { createChatStreamService } from '../chatStreamService';
 import { saveExportFile, type ExportResult } from '../exportFile';
-import { writeLastSessionId } from '../lastPosition';
+import { createChatSelection } from './chatSelection';
 import type { ApiEventLogEntry } from '../devTools';
 import { useGenSettingsStore } from './genSettings';
 import { useUiPrefsStore } from './uiPrefs';
 // 当前角色 id 与事件上报口经回调桥取用(M5 断环:避免 chat → character 顶层依赖)。
 // owner 仍是 character / chat 自身,见 storeBridge.ts 纪律说明。
-import { currentCharacterIdValue, registerChatEventSink } from './storeBridge';
+import { currentCharacterIdValue } from './storeBridge';
+import { canReplaceGreeting, GREETING_PROTECTED } from './chatGreeting';
 import { createChatMvuOps } from './chatMvu';
 import { createChatMessageOps } from './chatMessageOps';
 
@@ -36,9 +38,9 @@ const chatStream = createChatStreamService({
   stopChat: api.stopChat,
 });
 
-/** 聊天档位持久化(RPFLOW):刷新/重启后保持上次选择的 deep/agent/custom,避免静默回落 fast */
+/** 聊天档位持久化(RPFLOW):刷新/重启后保持上次选择的 deep/agent,避免静默回落 fast */
 const AGENT_MODE_KEY = 'kedai.agent-mode.v1';
-const AGENT_MODES: api.AgentMode[] = ['fast', 'deep', 'agent', 'custom'];
+const AGENT_MODES: api.AgentMode[] = ['fast', 'deep', 'agent'];
 function readPersistedAgentMode(): api.AgentMode {
   try {
     const v = localStorage.getItem(AGENT_MODE_KEY);
@@ -51,10 +53,7 @@ function readPersistedAgentMode(): api.AgentMode {
 
 export const useChatStore = defineStore('app.chat', () => {
   // ===== 状态 =====
-  const currentSessionId = ref<string | null>(null);
-  const sessions = ref<api.SessionInfo[]>([]);
   const messages = ref<UiMessage[]>([]);
-  const loadingHistory = ref(false);
   const generating = ref(false);
   const agent = ref<AgentActivity>(idleAgent());
   const lastUsage = ref<api.TokenUsage | null>(null);
@@ -74,6 +73,17 @@ export const useChatStore = defineStore('app.chat', () => {
   const sessionTotalTokens = ref(0);
   /** 全局累计 token(后端接口返回) */
   const globalTotalTokens = ref(0);
+  type TotalState = 'idle' | 'loading' | 'ready' | 'error';
+  const sessionTotalState = ref<TotalState>('idle');
+  const globalTotalState = ref<TotalState>('idle');
+  let totalRequest = 0;
+
+  function resetSessionTotal() {
+    ++totalRequest;
+    sessionTotalTokens.value = 0;
+    sessionTotalState.value = 'idle';
+    if (globalTotalState.value === 'loading') globalTotalState.value = 'idle';
+  }
   /** mvu 变量树(stat_data/display_data/delta_data/schema/initialized_lorebooks),随历史回放与消息更新 */
   const mvuVariables = ref<MvuVars>(emptyVariables());
   /** 当前角色 [InitVar] 初始变量(按条目 comment 保存原文,由 mvu 模块收集) */
@@ -102,6 +112,7 @@ export const useChatStore = defineStore('app.chat', () => {
   let activeStreamSeq = 0;
   /** 重发/重生成时间线写锁:防连点重入导致截断与发流交错 */
   let timelineMutationLock = false;
+  let completionRefresh: { revision: number; done: Promise<void> } | undefined;
 
   /** 清掉停止兜底计时器(终态到达或新一轮生成时调用) */
   function clearStopFallback(): void {
@@ -136,96 +147,72 @@ export const useChatStore = defineStore('app.chat', () => {
   }
 
   // ===== 会话管理 =====
-  async function loadSessions(characterId: string): Promise<void> {
-    const list = await api.listSessions(characterId);
-    // 迟到守卫:等待期间已切角色则丢弃(旧角色的会话列表不得覆盖新角色的)
-    if (currentCharacterIdValue() !== characterId) return;
-    sessions.value = list;
-  }
+  const {
+    currentSessionId, sessions, chatRevision, loadingHistory, chatUnavailable, chatLoadFailure,
+    beginCharacterSelection, finishCharacterSelection, moveTo, loadSessions, loadHistory, switchSession,
+    createSession, isCreatedTarget,
+  } = createChatSelection({
+    generating: () => generating.value,
+    hasMessages: () => messages.value.length > 0,
+    reset() {
+      abortActiveStream(true);
+      timelineMutationLock = false;
+      messages.value = [];
+      lastUsage.value = null;
+      lastError.value = null;
+      contextTokens.value = 0;
+      resetSessionTotal();
+      cacheZeroStreak.value = 0;
+      mvuVariables.value = emptyVariables();
+      agent.value = idleAgent();
+      useUiPrefsStore().resetAgentPanelAutoSuppress();
+    },
+    apply(history) {
+      const variables = withInitVarSeed(replayMvuVariables(history), initVarEntries.value);
+      messages.value = history.map(m => ({ ...m, streaming: false }));
+      mvuVariables.value = variables;
+      broadcastMvuUpdate(variables);
+      void updateContextTokens(history);
+      const id = currentSessionId.value;
+      if (id) {
+        void loadTokenTotals(id);
+        void restoreAgentTrace(id);
+      }
+    },
+  });
 
-  /** 新建会话并切换过去(后端会注入角色开场白作为首条消息);greetingIndex=0 主开场,1..=备用开场 */
   async function newSession(greetingIndex = 0): Promise<void> {
-    const cid = currentCharacterIdValue();
-    if (!cid) return;
-    if (generating.value) abortActiveStream(true);
-    const session = await api.createSession(cid, undefined, greetingIndex);
-    if (currentCharacterIdValue() !== cid) return;
-    sessions.value.unshift(session);
-    currentSessionId.value = session.id;
-    writeLastSessionId(cid, session.id);
-    contextTokens.value = 0;
-    sessionTotalTokens.value = 0;
-    cacheZeroStreak.value = 0;
-    lastUsage.value = null;
-    lastError.value = null;
-    mvuVariables.value = emptyVariables();
-    agent.value = idleAgent();
-    // 新会话恢复自动展开语义
-    useUiPrefsStore().resetAgentPanelAutoSuppress();
-    await loadHistory(session.id);
-    broadcastCardEvent('chat_created');
-    broadcastCardEvent('chat_id_changed', session.id);
-    // C9:新建会话选备用开场时同步派发 MESSAGE_SWIPED(楼层 0),使舰娘卡世界书开关联动生效
-    if (messages.value.length > 0) broadcastCardEvent('message_swiped', 0);
+    if (!timelineMutationLock) await createSession(greetingIndex);
   }
 
-  /** 会话内切换开场:清空当前会话消息后,按 greetingIndex 重新播种开场并刷新历史 */
-  async function switchGreeting(greetingIndex: number): Promise<void> {
+  async function switchGreeting(greetingIndex: number, greetings: readonly string[] = []): Promise<void> {
     const sid = currentSessionId.value;
-    if (!sid || generating.value) return;
-    await api.regreetSession(sid, greetingIndex);
-    messages.value = [];
-    contextTokens.value = 0;
-    sessionTotalTokens.value = 0;
-    cacheZeroStreak.value = 0;
-    lastUsage.value = null;
-    lastError.value = null;
-    mvuVariables.value = emptyVariables();
-    agent.value = idleAgent();
-    await loadHistory(sid);
-    if (messages.value.length > 0) broadcastCardEvent('message_swiped', 0);
-  }
-
-  async function switchSession(id: string): Promise<void> {
-    if (generating.value) return;
-    currentSessionId.value = id;
-    lastError.value = null;
-    lastUsage.value = null;
-    contextTokens.value = 0;
-    sessionTotalTokens.value = 0;
-    cacheZeroStreak.value = 0;
-    agent.value = idleAgent();
-    // 新会话恢复自动展开语义(上一会话的「不再自动弹」不跨越会话边界)
-    useUiPrefsStore().resetAgentPanelAutoSuppress();
     const cid = currentCharacterIdValue();
-    if (cid) writeLastSessionId(cid, id);
-    await loadHistory(id);
-    broadcastCardEvent('chat_id_changed', id);
-  }
-
-  async function loadHistory(sessionId: string): Promise<void> {
-    loadingHistory.value = true;
+    if (chatUnavailable.value) return;
+    if (!cid || !sid) throw new Error('请先为当前角色新建会话，再重试更换开场。');
+    if (generating.value || timelineMutationLock) throw new Error('请等待当前操作完成后重试。');
+    if (!canReplaceGreeting(messages.value, greetings)) throw new Error(GREETING_PROTECTED);
+    if (!Number.isInteger(greetingIndex) || !greetings[greetingIndex]) throw new Error('该开场已不可用，请重新选择。');
+    const revision = chatRevision.value;
+    timelineMutationLock = true;
     try {
-      const msgs = await api.fetchHistory(sessionId);
-      // 会话已切换:迟到的响应不得覆盖当前会话(与 restoreAgentTrace 同款守卫)。
-      // 缺此守卫时切会话 A→B、A 的响应后到会显示 A 的消息而 currentSessionId 是 B,
-      // 随后发送/重发(按 A 的锚点 truncate)会污染甚至误删 B 的历史。
-      if (currentSessionId.value !== sessionId) return;
-      messages.value = msgs.map((m) => ({ ...m, streaming: false }));
-      mvuVariables.value = withInitVarSeed(replayMvuVariables(msgs), initVarEntries.value);
-      broadcastMvuUpdate(mvuVariables.value);
-      updateContextTokens(msgs);
-      void loadTokenTotals(sessionId);
-      // 恢复该会话的 Agent 记录(实跑问题 4:此前 agent 纯内存,切会话/重启即丢;
-      // 后端 tool_calls 已持久化,这里按会话读回工具调用列表)
-      void restoreAgentTrace(sessionId);
-    } catch (e) {
-      console.error('加载历史失败', e);
-      // 历史加载失败必须可见:静默失败 + sendMessage 自动新建会话会把旧会话「藏」起来,
-      // 表现为聊天记录丢失
-      useUiPrefsStore().dataLoadError = `加载聊天记录失败:${(e as Error).message ?? e}`;
+      const response = await api.regreetSession(sid, greetingIndex, {
+        expected_character_id: cid,
+        expected_message_count: messages.value.length,
+        expected_last_message_id: messages.value.at(-1)?.id ?? null,
+      });
+      if (chatRevision.value !== revision || currentSessionId.value !== sid || currentCharacterIdValue() !== cid) {
+        throw new Error('会话已切换，已停止后续操作。');
+      }
+      if (response?.ok !== true) throw new Error('更换开场未获确认，请刷新会话后重试。');
+      const active = moveTo(sid, true);
+      await loadHistory(sid);
+      if (active !== chatRevision.value || chatUnavailable.value || !messages.value.length) {
+        throw new Error('未能确认新开场，请刷新会话后核对。');
+      }
+      broadcastCardEvent('message_swiped', 0);
     } finally {
-      if (currentSessionId.value === sessionId) loadingHistory.value = false;
+      if (revision === chatRevision.value) timelineMutationLock = false;
     }
   }
 
@@ -240,10 +227,11 @@ export const useChatStore = defineStore('app.chat', () => {
    * 仍按旧口径空闲化,避免幽灵「执行中」。
    */
   async function restoreAgentTrace(sessionId: string): Promise<void> {
+    const seq = activeStreamSeq;
     try {
       const trace = await api.fetchAgentTrace(sessionId);
       // 会话已切换或后台延迟归档正在推送实时事件:不得用旧快照覆写当前面板状态
-      if (currentSessionId.value !== sessionId || agent.value.archiving) return;
+      if (seq !== activeStreamSeq || currentSessionId.value !== sessionId || agent.value.archiving || generating.value) return;
       const failed = trace?.state === 'error' || trace?.state === 'interrupted';
       if (!trace || (!failed && trace.tool_calls.length === 0)) {
         agent.value = idleAgent();
@@ -273,34 +261,47 @@ export const useChatStore = defineStore('app.chat', () => {
     }
   }
 
-  /** 加载 Token 累计统计(会话 + 全局) */
+  /** 两项累计独立读写，迟到的刷新不得重置新一次请求或其他会话的显示。 */
   async function loadTokenTotals(sessionId?: string): Promise<void> {
-    try {
-      const sid = sessionId ?? currentSessionId.value;
-      if (sid) {
-        const total = await api.getSessionTotalTokens(sid);
-        // 迟到守卫:等待期间已切会话则丢弃(累计值属于旧会话,写上去会张冠李戴)
-        if (currentSessionId.value === sid) sessionTotalTokens.value = total;
+    const sid = sessionId ?? currentSessionId.value;
+    if (sid !== currentSessionId.value) return;
+    const revision = chatRevision.value;
+    const request = ++totalRequest;
+    const active = () => request === totalRequest && revision === chatRevision.value && sid === currentSessionId.value;
+    async function read(state: typeof sessionTotalState, total: typeof globalTotalTokens, fetchValue: () => Promise<number>) {
+      state.value = 'loading';
+      try {
+        const result = await fetchValue();
+        if (!active()) return;
+        total.value = result;
+        state.value = 'ready';
+      } catch {
+        if (active()) state.value = 'error';
       }
-      globalTotalTokens.value = await api.getGlobalTotalTokens();
-    } catch {
-      /* 忽略 */
     }
+    if (!sid) sessionTotalState.value = 'idle';
+    await Promise.all([
+      sid && read(sessionTotalState, sessionTotalTokens, () => api.getSessionTotalTokens(sid)),
+      read(globalTotalState, globalTotalTokens, () => api.getGlobalTotalTokens()),
+    ]);
   }
 
   const { applyMvuUpdate, recalculateMvuAfterEdit, replaceMvuVariables, rollbackMvuToMessages } = createChatMvuOps({
     currentSessionId,
+    chatRevision,
+    chatUnavailable,
     messages,
     mvuVariables,
     initVarEntries,
   });
 
   async function updateContextTokens(msgs: Array<{ role: string; content: string }>): Promise<void> {
+    const revision = chatRevision.value;
     const expectSessionId = currentSessionId.value;
     try {
       const count = await api.countTokens(msgs);
       // 迟到守卫:等待期间切了会话则丢弃(计数属于旧会话的消息集)
-      if (currentSessionId.value !== expectSessionId) return;
+      if (revision !== chatRevision.value || currentSessionId.value !== expectSessionId) return;
       contextTokens.value = count;
     } catch {
       /* 忽略 */
@@ -311,10 +312,13 @@ export const useChatStore = defineStore('app.chat', () => {
   /** 发送一条用户消息;返回 HTTP 层受理结果——未受理时调用方(ChatInput)保留用户草稿 */
   async function sendMessage(text: string, attachments: api.ChatAttachment[] = []): Promise<api.SendOutcome> {
     const cid = currentCharacterIdValue();
-    if (!cid || generating.value) return { accepted: false };
+    if (!cid || generating.value || timelineMutationLock || chatUnavailable.value) return { accepted: false };
 
     // 无会话时先新建(后端注入开场白,保证角色上下文完整)
-    if (!currentSessionId.value) await newSession();
+    if (!currentSessionId.value) {
+      const target = await createSession();
+      if (!isCreatedTarget(target) || generating.value || timelineMutationLock) return { accepted: false };
+    }
 
     messages.value.push({ id: -Date.now(), role: 'user', content: text, extra: {}, streaming: false });
     broadcastCardEvent('message_sent', messages.value.length - 1);
@@ -324,12 +328,17 @@ export const useChatStore = defineStore('app.chat', () => {
   /** 群聊「让下一位角色接话」：不插空用户气泡，直接让下一位群成员发言 */
   async function triggerGroupReply(): Promise<api.SendOutcome> {
     const cid = currentCharacterIdValue();
-    if (!cid || !currentSessionId.value || generating.value) return { accepted: false };
+    if (!cid || !currentSessionId.value || generating.value || timelineMutationLock || chatUnavailable.value) return { accepted: false };
     return startStream('', { groupTrigger: true });
   }
 
   /** 发起流式生成(用户消息已就位时不重复 push,供「编辑后重发」复用) */
-  async function startStream(
+  async function startStream(text: string, opts?: Parameters<typeof startTimelineStream>[1]): Promise<api.SendOutcome> {
+    if (timelineMutationLock) return { accepted: false };
+    return startTimelineStream(text, opts);
+  }
+
+  async function startTimelineStream(
     text: string,
     opts: {
       resendMessageId?: number;
@@ -342,8 +351,11 @@ export const useChatStore = defineStore('app.chat', () => {
     } = {},
   ): Promise<api.SendOutcome> {
     const cid = currentCharacterIdValue();
-    if (!cid || generating.value) return { accepted: false };
-    if (!currentSessionId.value) await newSession();
+    if (!cid || generating.value || chatUnavailable.value) return { accepted: false };
+    if (!currentSessionId.value) {
+      const target = await createSession();
+      if (!isCreatedTarget(target) || generating.value || timelineMutationLock) return { accepted: false };
+    }
 
     // 新一轮尝试:清掉上一轮错误条(成功 finish 也会清,见 onSseEvent)
     lastError.value = null;
@@ -355,12 +367,7 @@ export const useChatStore = defineStore('app.chat', () => {
         : 'normal';
     broadcastCardEvent('generation_started', genType, {}, false);
     agent.value = { ...idleAgent(), phase: 'planning', stepText: '计划中…' };
-    // 生成开始时自动展开右侧 Agent 面板(仅 Deep/Agent/Custom 模式,且用户本轮未主动收起过)。
-    // 只在这一次置位;生成期间的 SSE 事件不再干预面板开合(详见 AgentPanel.showPanel)。
-    if (['deep', 'agent', 'custom'].includes(agentMode.value)) {
-      useUiPrefsStore().autoOpenAgentPanel();
-    }
-
+    // 普通生成保持阅读布局，只有手动查看或新的单次确认才展开诊断。
     const genSettings = useGenSettingsStore();
     const effort = useUiPrefsStore().reasoningEffort;
     const injectedPrompts = getActiveInjectedPromptsPayload();
@@ -440,6 +447,7 @@ export const useChatStore = defineStore('app.chat', () => {
           ) {
             const p = hookRes.payload;
             const ov: api.OutboundOverridePayload = {
+              source_revision: prepared.source_revision,
               messages: p.messages as Array<{ role: string; content: unknown }>,
               omit_stream_options: hookRes.fetchHooked || hookRes.promptHooked,
               skip_builtin_route_guard: hookRes.fetchHooked,
@@ -465,6 +473,10 @@ export const useChatStore = defineStore('app.chat', () => {
       }
     }
 
+    // 即使发包钩子拒绝或抛错，切换后的旧调用也不能走回退发送。
+    if (streamSeq !== activeStreamSeq || currentSessionId.value !== streamSid || currentCharacterIdValue() !== cid) {
+      return { accepted: false, code: 'aborted' };
+    }
     const outcome = await chatStream.start(
       basePayload,
       (event) => {
@@ -492,20 +504,16 @@ export const useChatStore = defineStore('app.chat', () => {
     return outcome;
   }
 
-  /**
-   * 重发用户消息:可选新文本(编辑后重发)→ 截断该消息之后的所有消息 → 重新触发生成。
-   * 不传 newText 时保持原内容直接重发。
-   * 必须先刷新历史取落库后的真实 id:流式期间的临时消息是负 id,若直接用负 id 作
-   * 截断锚点,服务端按 id>anchor 删除会把 anchor 及全部历史一并删掉,列表与数据库
-   * 同时清空(表现为「聊天记录消失」)。
-   */
+  // 重发采用新分支保护原线。重生成与续写均由持锁的时间线操作启动流。
   const { resendMessage, regenerateMessage, continueMessage, forkFromMessage, swipeMessage } = createChatMessageOps({
     currentSessionId,
+    chatRevision,
+    chatUnavailable,
     messages,
     generating,
     mvuVariables,
     initVarEntries,
-    isTimelineLocked: () => timelineMutationLock,
+    isTimelineLocked: () => timelineMutationLock || chatUnavailable.value,
     setTimelineLocked: (locked) => {
       timelineMutationLock = locked;
     },
@@ -514,14 +522,16 @@ export const useChatStore = defineStore('app.chat', () => {
     switchSession,
     updateContextTokens,
     rollbackMvuToMessages,
-    startStream,
+    startStream: startTimelineStream,
   });
 
   /** 重命名会话标题并原地刷新当前会话列表 */
   async function renameSession(sessionId: string, title: string): Promise<api.SessionInfo | null> {
     const clean = title.trim();
-    if (!sessionId || !clean) return null;
+    if (!sessionId || !clean || chatUnavailable.value) return null;
+    const revision = chatRevision.value;
     const res = await api.renameSession(sessionId, clean);
+    if (revision !== chatRevision.value) return res.session;
     const idx = sessions.value.findIndex((s) => s.id === sessionId);
     if (idx >= 0) {
       sessions.value[idx] = { ...sessions.value[idx], ...res.session };
@@ -532,37 +542,48 @@ export const useChatStore = defineStore('app.chat', () => {
   /** 删除指定会话：刷新会话列表；若删掉的是当前会话，则自动切到剩余首条或为当前角色新建空会话 */
   async function deleteSession(sessionId: string): Promise<boolean> {
     if (!sessionId || generating.value || timelineMutationLock) return false;
+    const owner = chatRevision.value;
     timelineMutationLock = true;
     try {
-      const wasCurrent = currentSessionId.value === sessionId;
-      const cid = currentCharacterIdValue();
-      await api.deleteSession(sessionId);
-      broadcastCardEvent('chat_deleted', sessionId);
-      sessions.value = sessions.value.filter((s) => s.id !== sessionId);
-      if (cid) {
-        await loadSessions(cid);
+      // 生成结束后的同会话回拉可以等待。初次恢复、切换中或回拉失败时不能执行删除。
+      const refresh = completionRefresh;
+      if (refresh && refresh.revision === chatRevision.value && loadingHistory.value) {
+        await refresh.done;
+        if (chatRevision.value !== refresh.revision) return false;
       }
-      if (wasCurrent) {
-        if (sessions.value.length > 0) {
-          await switchSession(sessions.value[0].id);
-        } else if (cid) {
-          timelineMutationLock = false;
-          await newSession();
-          return true;
-        } else {
-          currentSessionId.value = null;
-          messages.value = [];
+      if (chatUnavailable.value || generating.value) return false;
+      await api.deleteSession(sessionId);
+      useComposerDraftsStore().removeChatDrafts({ sessionId });
+      if (owner !== chatRevision.value) return true;
+      const cid = currentCharacterIdValue();
+      const wasCurrent = currentSessionId.value === sessionId;
+      const revision = wasCurrent ? moveTo(null, true) : chatRevision.value;
+      broadcastCardEvent('chat_deleted', sessionId);
+      sessions.value = sessions.value.filter(s => s.id !== sessionId);
+      if (!cid) {
+        if (wasCurrent) finishCharacterSelection(revision);
+        return true;
+      }
+      try {
+        await loadSessions(cid);
+        if (wasCurrent && chatRevision.value === revision && currentCharacterIdValue() === cid) {
+          finishCharacterSelection(revision);
+          if (sessions.value.length) await switchSession(sessions.value[0].id);
+          else await createSession();
         }
+      } catch {
+        if (wasCurrent) finishCharacterSelection(revision, '会话已删除，但刷新会话失败，请重试');
+        else if (chatRevision.value === revision) useUiPrefsStore().dataLoadError = '会话已删除，但刷新会话失败，请重新打开会话列表';
       }
       return true;
     } finally {
-      timelineMutationLock = false;
+      if (owner === chatRevision.value) timelineMutationLock = false;
     }
   }
 
-  /** 设置 Agent 模式(fast/deep/agent/custom;进请求体 agent_mode,见 sendMessage) */
+  /** 设置 Agent 模式(fast/deep/agent;进请求体 agent_mode,见 sendMessage) */
   function setAgentMode(mode: api.AgentMode): void {
-    agentMode.value = mode;
+    if (AGENT_MODES.includes(mode)) agentMode.value = mode;
   }
 
   /** 清空事件日志(开发工具面板「清空」按钮;采集口 onSseEvent 见下)。 */
@@ -571,12 +592,14 @@ export const useChatStore = defineStore('app.chat', () => {
   }
 
   function onSseEvent(event: api.SseEvent): void {
+    // 其他会话的确认或回执不得记入当前诊断，也不能更改当前待确认操作。
+    if ((event.type === 'tool_authorization_required' || event.type === 'tool_authorization_resolved') &&
+        event.session_id && event.session_id !== currentSessionId.value) return;
     // 事件日志采集(阶段六 6c):全部 SSE 事件(含本地合成事件,如 stop/interrupted)
     // 流经本入口,在此一次性采集;cap 500 丢最旧,带当前会话上下文便于面板过滤。
     eventLog.value.push({
       ts: Date.now(),
-      // 任务模式合成事件不隶属聊天会话:空 session_id(面板会话过滤对 task 类型始终放行)
-      session_id: event.type === 'task' ? '' : (currentSessionId.value ?? ''),
+      session_id: currentSessionId.value ?? '',
       event,
     });
     if (eventLog.value.length > 500) eventLog.value.splice(0, eventLog.value.length - 500);
@@ -636,7 +659,13 @@ export const useChatStore = defineStore('app.chat', () => {
       broadcastCardEvent('generation_stopped');
       broadcastCardEvent('generation_ended', Math.max(0, messages.value.length - 1));
     }
-    if (changes.reloadHistory && currentSessionId.value) void loadHistory(currentSessionId.value);
+    if (changes.reloadHistory && currentSessionId.value) {
+      const refresh = { revision: chatRevision.value, done: loadHistory(currentSessionId.value) };
+      completionRefresh = refresh;
+      void refresh.done.finally(() => {
+        if (completionRefresh === refresh) completionRefresh = undefined;
+      });
+    }
     if (
       event.type === 'step' &&
       (event.step === '归档与词条同步完成' || event.step === '归档未完成') &&
@@ -673,11 +702,12 @@ export const useChatStore = defineStore('app.chat', () => {
   // 模式为 off 时后端拒绝;历史不足时返回 compacted=false(前端给出对应提示)。
   async function compactCurrentChat(): Promise<{ compacted: boolean }> {
     const sid = currentSessionId.value;
-    if (!sid) {
-      throw new Error('当前无会话,无法压缩');
+    if (!sid || chatUnavailable.value || generating.value || timelineMutationLock) {
+      throw new Error('当前无可用会话,无法压缩');
     }
+    const revision = chatRevision.value;
     const res = await api.compactChat(sid);
-    if (res.compacted) {
+    if (res.compacted && revision === chatRevision.value && !chatUnavailable.value) {
       await loadHistory(sid);
     }
     return res;
@@ -686,11 +716,12 @@ export const useChatStore = defineStore('app.chat', () => {
   // 撤销压缩:清除摘要行恢复完整原文历史,成功后刷新历史展示。
   async function clearCurrentCompaction(): Promise<{ cleared: boolean }> {
     const sid = currentSessionId.value;
-    if (!sid) {
-      throw new Error('当前无会话,无法恢复');
+    if (!sid || chatUnavailable.value || generating.value || timelineMutationLock) {
+      throw new Error('当前无可用会话,无法恢复');
     }
+    const revision = chatRevision.value;
     const res = await api.clearCompactChat(sid);
-    if (res.cleared) {
+    if (res.cleared && revision === chatRevision.value && !chatUnavailable.value) {
       await loadHistory(sid);
     }
     return res;
@@ -702,11 +733,12 @@ export const useChatStore = defineStore('app.chat', () => {
    *  正 id 须等待服务端删除成功后再移除本地消息,避免删除失败后刷新复活(P1-3)。 */
   async function removeMessage(id: number): Promise<void> {
     const sid = currentSessionId.value;
-    if (!sid || generating.value) return;
+    const revision = chatRevision.value;
+    if (!sid || generating.value || chatUnavailable.value || timelineMutationLock) return;
     if (id > 0) {
       await api.deleteMessage(sid, id);
     }
-    if (currentSessionId.value !== sid) return;
+    if (revision !== chatRevision.value || currentSessionId.value !== sid || chatUnavailable.value) return;
     const deletedIdx = messages.value.findIndex((m) => m.id === id);
     messages.value = messages.value.filter((m) => m.id !== id);
     mvuVariables.value = withInitVarSeed(replayMvuVariables(messages.value), initVarEntries.value);
@@ -717,9 +749,10 @@ export const useChatStore = defineStore('app.chat', () => {
   /** 编辑一条消息内容 */
   async function updateMessage(id: number, content: string): Promise<void> {
     const sid = currentSessionId.value;
-    if (!sid || generating.value) return;
+    const revision = chatRevision.value;
+    if (!sid || generating.value || chatUnavailable.value || timelineMutationLock) return;
     const updated = await api.updateMessage(sid, id, content);
-    if (currentSessionId.value !== sid) return;
+    if (revision !== chatRevision.value || currentSessionId.value !== sid || chatUnavailable.value) return;
     const idx = messages.value.findIndex((m) => m.id === id);
     if (idx !== -1) {
       messages.value[idx].content = updated.content;
@@ -728,6 +761,7 @@ export const useChatStore = defineStore('app.chat', () => {
       // 保留旧值会导致气泡继续显示编辑前的文本(下次 loadHistory 才会刷新)
       delete messages.value[idx].content_display;
       await recalculateMvuAfterEdit(sid, idx);
+      if (revision !== chatRevision.value || currentSessionId.value !== sid || chatUnavailable.value) return;
       broadcastCardEvent('message_edited', idx);
       broadcastCardEvent('message_updated', idx);
     }
@@ -736,12 +770,13 @@ export const useChatStore = defineStore('app.chat', () => {
   /** 清空当前会话 */
   async function clearCurrentChat(): Promise<void> {
     const sid = currentSessionId.value;
-    if (!sid || generating.value) return;
+    const revision = chatRevision.value;
+    if (!sid || generating.value || chatUnavailable.value || timelineMutationLock) return;
     await api.clearMessages(sid);
-    if (currentSessionId.value !== sid) return;
+    if (revision !== chatRevision.value || currentSessionId.value !== sid || chatUnavailable.value) return;
     messages.value = [];
     contextTokens.value = 0;
-    sessionTotalTokens.value = 0;
+    resetSessionTotal();
     cacheZeroStreak.value = 0;
     lastUsage.value = null;
     lastError.value = null;
@@ -758,18 +793,14 @@ export const useChatStore = defineStore('app.chat', () => {
    */
   async function exportCurrentChat(): Promise<ExportResult> {
     const sid = currentSessionId.value;
-    if (!sid) throw new Error('没有可导出的会话');
+    if (!sid || chatUnavailable.value) throw new Error('没有可导出的会话');
     const data = await api.exportChat(sid);
     const fileName = `kedai-export-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
     return saveExportFile(fileName, JSON.stringify(data, null, 2));
   }
 
-  // 注册给回调桥(M5 断环):task store 的合成事件经此进事件日志与语义处理,
-  // 免去 task → chat 的顶层 import。行为与直接调用 onSseEvent 完全一致。
-  registerChatEventSink(onSseEvent);
-
   function setMessageGeneratedImages(sessionId: string, messageId: number, slots: unknown[]): void {
-    if (currentSessionId.value !== sessionId) return;
+    if (currentSessionId.value !== sessionId || chatUnavailable.value) return;
     const hit = messages.value.find((m) => m.id === messageId);
     if (hit) {
       hit.extra = { ...(hit.extra ?? {}), generated_images: slots };
@@ -781,6 +812,11 @@ export const useChatStore = defineStore('app.chat', () => {
     sessions,
     messages,
     loadingHistory,
+    chatUnavailable,
+    chatLoadFailure,
+    chatRevision,
+    beginCharacterSelection,
+    finishCharacterSelection,
     generating,
     /** 停止生成进行中(SENDFIX-2):发送入口据此禁用并显示「停止中…」 */
     stopping,
@@ -793,7 +829,9 @@ export const useChatStore = defineStore('app.chat', () => {
     agentMode,
     cacheZeroStreak,
     sessionTotalTokens,
+    sessionTotalState,
     globalTotalTokens,
+    globalTotalState,
     mvuVariables,
     initVarEntries,
     eventLog,

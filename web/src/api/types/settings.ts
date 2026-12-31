@@ -1,6 +1,4 @@
-// 运行期设置 / 连接 / 提示词注入 / 技能域类型。
-
-import type { AuthorizationMode } from './tools';
+// 酒馆设置、模型连接与提示词注入。
 
 export interface ConnectorInfo {
   connector: string;
@@ -82,8 +80,6 @@ export interface RuntimeSettings {
   max_context_tokens: number;
   /** Agent 系统提示词(空 = 内置默认),支持 {{character_name}} 等占位符 */
   agent_system_prompt: string;
-  /** 联网搜索端点(空 = 默认 DuckDuckGo HTML 接口) */
-  search_endpoint: string;
   /** mvu 变量状态注入位置:system(默认,世界书并入 system)/ user_tail(追加到最新用户消息尾,前缀缓存友好) */
   mvu_vars_position: string;
   /** 反思提示词(空 = 机械规则检查;非空 = 反思步骤调用 LLM 判定) */
@@ -96,28 +92,8 @@ export interface RuntimeSettings {
   reflect_advice_prompt: string;
   /** 反思失败建议提示词注入角色(user / assistant) */
   reflect_advice_role: string;
-  /** 授权模式(三档):strict=读/写/删文件都需授权;loose=读/写放行、删需授权;bypass=除系统路径(C 盘)写/删外全放行 */
-  authorization_mode: AuthorizationMode;
-  /** @deprecated 旧放行模式开关;读 authorization_mode 代替。true 等价 bypass,false 等价 strict */
-  bypass_mode: boolean;
-  /** 「始终需授权」清单:名单内工具在三档模式下都需授权 */
-  bypass_blacklist: string[];
-  /** 授权等待超时(秒;30..=1800,默认 300) */
-  tool_authorization_timeout_secs: number;
-  /** 任务模式工具策略:all=全量、deny_dangerous=拒绝危险工具但保留 bash(默认)、allowlist=白名单 */
-  task_tool_policy: 'all' | 'deny_dangerous' | 'allowlist';
-  /** 任务模式工具白名单(task_tool_policy=allowlist 时生效) */
-  task_tool_allowlist: string[];
-  /** 聊天 AGENT 模式工具循环轮次上限(默认 32);任务模式已取消默认轮次限制 */
+  /** 酒馆工具循环轮次上限 */
   max_tool_rounds: number;
-  /** 流程动态调用嵌套深度上限(**任务侧**设置;A 批 A3;TPROF-2 起默认 5,1..=5):
-   *  节点用 `run_flow` 工具逐层调用流程时的深度闸(与静态子图 `sub_flow_id` 的嵌套上限是两回事) */
-  max_flow_call_depth: number;
-  /** 单任务内流程调用次数上限(**任务侧**设置;A 批 A3;TPROF-2 起默认 64,1..=64) */
-  max_flow_calls_per_task: number;
-  /** 节点默认上下文上限(**任务侧**设置;A 批 A4;默认 0 = **不裁剪**,否则 256..=1048576):
-   *  节点自己写了 `max_context` 即按节点的,只有未写时才用本项 */
-  default_node_max_context: number;
   /** 工具历史保留的最近完整轮数(1..=32;TPROF-2 起默认 16;超出后最老轮摘要化) */
   tool_history_keep_rounds: number;
   /** 工具历史 token 预算(0 = 禁用预算闸门;否则 1024..=1M,TPROF-2 起默认 131072) */
@@ -133,22 +109,6 @@ export interface RuntimeSettings {
   loop_guard_semantic_min_calls: number;
   /** 语义熔断输出指纹去重上限(默认 2,1..=8) */
   loop_guard_semantic_max_distinct: number;
-  /** 任务步骤墙钟预算秒数(**任务侧**设置;默认 3600 = 开,0 = 关,否则 1..=86400):
-   *  单次工具循环的墙钟上限,到点带着已有产出收尾(步骤照常 done);文档注「建议 ≥300」 */
-  task_step_budget_secs: number;
-  /** 任务上下文无损卸载与回读（默认关闭，不进入模式覆盖层）。 */
-  task_context_offload_enabled: boolean;
-  /** 任务级总预算秒数(**任务侧**设置;默认 0 = 关,否则 1..=86400):
-   *  一次任务执行的墙钟上限——到点后不再启动新步骤/节点/子目标,以已完成部分收尾 */
-  task_total_budget_secs: number;
-  /** 团队任务执行阶段总预算秒数(**仅 team**;TPROF-1 起默认 0 = 不限,否则 600..=1200):
-   *  从规划完成后起算;到点不再启动新主/子目标,以已完成部分收尾。
-   *  超过 1200 由后端归一为 0(不限)——「想设更久」即「别限时」 */
-  task_team_budget_secs: number;
-  /** 任务空闲超时秒数(**任务侧**设置;默认 2400,0 = 关,否则 2101..=86400):
-   *  运行中任务连续该时长无模型调用也无事件 → 看守自动收尾(与 stop 同源),
-   *  原因写进 error「空闲超时自动收尾」;下限 = 单命令 1800s + 单次调用 300s + 1 */
-  task_idle_timeout_secs: number;
   /** 变量两步生成独立模型(HB-7;null = 与正文共用同一模型) */
   mvu_model: string | null;
   /** 变量两步生成独立温度(HB-7;null = 内置 0.3) */
@@ -192,67 +152,18 @@ export interface RuntimeSettings {
   embedding_model: string;
   /** 向量维度(0 = 由测试连接自动探测并回填) */
   embedding_dim: number;
-  /** 技能渐进披露开关(true = system 只注入「名称:用途」清单,正文按需 read;默认 true) */
-  skill_progressive_disclosure: boolean;
-  /** 子智能体最大嵌套深度(1..=4;TPROF-2 起默认 4) */
-  subagent_max_depth: number;
-  /** 子智能体最大并发数(1..=16;TPROF-2 起默认 16) */
-  subagent_max_concurrency: number;
-  /** 子智能体结果最大字符数(500..=8000;TPROF-1 起默认 8000,超出截断带尾注) */
-  subagent_result_max_chars: number;
   /** 回退快照(undo)开关(批次 6.1b;默认 true):开时写工具执行前自动存档,可回退 */
   undo_enabled: boolean;
   /** 思考模型流式透传开关(Phase 2;默认 true):聊天路径透出 reasoning 并在气泡折叠展示 */
   emit_reasoning: boolean;
-  /** MCP stdio 客户端总开关(批次 6.2;默认 false;仅启动时装配,改后重启生效) */
-  mcp_enabled: boolean;
-  /** MCP 服务器列表(stdio 托管子进程;默认空) */
-  mcp_servers: McpServerConfig[];
-  /** 命令执行总开关(阶段 E;默认 false = 关闭,须用户显式开启) */
-  exec_enabled: boolean;
-  /** Android 执行层:允许 ROOT 档(su 提权;默认 false) */
-  exec_allow_root: boolean;
-  /** Android 执行层:允许 Shizuku 档(ADB shell 权限,无需 root;默认 false) */
-  exec_allow_shizuku: boolean;
-  /** Android 执行层:允许沙箱档(应用自身 UID;默认 false) */
-  exec_allow_sandbox: boolean;
-  /** 「视觉与截图」总开关(视觉能力包;默认 false = 关闭,须用户显式开启):
-   *  true = 允许截图工具取屏(Windows 原生 GDI;安卓无障碍见移动端批次)。
-   *  隐私敏感:截图内容会经所配置的连接发往模型端点。全局字段(不分模式)。 */
-  vision_screenshot_enabled: boolean;
-  /** 任务模式编码能力包显式启用开关(默认 false = 关闭,须用户显式开启)。仅任务模式生效:
-   *  开启后,任务执行者**未自定义**系统提示词时,默认值改用「编码执行者模板」
-   *  (强调先读后写 / 遵循既有风格 / 改完跑验证 / 最小改动);用户若在提示词框里自定义过,
-   *  则其自定义值优先,本开关只影响默认值。**不影响角色扮演模式** */
-  task_coding_bundle_enabled: boolean;
-  /** 文学能力包开关(2026-10-05,LIT-1;默认 false = 关闭)。仅角色扮演模式生效:
-   *  开启后角色扮演侧缺省提示词取文学增强版、并在 system 尾与最新用户消息尾追加两段
-   *  文学注入;用户自定义提示词逐字优先。**扁平字段**(该侧无覆盖层,两模式读到同一值) */
+  /** 使用文学创作增强段。已填写的自定义提示词优先。 */
   literary_bundle_enabled: boolean;
-  /** 任务模式文学能力包开关(2026-10-05;默认 false)。对称 task_coding_bundle_enabled:
-   *  扁平 + task 覆盖层,仅影响任务执行者/汇总者的**缺省**提示词(文学向变体) */
-  task_literary_bundle_enabled: boolean;
   /** 文学包文风预设(LIT-6;空串 = 不注入)。取值 `plain` / `classical` / `lightnovel` /
-   *  `hardboiled`;未知取值服务端 400。纯扁平字段,仅角色扮演模式生效 */
+   *  `hardboiled`;未知取值服务端 400。仅作用于酒馆的分层提示词 */
   literary_style_preset: string;
   /** 文学包长程一致性推荐档(LIT-7;空串 = 不改变)。取值 `medium`(中篇)/ `long`(长篇);
    *  选档会写入压缩三项数值,选回空串按服务端快照恢复写入前原值 */
   literary_recommend_preset: string;
-  /** 任务模式默认连接(TM-SET-1;空串 = 跟随默认连接)。任务连接回退链:
-   *  逐任务/节点显式连接 → 本项 → 默认连接;指向的连接被删/停用时运行期软回退默认连接 */
-  task_default_connection_id: string;
-}
-
-/** MCP 服务器配置(批次 6.2):name 会 sanitize 为工具名前缀段([a-z0-9_]) */
-export interface McpServerConfig {
-  /** 服务器名(工具注册为 mcp_{name}_{tool}) */
-  name: string;
-  /** 可执行命令(如 npx / node / 某个 exe) */
-  command: string;
-  /** 命令行参数 */
-  args: string[];
-  /** 是否启用(默认 true;false = 保留配置但不装配) */
-  enabled: boolean;
 }
 
 export interface PromptPreviewLayer {
@@ -265,9 +176,6 @@ export interface PromptPreviewLayer {
 
 export interface PromptPreview {
   ok: boolean;
-  /** 本份预览属于哪个模式(RTSPLIT-2):异步响应回来时据此判断是否已被切走。
-   *  旧服务端不带该字段,前端按「无法自证」处理(只靠本地模式比对)。 */
-  mode?: 'roleplay' | 'task';
   note: string;
   layers: PromptPreviewLayer[];
   /** 结构化告警码(WB-E;文案映射见 utils/promptWarnings.ts)。后端恒返回数组,空集表示无告警。 */
@@ -494,34 +402,4 @@ export interface UserPersonaConfig {
   default_persona_id?: string;
   /** 角色卡专属面具绑定(character_id -> persona_id) */
   character_bindings?: Record<string, string>;
-}
-
-/** 技能记录(提示词技能) */
-export interface SkillRecord {
-  id: string;
-  name: string;
-  description: string;
-  content: string;
-  enabled: boolean;
-  created_at: string;
-  /** 技能工具白名单(空 = 不限);经 read(type=skill) 加载该技能时可用的工具集合 */
-  allowed_tools: string[];
-  /** 是否允许作为子智能体派发(agentgo 链路) */
-  run_as_subagent: boolean;
-  /** 技能级模型覆盖(空 = 沿用当前连接器模型) */
-  model: string;
-  /** 虚拟文件夹路径(IMPHUB 附件管理;空串 = 未分组) */
-  folder: string;
-}
-
-export interface SkillImportItem {
-  name: string;
-  description?: string;
-  content?: string;
-  /** 工具白名单(数组形态;后端 SkillImport 同名口径) */
-  allowed_tools?: string[];
-  run_as_subagent?: boolean;
-  model?: string;
-  /** 虚拟文件夹路径(同名覆盖时以导入值为准) */
-  folder?: string;
 }

@@ -10,14 +10,14 @@ pub struct AppConfig {
     pub port: u16,
     /// 数据目录(绝对路径):SQLite + characters + avatars
     pub data_dir: PathBuf,
-    /// 用户数据根(盘符选择结果,例 `D:\Kedai-Data`);未选择/显式 `DATA_DIR` 时为 None。
-    /// 派生关系见 `data_location::derived_paths`:data / outputs / task-records / imports。
+    /// 用户数据根(盘符选择结果,例 `D:\MoriTavern-Data`);未选择/显式 `DATA_DIR` 时为 None。
+    /// 派生关系见 `data_location::derived_paths`:data / outputs / imports。
     pub data_root: Option<PathBuf>,
     /// 图像产物目录:根模式 = `<root>/outputs/images`;旧模式 = `<data_dir>/images`。
     pub images_dir: PathBuf,
     /// 综合导入原始文件归档目录:根模式 = `<root>/imports`;旧模式 = `<data_dir>/imports`。
     pub imports_dir: PathBuf,
-    /// 数据位置指针文件路径(`%APPDATA%\com.kedai.app\data-location.json`),供 API 展示。
+    /// 数据位置指针文件路径(`%APPDATA%\io.moritavern.client\data-location.json`),供 API 展示。
     pub data_location_pointer: Option<PathBuf>,
     /// 是否需要前端强制选择数据位置(无指针,或指针指向的根已不可用)。
     pub data_location_pending: bool,
@@ -25,16 +25,6 @@ pub struct AppConfig {
     pub data_location_managed: bool,
     /// 指针存在但根不可用时的原因;非空时前端必须提示重新选择。
     pub data_location_error: Option<String>,
-    /// 任务 scratch 根(绝对路径):未绑定工作区的任务按任务 id 在其下建子目录,
-    /// 作为执行侧的路径闸门根与 bash 缺省 cwd(任务模式 D1 修复,见
-    /// `tools/workspace_guard.rs` 与 `services/task_engine/mod.rs`)。
-    /// 刻意与 data_dir **同级**而非其内:后者会与「fs_* 不得落在数据目录」的
-    /// 既有不变量(data_dir_conflict 二次防线)冲突。启动期不建目录,首次使用时建。
-    pub task_scratch_dir: PathBuf,
-    /// 任务 scratch 产物的自动保留天数(PRODCAP-5;`KEDAI_TASK_SCRATCH_KEEP_DAYS`,
-    /// 默认 30,`0` = 不自动清理):由空闲看守的同一 tick 顺带回收——只删
-    /// 「超过保留期且不归属任何非终态任务」的任务目录;设置页另有「立即清理」入口。
-    pub task_scratch_keep_days: u64,
     /// 日志目录(绝对路径)
     pub log_dir: PathBuf,
     /// web 前端产物目录;仅 `KEDAI_WEB_DIST` 显式配置时启用磁盘资源
@@ -94,7 +84,7 @@ fn project_root() -> PathBuf {
 
 /// 用户级统一数据目录(独立共存隔离):
 /// Windows 上为 %APPDATA%\io.moritavern.client\data(与 Tauri 桌面版同一目录,见 src-tauri/lib.rs),
-/// 避免直接覆写上游 %APPDATA%\com.kedai.app\data。
+/// 避免直接覆写上游 %APPDATA%\io.moritavern.client\data。
 /// 仅当该目录已含用户数据时才返回 Some——空壳目录(曾启动过一次但没真正用过)不抢占。
 /// 非 Windows 或无用户数据时返回 None,回退项目根 data/。
 fn canonical_user_data_dir() -> Option<PathBuf> {
@@ -181,7 +171,7 @@ pub fn detect_split_data_dirs(
 
 /// DB-7:按当前环境给出「另一套可能的数据目录」候选(供启动期双库检测使用)。
 ///
-/// 顺序与解析顺序一致:`%APPDATA%\io.moritavern.client\data`、只读探测历史 `%APPDATA%\com.kedai.app\data`、项目根 `data/`。
+/// 顺序与解析顺序一致:`%APPDATA%\io.moritavern.client\data`、只读探测历史 `%APPDATA%\io.moritavern.client\data`、项目根 `data/`。
 /// **不含** `DATA_DIR` 表达的那个(调用方按 selected 自行排除)。
 pub fn split_dir_candidates() -> Vec<PathBuf> {
     let mut out = Vec::new();
@@ -211,7 +201,6 @@ struct DataLayout {
     data_dir: PathBuf,
     images_dir: PathBuf,
     imports_dir: PathBuf,
-    task_scratch_dir: PathBuf,
     pending: bool,
     managed: bool,
     error: Option<String>,
@@ -235,22 +224,14 @@ fn resolve_data_layout(
             .clone()
             .unwrap_or_else(|| project_root.join("data"))
     };
-    // 旧布局:task_scratch 与 data 同级是既有不变量(fs_* 不得落数据目录内)
-    let legacy = |data_dir: PathBuf| {
-        let scratch = data_dir
-            .parent()
-            .unwrap_or(project_root)
-            .join("task_scratch");
-        DataLayout {
-            data_root: None,
-            images_dir: data_dir.join("images"),
-            imports_dir: data_dir.join("imports"),
-            task_scratch_dir: scratch,
-            data_dir,
-            pending: false,
-            managed: false,
-            error: None,
-        }
+    let legacy = |data_dir: PathBuf| DataLayout {
+        data_root: None,
+        images_dir: data_dir.join("images"),
+        imports_dir: data_dir.join("imports"),
+        data_dir,
+        pending: false,
+        managed: false,
+        error: None,
     };
     if let Some(root) = env_root {
         let p = data_location::derived_paths(&root);
@@ -259,7 +240,6 @@ fn resolve_data_layout(
             data_dir: p.data_dir,
             images_dir: p.images_dir,
             imports_dir: p.imports_dir,
-            task_scratch_dir: p.task_records_dir,
             pending: false,
             managed: false,
             error: None,
@@ -276,7 +256,6 @@ fn resolve_data_layout(
                 data_dir: d.data_dir,
                 images_dir: d.images_dir,
                 imports_dir: d.imports_dir,
-                task_scratch_dir: d.task_records_dir,
                 pending: false,
                 managed: true,
                 error: None,
@@ -317,8 +296,6 @@ pub(crate) fn test_config() -> AppConfig {
         data_location_pending: false,
         data_location_managed: false,
         data_location_error: None,
-        task_scratch_dir: std::env::temp_dir().join("kedai-test-scratch"),
-        task_scratch_keep_days: 30,
         log_dir: std::env::temp_dir(),
         web_dist: None,
         connector: "mock".into(),
@@ -339,7 +316,50 @@ pub(crate) fn test_config() -> AppConfig {
     }
 }
 
+pub const EXTENSION_PRIVATE_NAME: &str = "mori-extensions-v1";
+/// 本机在确认恢复后生成。只用于区分同源页面下的草稿、授权等浏览器存储。
+pub const LIBRARY_SCOPE_FILE: &str = ".mori-library-id";
+
+/// 以资料目录的同级位置隔离扩展。显式 DATA_DIR 可以是任意目录名，同父多库不能共用。
+pub(crate) fn extension_private_dir_for(data: &Path) -> Result<PathBuf, String> {
+    use std::path::Component;
+    if !data.is_absolute()
+        || data
+            .components()
+            .any(|c| matches!(c, Component::ParentDir | Component::CurDir))
+    {
+        return Err("请先指定绝对资料库位置。".into());
+    }
+    let parent = data.parent().ok_or("资料库不能直接使用磁盘根目录。")?;
+    let name = data.file_name().ok_or("资料库缺少目录名。")?;
+    let text = name.to_string_lossy().to_ascii_lowercase();
+    if text == EXTENSION_PRIVATE_NAME || text.ends_with(".mori-extensions-v1") {
+        return Err("资料目录不能与插件私有目录重叠。".into());
+    }
+    let private = if name == "data" || (cfg!(windows) && text == "data") {
+        parent.join(EXTENSION_PRIVATE_NAME)
+    } else {
+        let mut dir = std::ffi::OsString::from(".");
+        dir.push(name);
+        dir.push(".mori-extensions-v1");
+        parent.join(dir)
+    };
+    for path in [data, private.as_path()] {
+        match path.symlink_metadata() {
+            Ok(meta) if meta.is_dir() => (),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => (),
+            _ => return Err("资料库或插件私有目录不是有效的独立文件夹。".into()),
+        }
+    }
+    Ok(private)
+}
+
 impl AppConfig {
+    /// 纯位置查询，不创建目录。备份、恢复及同步只处理 data_dir 中的资料。
+    pub fn extension_private_dir(&self) -> Result<PathBuf, String> {
+        extension_private_dir_for(&self.data_dir)
+    }
+
     pub fn from_env() -> Self {
         let _ = dotenvy::dotenv(); // 向上搜索 .env(默认从 cwd 开始)
 
@@ -350,46 +370,22 @@ impl AppConfig {
         // 首启教程/强制弹窗里的选择;无指针时服务仍要能启动,故沿用旧默认并标记 pending。
         let env_root = env_str("KEDAI_DATA_ROOT").map(|d| absolutize(Path::new(&d), &root));
         let env_data_dir = env_str("DATA_DIR").map(|d| absolutize(Path::new(&d), &root));
-        let has_env_data_dir = env_data_dir.is_some();
-        let mut layout = resolve_data_layout(
+        let layout = resolve_data_layout(
             env_root,
             env_data_dir,
             data_location::read_pointer(),
             &root,
             canonical_user_data_dir(),
         );
-        // Android 升级/首启的「待选择」标记:壳在无指针时会把旧私有目录当 DATA_DIR 传进来,
-        // 但数据位置仍应由前端引导接管(默认 /Download/Kedai-Data)。显式 DATA_DIR
-        // 默认表示「测试/运维隔离实例,不要弹窗」,故由壳单独用本环境变量声明待选择,
-        // 避免改变桌面/bench 的既定语义。
-        if has_env_data_dir && env_str("KEDAI_DATA_LOCATION_PENDING").as_deref() == Some("1") {
-            layout.pending = true;
-            layout.managed = true;
-            layout.error = env_str("KEDAI_DATA_LOCATION_ERROR");
-        }
         let DataLayout {
             data_root,
             data_dir,
             images_dir,
             imports_dir,
-            task_scratch_dir: layout_scratch,
             pending: data_location_pending,
             managed: data_location_managed,
             error: data_location_error,
         } = layout;
-        // 任务 scratch 根(D1):KEDAI_TASK_SCRATCH_DIR 显式覆盖 > 布局派生。
-        // 根模式下派生到 `<root>/task-records`;旧模式下仍是 data 的兄弟目录
-        // (`task_scratch`)——目录名一直如此,不随根模式改名以免破坏既有任务目录。
-        let task_scratch_dir = match env_str("KEDAI_TASK_SCRATCH_DIR") {
-            Some(d) => absolutize(Path::new(&d), &root),
-            None => layout_scratch,
-        };
-        // 任务 scratch 自动保留天数(PRODCAP-5):默认 30 天;0 = 关闭自动清理。
-        // 上限 3650(10 年)防手滑写成天文数;非法值回默认,不阻断启动。
-        let task_scratch_keep_days = env_str("KEDAI_TASK_SCRATCH_KEEP_DAYS")
-            .and_then(|v| v.parse::<u64>().ok())
-            .filter(|v| *v == 0 || (1..=3650).contains(v))
-            .unwrap_or(30);
         // LOG_DIR 支持环境变量(Tauri 桌面场景注入,避免写入不可写的安装目录);缺省与 data 同级
         let log_dir = match env_str("LOG_DIR") {
             Some(d) => absolutize(Path::new(&d), &root),
@@ -457,8 +453,6 @@ impl AppConfig {
             data_location_pending,
             data_location_managed,
             data_location_error,
-            task_scratch_dir,
-            task_scratch_keep_days,
             log_dir,
             web_dist,
             connector,

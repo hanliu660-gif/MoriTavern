@@ -1,4 +1,4 @@
-//! 桌面壳与图形启动器共用的进程所有权边界（仅 std，无第三方依赖）。
+//! 开发版图形启动器只读取自己启动的桌面程序的状态。
 //! TCP 端点确定候选；完整镜像路径确定安装归属；已打开的句柄确定进程身份。
 
 use std::io;
@@ -6,6 +6,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
 /// 只取能够服务目标地址的 TCP 监听者。监听行的远端端口为 0，不依赖本地化状态文案。
+#[cfg(any(not(windows), test))]
 pub fn parse_netstat_listeners(text: &str, target: SocketAddr) -> Vec<u32> {
     let mut pids = Vec::new();
     for line in text.lines() {
@@ -33,13 +34,9 @@ pub fn parse_netstat_listeners(text: &str, target: SocketAddr) -> Vec<u32> {
     pids
 }
 
-pub fn listening_pids(target: SocketAddr) -> io::Result<Vec<u32>> {
+#[cfg(not(windows))]
+fn listening_pids(target: SocketAddr) -> io::Result<Vec<u32>> {
     let mut command = std::process::Command::new("netstat");
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x0800_0000);
-    }
     let output = command.arg("-ano").output()?;
     if !output.status.success() {
         return Err(io::Error::other(
@@ -53,53 +50,17 @@ pub fn listening_pids(target: SocketAddr) -> io::Result<Vec<u32>> {
 }
 
 pub fn listener_owned_by(target: SocketAddr, pid: u32) -> io::Result<bool> {
-    Ok(listening_pids(target)? == [pid])
-}
-
-/// 路径先由文件系统规范化；比较时仅消除 Windows 的大小写与扩展路径前缀差异。
-pub fn same_path(left: &Path, right: &Path) -> io::Result<bool> {
-    let left = left.canonicalize()?;
-    let right = right.canonicalize()?;
     #[cfg(windows)]
     {
-        Ok(left
-            .as_os_str()
-            .to_string_lossy()
-            .eq_ignore_ascii_case(&right.as_os_str().to_string_lossy()))
+        windows::owns_local_socket(target, pid)
     }
     #[cfg(not(windows))]
     {
-        Ok(left == right)
+        Ok(listening_pids(target)? == [pid])
     }
 }
 
-/// 可信范围只来自当前 exe 的安装位置，不采信进程名、响应体或工作目录。
-pub fn trusted_images(executable: &Path) -> Vec<PathBuf> {
-    let mut images = vec![executable.to_path_buf()];
-    if let Some(directory) = executable.parent() {
-        images.push(directory.join("mori-server.exe"));
-    }
-    if let Some(root) = executable
-        .ancestors()
-        .find(|path| path.join("web").is_dir() && path.join("server-rs").is_dir())
-    {
-        for relative in [
-            "dist/MoriTavern-portable/MoriTavern.exe",
-            "dist/Kedai-portable/Kedai.exe",
-            "dist/mori-server.exe",
-            "server-rs/target/debug/mori-server.exe",
-            "server-rs/target/release/mori-server.exe",
-            "src-tauri/target/debug/mori-desktop.exe",
-            "src-tauri/target/release/mori-desktop.exe",
-            "src-tauri/target/debug/mori-portable.exe",
-            "src-tauri/target/release/mori-portable.exe",
-            "src-tauri/target/release/mori-server.exe",
-        ] {
-            images.push(root.join(relative));
-        }
-    }
-    images
-}
+use crate::path_identity::same_path;
 
 pub fn trusted_image(image: &Path, allowed: &[PathBuf]) -> bool {
     allowed
@@ -107,11 +68,87 @@ pub fn trusted_image(image: &Path, allowed: &[PathBuf]) -> bool {
         .any(|path| same_path(image, path).unwrap_or(false))
 }
 
+#[cfg(any(test, windows))]
+fn launcher_listener(words: &[u32], target: SocketAddr, pid: u32) -> bool {
+    let Some((&count, data)) = words.split_first() else {
+        return false;
+    };
+    let mut entries = data.chunks_exact(6);
+    if entries.len() < count as usize {
+        return false;
+    }
+    let mut matched = false;
+    for row in entries.by_ref().take(count as usize) {
+        // MIB_TCPROW_OWNER_PID. Both address and port use network byte order.
+        let local = std::net::IpAddr::from(row[1].to_ne_bytes());
+        if row[0] != 2
+            || row[4] != 0
+            || u16::from_be(row[2] as u16) != target.port()
+            || !target.is_ipv4()
+            || (!local.is_unspecified() && local != target.ip())
+        {
+            continue;
+        }
+        if row[5] != pid || pid == 0 {
+            return false;
+        }
+        matched = true;
+    }
+    matched
+}
+
 #[cfg(windows)]
 mod windows {
     use super::*;
     use std::ffi::c_void;
     use std::os::windows::ffi::OsStringExt;
+
+    #[link(name = "iphlpapi")]
+    extern "system" {
+        fn GetExtendedTcpTable(
+            table: *mut c_void,
+            bytes: *mut u32,
+            sorted: i32,
+            family: u32,
+            class: u32,
+            reserved: u32,
+        ) -> u32;
+    }
+
+    // The launcher starts a child on 127.0.0.1. Only confirm that exact endpoint and
+    // child. No console subprocess, localized output parsing or process takeover.
+    pub(super) fn owns_local_socket(target: SocketAddr, pid: u32) -> io::Result<bool> {
+        if !target.ip().is_loopback() || !target.is_ipv4() || pid == 0 {
+            return Ok(false);
+        }
+        const TCP_TABLE_OWNER_PID_LISTENER: u32 = 3;
+        const AF_INET: u32 = 2;
+        const INSUFFICIENT_BUFFER: u32 = 122;
+        let mut words = vec![0u32; 256];
+        for _ in 0..4 {
+            let mut bytes = (words.len() * 4) as u32;
+            // SAFETY: MIB_TCPTABLE_OWNER_PID consists of DWORDs. The writable, aligned
+            // buffer has the supplied size, and the API never retains the pointer.
+            let code = unsafe {
+                GetExtendedTcpTable(
+                    words.as_mut_ptr().cast(),
+                    &mut bytes,
+                    0,
+                    AF_INET,
+                    TCP_TABLE_OWNER_PID_LISTENER,
+                    0,
+                )
+            };
+            if code == 0 {
+                return Ok(launcher_listener(&words, target, pid));
+            }
+            if code != INSUFFICIENT_BUFFER || bytes > 8 * 1024 * 1024 {
+                return Err(io::Error::from_raw_os_error(code as i32));
+            }
+            words.resize((bytes as usize).div_ceil(4), 0);
+        }
+        Err(io::Error::other("桌面服务正在切换，请稍后重试。"))
+    }
 
     #[link(name = "kernel32")]
     extern "system" {
@@ -122,18 +159,14 @@ mod windows {
             name: *mut u16,
             size: *mut u32,
         ) -> i32;
-        fn TerminateProcess(handle: *mut c_void, exit_code: u32) -> i32;
         fn CloseHandle(handle: *mut c_void) -> i32;
     }
 
-    /// 持有内核句柄直到完成核验与终止，后续不再按 PID 重新打开目标。
+    /// 只读句柄在核验结束后自动释放。
     pub struct VerifiedProcess {
         handle: *mut c_void,
         pub pid: u32,
     }
-
-    // SAFETY:句柄只由本对象关闭；Windows 进程句柄允许跨线程使用，方法均借用 self。
-    unsafe impl Send for VerifiedProcess {}
 
     impl Drop for VerifiedProcess {
         fn drop(&mut self) {
@@ -144,9 +177,9 @@ mod windows {
 
     impl VerifiedProcess {
         pub fn open(pid: u32, allowed: &[PathBuf]) -> io::Result<Self> {
-            // PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE。
+            // PROCESS_QUERY_LIMITED_INFORMATION。
             // SAFETY:纯标量参数；返回的非空进程句柄交由本对象持有。
-            let handle = unsafe { OpenProcess(0x1000 | 0x0001, 0, pid) };
+            let handle = unsafe { OpenProcess(0x1000, 0, pid) };
             if handle.is_null() {
                 return Err(io::Error::last_os_error());
             }
@@ -161,18 +194,10 @@ mod windows {
             if !trusted_image(&image, allowed) {
                 return Err(io::Error::new(
                     io::ErrorKind::PermissionDenied,
-                    format!("拒绝接管非本安装目录的进程：{}", image.display()),
+                    format!("启动的程序与预计安装路径不符：{}", image.display()),
                 ));
             }
             Ok(process)
-        }
-
-        pub fn terminate(self) -> io::Result<()> {
-            // SAFETY:终止经过完整路径核验且句柄仍被持有的同一个进程；不再按 PID 寻址。
-            if unsafe { TerminateProcess(self.handle, 0) } == 0 {
-                return Err(io::Error::last_os_error());
-            }
-            Ok(())
         }
     }
 }
@@ -224,6 +249,24 @@ mod tests {
     }
 
     #[test]
+    fn native_ownership_rejects_malformed_conflicting_and_stale_listeners() {
+        let ip = u32::from_ne_bytes([127, 0, 0, 1]);
+        let port = 3001_u16.to_be() as u32;
+        let mut rows = vec![
+            3, 2, ip, port, 0, 0, 41, 2, 0, port, 0, 0, 41, 5, ip, port, ip, port, 44,
+        ];
+        assert!(launcher_listener(&rows, endpoint(), 41));
+        assert!(!launcher_listener(&rows, endpoint(), 43));
+        assert!(!launcher_listener(&rows, "[::1]:3001".parse().unwrap(), 41));
+        assert!(!launcher_listener(&rows[..10], endpoint(), 41));
+        assert!(!launcher_listener(&[], endpoint(), 41));
+        rows[12] = 43;
+        assert!(!launcher_listener(&rows, endpoint(), 41));
+        rows[0] = u32::MAX;
+        assert!(!launcher_listener(&rows, endpoint(), 41));
+    }
+
+    #[test]
     fn trusted_identity_requires_the_full_existing_image_path() {
         let executable = std::env::current_exe().unwrap();
         assert!(trusted_image(
@@ -257,7 +300,7 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn verified_handle_terminates_only_its_owned_child_after_full_path_check() {
+    fn verified_handle_checks_full_path_and_keeps_both_children_alive() {
         use std::os::windows::process::CommandExt;
         use std::process::{Child, Command, Stdio};
 
@@ -266,7 +309,6 @@ mod tests {
             fn drop(&mut self) {
                 // 关闭输入管道也会让 set /p 退出；断言失败时仍回收本测试创建的进程。
                 drop(self.0.stdin.take());
-                let _ = self.0.kill();
                 let _ = self.0.wait();
             }
         }
@@ -305,7 +347,13 @@ mod tests {
 
         let verified = VerifiedProcess::open(target.0.id(), &[image]).unwrap();
         assert_eq!(verified.pid, target.0.id());
-        verified.terminate().unwrap();
+        drop(verified);
+        assert!(target.0.try_wait().unwrap().is_none());
+        assert!(control.0.try_wait().unwrap().is_none());
+        // Close the test's own input normally. Neither child can be closed by the read-only check.
+        let mut stdin = target.0.stdin.take().unwrap();
+        std::io::Write::write_all(&mut stdin, b"ok\r\n").unwrap();
+        drop(stdin);
         assert!(target.0.wait().unwrap().success());
         assert!(control.0.try_wait().unwrap().is_none());
     }

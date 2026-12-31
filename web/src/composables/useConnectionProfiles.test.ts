@@ -4,7 +4,6 @@ import * as api from '../api';
 import type { ConnectionProfile, RuntimeSettings, RuntimeSettingsPatch } from '../api/types';
 import { useConnectionProfiles } from './useConnectionProfiles';
 import { useModelConnStore } from '../stores/modelConn';
-import { useTaskStore } from '../stores/task';
 
 // 多套连接配置 composable 测试(批次 4)。
 // 这里直接调用 composable(不经 SSR):保存/删除等交互在 SSR 下点不到,而契约的核心
@@ -169,45 +168,49 @@ describe('useConnectionProfiles 删除二次确认', () => {
   });
 });
 
-describe('useConnectionProfiles 任务模式默认连接(TM-SET-1)', () => {
-  it('载入回填 taskDefaultConnectionId(空串 = 跟随默认连接)', async () => {
-    installServer({
-      ...makeSettings([connection()], 'c1'),
-      task_default_connection_id: 'c1',
-    } as RuntimeSettings);
-    const state = useConnectionProfiles();
-    await state.load();
-    expect(state.taskDefaultConnectionId.value).toBe('c1');
-  });
-
-  it('切换即存:成功回显反馈;失败回滚本地值', async () => {
-    installServer(makeSettings([connection()], 'c1'));
-    const state = useConnectionProfiles();
-    await state.load();
-    expect(state.taskDefaultConnectionId.value).toBe('');
-    await state.saveTaskDefaultConnection('c1');
-    expect(saveSettingsMock).toHaveBeenCalledWith({ task_default_connection_id: 'c1' }, 'roleplay');
-    expect(state.taskDefaultConnectionId.value).toBe('c1');
-    expect(state.feedback.value?.kind).toBe('ok');
-
-    // 失败回滚:本地值退回切换前,提示中文错误
-    saveSettingsMock.mockRejectedValue(new Error('服务端拒绝'));
-    await state.saveTaskDefaultConnection('');
-    expect(state.taskDefaultConnectionId.value).toBe('c1');
-    expect(state.feedback.value?.kind).toBe('err');
-    expect(state.feedback.value?.text).toContain('服务端拒绝');
-  });
-
-  it('isTaskMode 跟随 appMode(该设置仅任务模式显示)', async () => {
-    installServer(makeSettings([connection()], 'c1'));
-    const state = useConnectionProfiles();
-    expect(state.isTaskMode.value).toBe(false);
-    useTaskStore().appMode = 'task';
-    expect(state.isTaskMode.value).toBe(true);
-  });
-});
-
 describe('useConnectionProfiles 保存', () => {
+  it.each(['拒绝', '回执未切换'])('新连接已保存但默认切换%s时说明部分成功，原编号可直接重试', async failure => {
+    const server = installServer(makeSettings([connection()], 'c1'));
+    const write = saveSettingsMock.getMockImplementation();
+    if (!write) throw new Error('缺少模拟服务');
+    saveSettingsMock.mockImplementationOnce(write).mockImplementationOnce(async () => {
+      if (failure === '拒绝') throw new Error('服务拒绝');
+      return { ok: true, settings: server.current() };
+    });
+    const onSaved = vi.fn();
+    const state = useConnectionProfiles({ onSaved });
+    await state.load();
+    state.addDraft();
+    state.drafts.value[1].name = '新连接';
+    state.setActive(1);
+    await state.save();
+    expect(state.feedback.value?.kind).toBe('err');
+    expect(state.feedback.value?.text).toContain('新连接已保存，设置默认连接失败');
+    expect(state.savedConnection.value?.id).toBe('c1');
+    expect(state.drafts.value[1].id).toBe('new-1');
+    expect(state.dirty.value).toBe(true);
+    expect(onSaved).not.toHaveBeenCalled();
+    await state.save();
+    expect(state.dirty.value).toBe(false);
+    expect(state.savedConnection.value?.id).toBe('new-1');
+    expect(server.current().connections).toHaveLength(2);
+    expect(onSaved).toHaveBeenCalledOnce();
+  });
+
+  it('现有连接改默认时回执仍指向旧连接，保留选中项供重试', async () => {
+    const original = makeSettings([connection(), connection({ id: 'c2' })], 'c1');
+    installServer(original);
+    saveSettingsMock.mockResolvedValueOnce({ ok: true, settings: original });
+    const state = useConnectionProfiles();
+    await state.load();
+    state.setActive(1);
+    await state.save();
+    expect(state.feedback.value?.kind).toBe('err');
+    expect(state.activeIndex.value).toBe(1);
+    expect(state.savedConnection.value?.id).toBe('c1');
+    expect(state.dirty.value).toBe(true);
+  });
+
   it('新增行被设为默认:保存拿到 id 后补一次「设为默认」,并回填服务端结果', async () => {
     installServer(makeSettings([connection()], 'c1'));
     const state = useConnectionProfiles();
@@ -234,6 +237,23 @@ describe('useConnectionProfiles 保存', () => {
     await state.save();
     expect(state.feedback.value?.kind).toBe('err');
     expect(state.feedback.value?.text).toContain('服务端拒绝');
+  });
+
+  it('失败回执即使携带旧模型配置也不能更新界面或请求模型列表', async () => {
+    const settings = makeSettings([connection()], 'c1');
+    installServer(settings);
+    const onSaved = vi.fn();
+    const state = useConnectionProfiles({ onSaved });
+    await state.load();
+    listModelsMock.mockClear();
+    state.drafts.value[0].model = 'new-model';
+    saveSettingsMock.mockResolvedValueOnce({ ok: false, settings });
+    await state.save();
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(listModelsMock).not.toHaveBeenCalled();
+    expect(state.feedback.value?.kind).toBe('err');
+    expect(state.drafts.value[0].model).toBe('new-model');
+    expect(state.dirty.value).toBe(true);
   });
 });
 
@@ -285,6 +305,68 @@ describe('useConnectionProfiles 逐连接探测与 clear_api_key(2026-10-03)', (
     testConnectMock.mockRejectedValue(new Error('网络不可达'));
     await state.testConnection(0);
     expect(state.testFeedback.value[state.rowKey(0)]?.text).toContain('网络不可达');
+  });
+
+  it.each([
+    { ok: true, fallback_used: false, http_status: 200, kind: 'ok', cue: '未验证实际对话', models: ['m1'] },
+    { ok: true, fallback_used: true, http_status: 200, kind: 'info', cue: '手动填写', models: ['m1'] },
+    { ok: true, fallback_used: false, http_status: 200, kind: 'info', cue: '手动填写', models: [] },
+    { ok: false, fallback_used: false, http_status: 401, kind: 'err', cue: '密钥', models: [] },
+    { ok: false, fallback_used: false, http_status: 403, kind: 'err', cue: '权限', models: [] },
+    { ok: false, fallback_used: false, http_status: 404, kind: 'err', cue: '接口地址', models: [] },
+    { ok: false, fallback_used: false, http_status: 429, kind: 'err', cue: '额度', models: [] },
+  ])('测试连接报告实际能力和下一步 $http_status，回退 $fallback_used，结果 $kind', async row => {
+    installServer(makeSettings([connection()], 'c1'));
+    const state = useConnectionProfiles();
+    await state.load();
+    const reply = { ...row, message: '服务响应，不应当作真实对话完成' };
+    testConnectMock.mockResolvedValue(reply);
+    await state.testConnection(0);
+    const result = state.testFeedback.value.c1;
+    expect(result?.kind).toBe(row.kind);
+    expect(result?.text).toContain(row.cue);
+    expect(result?.text).not.toContain(reply.message);
+    expect(state.dirty.value).toBe(false);
+  });
+
+  it('拉取后换接口不会沿用前一次连接的模型和提示', async () => {
+    installServer(makeSettings([connection()], 'c1'));
+    const state = useConnectionProfiles();
+    await state.load();
+    refreshModelsMock.mockResolvedValue({ models: ['m1', 'm2'], message: null });
+    await state.refreshModelsFor(0);
+    expect(state.modelsByConn.value.c1).toEqual(['m1', 'm2']);
+    expect(state.testFeedback.value.c1?.kind).toBe('ok');
+    state.drafts.value[0].base_url = 'https://different.invalid';
+    expect(state.modelsByConn.value.c1 ?? []).toEqual([]);
+    expect(state.testFeedback.value.c1).toBeFalsy();
+  });
+
+  it('拉取返回服务摘要时不回显外部正文，明确有效性限制', async () => {
+    installServer(makeSettings([connection()], 'c1'));
+    const state = useConnectionProfiles();
+    await state.load();
+    refreshModelsMock.mockResolvedValue({ models: ['m1'], message: '模型列表无效 / 上游示例响应' });
+    await state.refreshModelsFor(0);
+    expect(state.testFeedback.value.c1?.text).toContain('手动填写');
+    expect(state.testFeedback.value.c1?.text).not.toContain('上游示例响应');
+  });
+
+  it('测试和模型列表尚未返回时改写地址，不显示旧结果或写入其他地址的模型', async () => {
+    installServer(makeSettings([connection({ model: '' })], 'c1'));
+    const state = useConnectionProfiles();
+    await state.load();
+    refreshModelsMock.mockResolvedValue({ models: ['older-model'], message: null });
+    testConnectMock.mockResolvedValue({ ok: true, message: '旧地址连接成功', models: [] });
+    const fetch = state.refreshModelsFor(0);
+    const probe = state.testConnection(0);
+    state.drafts.value[0].base_url = 'https://new.invalid/';
+    await Promise.all([fetch, probe]);
+    expect(state.drafts.value[0].model).toBe('');
+    expect(state.modelsByConn.value.c1 ?? []).toEqual([]);
+    expect(state.testFeedback.value.c1).toBeFalsy();
+    expect(state.testing.value.c1).toBe(false);
+    expect(state.loadingModels.value.c1).toBe(false);
   });
 
   it('refreshModelsFor:列表写入该行建议;上游 info 提示按 info 呈现;保存后立刻刷新全局模型列表', async () => {
@@ -350,5 +432,63 @@ describe('useConnectionProfiles 逐连接探测与 clear_api_key(2026-10-03)', (
     vi.stubGlobal('confirm', vi.fn(() => true));
     await state.requestRemove(0);
     expect(state.testFeedback.value['c1']).toBeUndefined();
+  });
+});
+
+describe('保存与并发编辑', () => {
+  it('等待保存时再改字段，保留晚到的输入并只确认已提交部分', async () => {
+    const server = installServer(makeSettings([connection()], 'c1'));
+    const state = useConnectionProfiles();
+    await state.load();
+    state.drafts.value[0].model = 'first';
+    const pending = state.save();
+    state.drafts.value[0].model = 'later';
+    await pending;
+    expect(server.current().connections[0].model).toBe('first');
+    expect(state.drafts.value[0].model).toBe('later');
+    expect(state.dirty.value).toBe(true);
+    await state.save();
+    expect(server.current().connections[0].model).toBe('later');
+    expect(state.dirty.value).toBe(false);
+  });
+  it('两个窗口依次保存不同连接，互不回滚', async () => {
+    const server = installServer(makeSettings([connection(), connection({ id: 'c2' })], 'c1'));
+    const a = useConnectionProfiles();
+    const b = useConnectionProfiles();
+    await Promise.all([a.load(), b.load()]);
+    a.drafts.value[0].model = 'first';
+    b.drafts.value[1].model = 'second';
+    await a.save();
+    await b.save();
+    expect(server.current().connections.map(c => c.model)).toEqual(['first', 'second']);
+    expect(b.drafts.value[0].model).toBe('first');
+  });
+  it('同一个字段冲突时拒绝覆盖，保留编辑并提示', async () => {
+    const server = installServer(makeSettings([connection()], 'c1'));
+    const a = useConnectionProfiles();
+    const b = useConnectionProfiles();
+    await Promise.all([a.load(), b.load()]);
+    a.drafts.value[0].model = 'first';
+    b.drafts.value[0].model = 'second';
+    await a.save();
+    await b.save();
+    expect(server.current().connections[0].model).toBe('first');
+    expect(b.feedback.value?.text).toContain('冲突');
+    expect(b.drafts.value[0].model).toBe('second');
+    expect(b.dirty.value).toBe(true);
+  });
+  it('新增连接等待保存时继续编辑，能回填新编号且不重复新增', async () => {
+    const server = installServer(makeSettings([connection()], 'c1'));
+    const state = useConnectionProfiles();
+    await state.load();
+    state.addDraft();
+    state.drafts.value[1].model = 'first';
+    const pending = state.save();
+    state.drafts.value[1].model = 'later';
+    await pending;
+    expect(state.drafts.value[1].model).toBe('later');
+    expect(state.drafts.value[1].id).toBe('new-1');
+    await state.save();
+    expect(server.current().connections).toHaveLength(2);
   });
 });

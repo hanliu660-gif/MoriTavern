@@ -1,11 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!--
-  MoriTavern Android 颜色资源：对齐默认「森屿木屋」色板（暖羊皮纸 / 深胡桃夜底），
-  让 Android 12+ 系统 SplashScreen、Activity 背景与前端首帧底色像素级一致，零闪白跳色。
--->
 <resources>
-    <color name="kedai_paper">#F4EBD8</color>
-    <color name="kedai_paper_dark">#191410</color>
+    <!-- 与阅读页 openingArt 的首帧底色一致。 -->
+    <color name="mori_dusk_light">#f6f6fc</color>
+    <color name="mori_dusk_dark">#131526</color>
+    <color name="mori_glass_light">#ceeaf8</color>
+    <color name="mori_glass_dark">#0f2d48</color>
+    <color name="mori_wood_light">#f7ecd6</color>
+    <color name="mori_wood_dark">#211915</color>
+    <color name="mori_sage_light">#e8eee3</color>
+    <color name="mori_sage_dark">#1b2c28</color>
+
     <color name="kedai_surface">#E8DCC2</color>
     <color name="kedai_ink">#241A12</color>
 

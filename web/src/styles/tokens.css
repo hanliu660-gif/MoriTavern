@@ -114,9 +114,9 @@
 
   /* 动效令牌(--dur-* / --ease-*):快出慢进非对称节奏 + 物理阻尼减速 */
   --dur-fast: 0.14s; --dur-leave: 0.15s;
-  --dur-normal: 0.22s;
-  --dur-slow: 0.28s;
-  --dur-slower: 0.34s;
+  --dur-normal: 0.22s; --dur-page-turn: 240ms;
+  --dur-tab-ink: 160ms; --dur-tab-slide: 260ms; --dur-pane: 230ms;
+  --dur-slow: 0.28s; --dur-slower: 0.34s;
   --dur-splash: 0.5s;
   --dur-pulse: 1.2s;
   --dur-pulse-slow: 1.5s;

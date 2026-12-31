@@ -201,6 +201,44 @@ var __kdEventSource=Object.freeze({
   emit:eventEmit,
   emitAndWait:eventEmitAndWait,
 });
+// 只在可见脚本面板的真实点击期间捕获设置副本。后台、读操作及普通全局保存均不改预设。
+var __kdPanelClick=null, __kdSwitchPending=false;
+if(String(__kdState.iframeName||'').indexOf('TH-script-panel--')===0&&typeof globalThis.addEventListener==='function'){
+  globalThis.addEventListener('click',function(ev){
+    if(!ev.isTrusted||__kdSwitchPending)return;
+    var turn={};
+    __kdPanelClick=turn;
+    setTimeout(function(){if(__kdPanelClick===turn)__kdPanelClick=null;},0);
+  },true);
+}
+function __kdSavePanelSettings(){
+  __kdThPersistGlobal(__kdState.variables.global||{});
+  var turn=__kdPanelClick;
+  __kdPanelClick=null;
+  if(!turn||!turn.draft||__kdSwitchPending)return;
+  var source=turn.source;
+  if(!source||source!==__kdState.presets.in_use||!source.libraryId||!Array.isArray(source.prompt_order))return;
+  var changes=[];
+  for(var i=0;i<source.prompt_order.length;i++){
+    var original=source.prompt_order[i], item=turn.draft[i];
+    if(!item||item.identifier!==original.identifier||typeof item.enabled!=='boolean')return;
+    if(item.enabled!==original.enabled)changes.push({identifier:original.identifier,enabled:item.enabled});
+  }
+  if(!changes.length)return;
+  __kdSwitchPending=true;
+  var req={presetId:source.libraryId,characterId:__kdState.characterId||'',changes:changes};
+  return __kdThCallHost('preset-switches',[req]).then(function(res){
+    if(!res||res.ok!==true||source!==__kdState.presets.in_use)return;
+    var flags=new Map(changes.map(function(c){return [c.identifier,c.enabled];}));
+    source.prompt_order.concat(source.prompts||[]).forEach(function(p){
+      var key=p.identifier||p.id;
+      if(flags.has(key))p.enabled=flags.get(key);
+    });
+  }).catch(function(){__kdThWarn('预设开关未确认，请重新打开菜单核对');}).finally(function(){
+    __kdSwitchPending=false;
+    __kdDispatchLocal(tavern_events.OAI_PRESET_CHANGED_AFTER,[],false);
+  });
+}
 var __kdStCtx={
   get chat(){return __kdBuildStChat();},
   get characters(){return Array.isArray(__kdState.characters)&&__kdState.characters.length>0?__kdState.characters:(__kdState.characterName?[{id:__kdState.characterId,name:__kdState.characterName}]:[]);},
@@ -226,6 +264,13 @@ var __kdStCtx={
         injection_order:(p&&p.position&&typeof p.position.order==='number')?p.position.order:100,
       };
     };
+    var order=(inUse&&Array.isArray(inUse.prompt_order)?inUse.prompt_order:rawP).map(function(p){
+      return {identifier:String((p&&p.id)||(p&&p.identifier)||''),enabled:Boolean(p&&p.enabled!==false)};
+    });
+    if(__kdPanelClick){
+      __kdPanelClick.source=inUse;
+      __kdPanelClick.draft=order;
+    }
     var activeModel=String(__kdState.modelName||'');
     return {
       chat_completion_source:'custom',
@@ -235,7 +280,7 @@ var __kdStCtx={
       preset_name:pname,
       preset_settings_openai:pname,
       prompts:rawP.concat(rawU).map(mapP),
-      prompt_order:[{character_id:100001,order:rawP.map(function(p){return {identifier:String((p&&p.id)||(p&&p.identifier)||''),enabled:Boolean(p&&p.enabled!==false)};})}],
+      prompt_order:[{character_id:100001,order:order}],
     };
   },
   get oai_settings(){return this.chatCompletionSettings;},
@@ -257,7 +302,7 @@ var __kdStCtx={
   event_types:tavern_events,
   eventSource:__kdEventSource,
   getContext:function(){return __kdStCtx;},
-  saveSettingsDebounced:function(){__kdThPersistGlobal(__kdState.variables.global||{});},
+  saveSettingsDebounced:__kdSavePanelSettings,
   saveMetadata:function(){__kdThPost('vars-sync',{scope:'chat',variables:__kdThSafeClone(__kdState.variables.chat||{})});return Promise.resolve();},
   saveChat:function(){return Promise.resolve();},
   substituteParams:substitudeMacros,

@@ -1,11 +1,11 @@
 <script setup lang="ts">
+import ToolWindowHead from './reader/ToolWindowHead.vue';
 // 自定义快捷栏管理弹窗（对齐 ST QR 面板体验）：
 // 支持总开关（启用/停用）、展示形态切换（常驻横滑 / 折叠按需弹出）、
-// 逐项显隐开关、上下排序、删除，以及从「内置功能 / 已装扩展挂件 / 快捷回复 / 自定义指令」自由添加。
-import { computed, onMounted, ref, watch } from 'vue';
+// 逐项显隐开关、上下排序、删除，以及从「内置功能 / 快速回复 / 自定义指令」自由添加。
+import { computed, ref, watch } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useAppStore } from '../store';
-import { listExtensions, type InstalledExtensionRecord } from '../api/extensions';
 import { createQuickReply } from '../api/quickReplies';
 import { useDialogFocus } from '../composables/useDialogFocus';
 import { showToast } from '../composables/useFeedback';
@@ -27,13 +27,9 @@ const store = useAppStore();
 const { quickReplies } = storeToRefs(store);
 const qb = useQuickBar();
 
-type AddTab = 'builtin' | 'widget' | 'qr' | 'custom';
+type AddTab = 'builtin' | 'qr' | 'custom';
 const addPanelOpen = ref(false);
 const addTab = ref<AddTab>('builtin');
-
-// 扩展挂件候选列表
-const loadingWidgets = ref(false);
-const widgets = ref<InstalledExtensionRecord[]>([]);
 
 // 新建快速回复表单（直接写入快速回复库并同步钉入快捷栏，不用再绕去设置页）
 const qrLabel = ref('');
@@ -50,25 +46,10 @@ const customAutoSend = ref(false);
 const addedBuiltinSet = computed(() =>
   new Set(qb.config.value.items.filter((x) => x.kind === 'builtin').map((x) => x.builtinAction)),
 );
-const addedWidgetSet = computed(() =>
-  new Set(qb.config.value.items.filter((x) => x.kind === 'widget').map((x) => x.widgetId)),
-);
 const addedQrIdSet = computed(() =>
   new Set(qb.config.value.items.filter((x) => x.id.startsWith('qr:')).map((x) => x.id)),
 );
 const enabledQuickReplies = computed(() => quickReplies.value.filter((r) => r.enabled && r.content.trim()));
-
-async function loadWidgets(): Promise<void> {
-  loadingWidgets.value = true;
-  try {
-    const res = await listExtensions();
-    widgets.value = (res.extensions ?? []).filter((e) => e.kind === 'widget' && e.enabled);
-  } catch {
-    widgets.value = [];
-  } finally {
-    loadingWidgets.value = false;
-  }
-}
 
 watch(
   () => props.open,
@@ -77,25 +58,15 @@ watch(
       addPanelOpen.value = false;
       return;
     }
-    void loadWidgets();
     if (quickReplies.value.length === 0) {
       void store.loadQuickReplies().catch(() => {});
     }
   },
+  { immediate: true },
 );
-
-onMounted(() => {
-  if (props.open) {
-    void loadWidgets();
-    if (quickReplies.value.length === 0) {
-      void store.loadQuickReplies().catch(() => {});
-    }
-  }
-});
 
 function kindLabel(item: QuickBarItem): string {
   if (item.kind === 'builtin') return '内置';
-  if (item.kind === 'widget') return '挂件';
   return item.autoSend ? '直发' : '指令';
 }
 
@@ -117,30 +88,12 @@ function toggleAddBuiltin(meta: BuiltinQuickBarMeta): void {
   showToast(`已添加「${meta.label}」`, 'success');
 }
 
-function toggleAddWidget(ext: InstalledExtensionRecord): void {
-  const id = `widget:${ext.id}`;
-  if (addedWidgetSet.value.has(ext.id)) {
-    qb.removeItem(id);
-    showToast(`已移出挂件「${ext.name}」`, 'info');
-    return;
-  }
-  qb.addItem({
-    id,
-    kind: 'widget',
-    widgetId: ext.id,
-    label: ext.name,
-    icon: '🧩',
-    visible: true,
-  });
-  showToast(`已添加挂件「${ext.name}」`, 'success');
-}
-
 function toggleAddQuickReply(qr: { id: string | number; name: string; label?: string; content: string }): void {
-  const title = (qr.label || qr.name || '快捷语').trim();
+  const title = (qr.label || qr.name || '快速回复').trim();
   const id = `qr:${String(qr.id)}`;
   if (addedQrIdSet.value.has(id)) {
     qb.removeItem(id);
-    showToast(`已移出快捷语「${title}」`, 'info');
+    showToast(`已移出快速回复「${title}」`, 'info');
     return;
   }
   const ok = qb.addItem({
@@ -152,7 +105,7 @@ function toggleAddQuickReply(qr: { id: string | number; name: string; label?: st
     autoSend: false,
     visible: true,
   });
-  if (ok) showToast(`已添加快捷语「${title}」`, 'success');
+  if (ok) showToast(`已添加快速回复「${title}」`, 'success');
 }
 
 async function onCreateQuickReply(): Promise<void> {
@@ -170,7 +123,7 @@ async function onCreateQuickReply(): Promise<void> {
       content,
       enabled: true,
       position: 0,
-      sort_order: quickReplies.value.length,
+      sort_order: quickReplies.value.reduce((max, row) => Math.max(max, row.sort_order), 0) + 1,
     });
     await store.loadQuickReplies().catch(() => {});
     qb.addItem({
@@ -195,7 +148,7 @@ async function onCreateQuickReply(): Promise<void> {
 
 function openQuickRepliesFullManager(): void {
   close();
-  window.dispatchEvent(new CustomEvent('kedai:open-modal', { detail: 'quickRepliesOpen' }));
+  store.openSettingsAt('quickReplies');
 }
 
 function onCreateCustom(): void {
@@ -222,22 +175,15 @@ function onCreateCustom(): void {
   }
 }
 
-function openExtensionWorkshop(): void {
-  close();
-  window.dispatchEvent(new CustomEvent('kedai:open-modal', { detail: 'assetsOpen' }));
-}
 </script>
 
 <template>
   <div v-if="props.open" ref="modalMask" class="sv-modal-mask" @click.self="close">
     <div class="sv-modal md sv-qbm-modal" role="dialog" aria-modal="true" aria-label="自定义快捷栏">
-      <div class="sv-modal-head">
-        <div class="sv-qbm-title-wrap">
-          <span class="sv-qbm-title">自定义快捷栏</span>
-          <span class="sv-qbm-count sv-tnum">
-            {{ qb.visibleItems.value.length }}/{{ qb.config.value.items.length }} 显示
-          </span>
-        </div>
+      <ToolWindowHead title="自定义快捷栏" icon="sliders-horizontal" plain close-label="关闭自定义快捷栏" @close="close">
+        <template #detail>
+          <span class="sv-qbm-count sv-tnum">{{ qb.visibleItems.value.length }}/{{ qb.config.value.items.length }} 显示</span>
+        </template>
         <div class="sv-qbm-head-ops">
           <button
             type="button"
@@ -248,9 +194,8 @@ function openExtensionWorkshop(): void {
           >
             {{ qb.config.value.enabled ? '已启用' : '未启用' }}
           </button>
-          <button type="button" class="sv-icon-btn sv-qbm-close" aria-label="关闭自定义快捷栏" @click="close">✕</button>
         </div>
-      </div>
+      </ToolWindowHead>
 
       <div class="sv-modal-body sv-qbm-body">
         <!-- 展示设置区 -->
@@ -286,7 +231,7 @@ function openExtensionWorkshop(): void {
               :checked="qb.config.value.includeCardScripts"
               @change="qb.setIncludeCardScripts(!qb.config.value.includeCardScripts)"
             />
-            <span>自动并入当前角色卡的脚本按钮（TavernHelper）</span>
+            <span>合并预设、全局脚本和已授权角色卡的入口</span>
           </label>
         </div>
 
@@ -307,8 +252,7 @@ function openExtensionWorkshop(): void {
         <div v-if="addPanelOpen" class="sv-qbm-add-box">
           <div class="sv-qbm-tabs" role="tablist">
             <button type="button" role="tab" :class="{ active: addTab === 'builtin' }" @click="addTab = 'builtin'">内置功能</button>
-            <button type="button" role="tab" :class="{ active: addTab === 'widget' }" @click="addTab = 'widget'">扩展挂件</button>
-            <button type="button" role="tab" :class="{ active: addTab === 'qr' }" @click="addTab = 'qr'">快捷回复</button>
+            <button type="button" role="tab" :class="{ active: addTab === 'qr' }" @click="addTab = 'qr'">快速回复</button>
             <button type="button" role="tab" :class="{ active: addTab === 'custom' }" @click="addTab = 'custom'">自定义指令</button>
           </div>
 
@@ -327,32 +271,6 @@ function openExtensionWorkshop(): void {
               </span>
               <span class="sv-qbm-cat-desc">{{ meta.description }}</span>
             </button>
-          </div>
-
-          <div v-else-if="addTab === 'widget'" class="sv-qbm-sub">
-            <div v-if="loadingWidgets" class="sv-qbm-empty-sm">正在读取已安装的扩展挂件…</div>
-            <div v-else-if="widgets.length === 0" class="sv-qbm-empty-sm">
-              暂未启用前端挂件扩展。你可以在扩展工坊安装皮肤或小挂件后再钉到快捷栏。
-              <div style="margin-top: 8px">
-                <button type="button" class="sv-btn ghost sv-btn-sm" @click="openExtensionWorkshop">打开扩展与挂件工坊</button>
-              </div>
-            </div>
-            <div v-else class="sv-qbm-catalog">
-              <button
-                v-for="ext in widgets"
-                :key="ext.id"
-                type="button"
-                class="sv-qbm-cat-item"
-                :class="{ added: addedWidgetSet.has(ext.id) }"
-                @click="toggleAddWidget(ext)"
-              >
-                <span class="sv-qbm-cat-head">
-                  <b>🧩 {{ ext.name }}</b>
-                  <span class="sv-qbm-cat-state">{{ addedWidgetSet.has(ext.id) ? '✓ 已添加' : '＋' }}</span>
-                </span>
-                <span class="sv-qbm-cat-desc">{{ ext.description || ext.id }}</span>
-              </button>
-            </div>
           </div>
 
           <div v-else-if="addTab === 'qr'" class="sv-qbm-sub sv-qbm-qr-tab">
@@ -502,17 +420,6 @@ function openExtensionWorkshop(): void {
   flex-direction: column;
   max-height: 86dvh;
 }
-.sv-qbm-title-wrap {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-  min-width: 0;
-}
-.sv-qbm-title {
-  font-size: var(--text-md);
-  font-weight: 800;
-  color: var(--sv-ink);
-}
 .sv-qbm-count {
   font-size: var(--text-xs);
   color: var(--sv-ink-faint);
@@ -521,13 +428,6 @@ function openExtensionWorkshop(): void {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-}
-.sv-qbm-close {
-  width: 34px;
-  height: 34px;
-  min-width: 34px;
-  min-height: 34px;
-  padding: 0;
 }
 .sv-qbm-body {
   display: flex;
@@ -559,7 +459,7 @@ function openExtensionWorkshop(): void {
 .sv-qbm-seg {
   display: inline-grid;
   grid-template-columns: 1fr 1fr;
-  gap: 4px;
+  gap: var(--space-1, 4px);
   padding: 3px;
   border: 1px solid var(--sv-line-strong);
   border-radius: 10px;
@@ -567,7 +467,7 @@ function openExtensionWorkshop(): void {
 }
 .sv-qbm-seg-btn {
   min-height: 28px;
-  padding: 0 10px;
+  padding: 0 var(--space-2-5, 10px);
   border: 0;
   border-radius: 7px;
   background: transparent;
@@ -584,7 +484,7 @@ function openExtensionWorkshop(): void {
 .sv-qbm-check {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1-5, 6px);
   font-size: var(--text-xs);
   color: var(--sv-ink-dim);
   cursor: pointer;
@@ -612,11 +512,11 @@ function openExtensionWorkshop(): void {
 .sv-qbm-tabs {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 4px;
+  gap: var(--space-1, 4px);
 }
 .sv-qbm-tabs button {
   min-height: 30px;
-  padding: 0 4px;
+  padding: 0 var(--space-1, 4px);
   border: 1px solid var(--sv-line);
   border-radius: 8px;
   background: var(--sv-white);
@@ -633,7 +533,7 @@ function openExtensionWorkshop(): void {
 .sv-qbm-catalog {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
+  gap: var(--space-1-5, 6px);
   max-height: 220px;
   overflow-y: auto;
 }
@@ -641,7 +541,7 @@ function openExtensionWorkshop(): void {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 8px 10px;
+  padding: var(--space-2, 8px) var(--space-2-5, 10px);
   border: 1px solid var(--sv-line);
   border-radius: 10px;
   background: var(--sv-white);
@@ -657,7 +557,7 @@ function openExtensionWorkshop(): void {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 4px;
+  gap: var(--space-1, 4px);
   font-size: var(--text-xs);
 }
 .sv-qbm-cat-state {
@@ -676,12 +576,12 @@ function openExtensionWorkshop(): void {
 .sv-qbm-qr-tab {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--space-2-5, 10px);
 }
 .sv-qbm-qr-pick {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space-1-5, 6px);
   max-height: 160px;
   overflow-y: auto;
 }
@@ -690,7 +590,7 @@ function openExtensionWorkshop(): void {
   flex-direction: column;
   align-items: stretch;
   gap: 3px;
-  padding: 8px 10px;
+  padding: var(--space-2, 8px) var(--space-2-5, 10px);
   border: 1px solid var(--sv-line);
   border-radius: 10px;
   background: var(--sv-white);
@@ -712,7 +612,7 @@ function openExtensionWorkshop(): void {
   white-space: nowrap;
 }
 .sv-qbm-qr-create {
-  padding-top: 8px;
+  padding-top: var(--space-2, 8px);
   border-top: 1px dashed var(--sv-line);
 }
 .sv-qbm-qr-tab > .sv-qbm-qr-create:first-child {
@@ -723,18 +623,18 @@ function openExtensionWorkshop(): void {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-2, 8px);
   font-size: 11.5px;
   color: var(--sv-ink-faint);
 }
 .sv-qbm-custom-form {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-2, 8px);
 }
 .sv-qbm-form-row {
   display: flex;
-  gap: 6px;
+  gap: var(--space-1-5, 6px);
 }
 .sv-qbm-ico-inp {
   width: 60px;
@@ -745,20 +645,20 @@ function openExtensionWorkshop(): void {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-2, 8px);
   flex-wrap: wrap;
 }
 .sv-qbm-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space-1-5, 6px);
 }
 .sv-qbm-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 8px 10px;
+  gap: var(--space-2, 8px);
+  padding: var(--space-2, 8px) var(--space-2-5, 10px);
   border: 1px solid var(--sv-line);
   border-radius: 10px;
   background: var(--sv-white);
@@ -769,7 +669,7 @@ function openExtensionWorkshop(): void {
 .sv-qbm-row-main {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1-5, 6px);
   min-width: 0;
   flex: 1;
 }
@@ -787,7 +687,7 @@ function openExtensionWorkshop(): void {
 }
 .sv-qbm-row-tag {
   flex: none;
-  padding: 1px 6px;
+  padding: 1px var(--space-1-5, 6px);
   border-radius: 999px;
   background: var(--sv-surface);
   color: var(--sv-ink-faint);
@@ -797,7 +697,7 @@ function openExtensionWorkshop(): void {
 .sv-qbm-row-ops {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1, 4px);
   flex: none;
 }
 .sv-qbm-mini-btn {
@@ -824,7 +724,7 @@ function openExtensionWorkshop(): void {
 .sv-qbm-vis-btn {
   min-width: 48px;
   height: 28px;
-  padding: 0 10px;
+  padding: 0 var(--space-2-5, 10px);
   border: 1px solid var(--sv-line-strong);
   border-radius: 8px;
   background: var(--sv-surface);
@@ -840,7 +740,7 @@ function openExtensionWorkshop(): void {
 }
 .sv-qbm-empty,
 .sv-qbm-empty-sm {
-  padding: 14px 10px;
+  padding: var(--space-3-5, 14px) var(--space-2-5, 10px);
   text-align: center;
   font-size: var(--text-xs);
   color: var(--sv-ink-faint);

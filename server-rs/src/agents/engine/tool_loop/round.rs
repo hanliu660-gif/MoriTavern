@@ -20,7 +20,7 @@ use super::super::{AbortFlag, AgentEngine, EngineError};
 pub(crate) struct RoundContext<'a> {
     pub(crate) engine: &'a AgentEngine,
     pub(crate) state_machine: &'a mut StateMachine,
-    pub(crate) agent_session: Option<&'a AgentSessionRecord>,
+    pub(crate) agent_session: &'a AgentSessionRecord,
     pub(crate) session_id: &'a str,
     pub(crate) llm_messages: &'a mut Vec<LlmMessage>,
     pub(crate) tool_ctx: &'a ToolContext,
@@ -73,50 +73,32 @@ pub(crate) async fn execute_round(
     ctx: RoundContext<'_>,
     tool_calls: &[ToolCallArgs],
 ) -> Result<RoundOutcome, EngineError> {
-    // 1) 裁决(顺序,无副作用):白名单工具自动放行,其余走三档授权模式裁决
-    //    (任务模式无 UI 授权上下文时,未放行工具在执行阶段直接拒绝,不空等)。
     let mut executed: Vec<ExecutedTool> = tool_calls
         .iter()
         .map(|call| {
-            let registered = ctx.engine.tool_registry.get(&call.name).is_some();
-            let custom_authorized = ctx.gate.authorizes(&call.name);
-            let (mode, always_required) = {
-                // 设置快照:不留锁跨 await
-                let settings = ctx.engine.settings_snapshot();
-                (
-                    settings.authorization_mode,
-                    settings
-                        .bypass_blacklist
-                        .iter()
-                        .any(|name| name == &call.name),
-                )
-            };
-            // 操作分类:读/写/删文件与系统路径区域,决定三档矩阵的走向
-            let origin = ctx
-                .engine
-                .tool_registry
-                .origin_of(&call.name)
-                .unwrap_or(crate::tools::action_class::ToolOrigin::Builtin);
-            let action = crate::tools::action_class::classify(&call.name, &call.arguments, origin);
             let permission = if ctx.gate.excludes(&call.name) {
-                // 任务模式名单是硬边界:名单外工具直接拒绝,不进入三档文件规则
-                // (否则宽松模式会放过被任务策略排除的写类工具)
                 crate::tools::permissions::PermissionDecision {
                     allowed: false,
                     risk: ctx.engine.tool_registry.permissions().risk_for(&call.name),
-                    reason: "该工具不在当前任务策略允许的工具清单内".into(),
+                    reason: "该工具不在当前回复允许的工具清单内".into(),
                     code: Some("tool_policy_denied".into()),
                 }
             } else {
-                ctx.engine.tool_registry.permissions().decide_with_policy(
-                    &call.name,
-                    ctx.tool_ctx,
-                    registered,
-                    custom_authorized,
-                    mode,
-                    &action,
-                    always_required,
-                )
+                if ctx.gate.no_ui_authorization
+                    && call.name == "worldbook_update"
+                    && ctx.gate.authorizes(&call.name)
+                {
+                    // 后台归档只允许由已启用的角色或全局世界书同步设置决定写入范围。
+                    crate::tools::permissions::PermissionDecision::allowed(
+                        ctx.engine.tool_registry.permissions().risk_for(&call.name),
+                        "世界书词条同步设置".into(),
+                    )
+                } else {
+                    ctx.engine
+                        .tool_registry
+                        .permissions()
+                        .decide(&call.name, ctx.tool_ctx)
+                }
             };
             tracing::info!(
                 tool = call.name.clone(),
@@ -208,9 +190,8 @@ pub(crate) async fn execute_round(
     for e in &executed {
         ctx.state_machine
             .transition_best_effort(AgentState::ToolCall, ctx.session_id);
-        // 任务模式 agent_session=None(不建影子会话行):跳过 agent_sessions 落库;
-        // 聊天路径恒 Some,落库顺序与原实现逐字节一致。
-        if let Some(agent_session) = ctx.agent_session {
+        {
+            let agent_session = ctx.agent_session;
             let _ = ctx.engine.agent_sessions.update(
                 &agent_session.id,
                 Some("tool_call"),
@@ -232,7 +213,8 @@ pub(crate) async fn execute_round(
         }
         ctx.state_machine
             .transition_best_effort(AgentState::Executing, ctx.session_id);
-        if let Some(agent_session) = ctx.agent_session {
+        {
+            let agent_session = ctx.agent_session;
             let _ = ctx.engine.agent_sessions.update(
                 &agent_session.id,
                 Some("executing"),
@@ -303,8 +285,6 @@ fn split_parallel_groups(parallel_safe: &[bool]) -> Vec<Vec<usize>> {
 
 /// 串行执行单个工具调用(含未授权时的等待授权)。返回是否被中止。
 /// 与并发组不同,非 Safe/未注册工具必须走此路径,保证授权语义与副作用顺序稳定。
-/// `gate.no_ui_authorization = true`(任务模式)时,未放行工具直接拒绝并回灌错误,
-/// 不进入 300 秒授权等待——任务模式没有 UI 授权上下文,等待必然超时。
 #[allow(clippy::too_many_arguments)]
 async fn execute_serial_tool(
     engine: &AgentEngine,
@@ -320,8 +300,10 @@ async fn execute_serial_tool(
         return Ok(true);
     }
     if !e.permission.allowed && engine.tool_registry.get(&e.call.name).is_some() {
-        // 任务模式(无 UI 授权上下文):立即拒绝,不空等
-        if gate.no_ui_authorization || gate.excludes(&e.call.name) {
+        if gate.no_ui_authorization
+            || gate.excludes(&e.call.name)
+            || e.permission.code.as_deref() != Some("step_confirm")
+        {
             e.output = json!({
                 "error": e.permission.reason,
                 "code": "tool_policy_denied"
@@ -335,10 +317,6 @@ async fn execute_serial_tool(
             &e.call.id,
             &tool_ctx.session_id,
             &e.call.name,
-            e.permission.risk,
-            &e.permission.reason,
-            e.permission.code.as_deref(),
-            Some(&input_preview),
         );
         send_event(
             SseEvent::ToolAuthorizationRequired {
@@ -348,7 +326,6 @@ async fn execute_serial_tool(
                 run_id: run_id.to_string(),
                 call_id: e.call.id.clone(),
                 origin: tool_origin_str(&engine.tool_registry, &e.call.name),
-                // 任务模式必须靠它回填 resolve(任务虚拟会话不是 sessions 表行)
                 session_id: Some(tool_ctx.session_id.clone()),
                 code: e.permission.code.clone(),
                 input_preview: Some(input_preview),
@@ -359,10 +336,7 @@ async fn execute_serial_tool(
         )
         .await?;
         let mut abort_wait = abort.clone();
-        let timeout_secs = {
-            let s = engine.settings_snapshot();
-            s.tool_authorization_timeout_secs as u64
-        };
+        let timeout_secs = 120;
         let resolved = tokio::select! {
             decision = tokio::time::timeout(std::time::Duration::from_secs(timeout_secs), receiver) => {
                 match decision {
@@ -380,12 +354,8 @@ async fn execute_serial_tool(
             .tool_registry
             .permissions()
             .cancel_wait(run_id, &e.call.id);
-        // 收束通知(2026-11-06 三档授权):无论允许/拒绝/超时都要发一条,前端据此把
-        // 确认卡移出队列。允许分支走下面三个 Allow* 的公共尾部,拒绝/超时在各自分支前发。
         match &resolved {
-            Ok(crate::tools::permissions::PendingAuthorizationDecision::AllowOnce)
-            | Ok(crate::tools::permissions::PendingAuthorizationDecision::AllowSession)
-            | Ok(crate::tools::permissions::PendingAuthorizationDecision::AllowRole) => {
+            Ok(crate::tools::permissions::PendingAuthorizationDecision::AllowOnce) => {
                 emit_authorization_resolved(
                     tx,
                     abort,
@@ -440,52 +410,6 @@ async fn execute_serial_tool(
                     "用户允许本次调用".into(),
                 );
             }
-            Ok(crate::tools::permissions::PendingAuthorizationDecision::AllowSession) => {
-                // 授权落盘失败(如匿名会话/磁盘异常)不应中断整轮生成:降级为「仅本次允许」
-                // 并留痕,否则用户看到的是生成失败而非授权失败。
-                let grant_target =
-                    crate::tools::task_authorization::task_grant_key(&tool_ctx.session_id);
-                match engine.tool_registry.permissions().authorize(
-                    &e.call.name,
-                    "session",
-                    grant_target,
-                ) {
-                    Ok(()) => {
-                        e.permission = crate::tools::permissions::PermissionDecision::allowed(
-                            e.permission.risk,
-                            "用户授权当前会话".into(),
-                        );
-                    }
-                    Err(err) => {
-                        tracing::warn!(tool = e.call.name, error = %err, "会话授权落盘失败,降级为仅本次允许");
-                        e.permission = crate::tools::permissions::PermissionDecision::allowed(
-                            e.permission.risk,
-                            format!("用户允许本次调用(会话授权未保存:{err})"),
-                        );
-                    }
-                }
-            }
-            Ok(crate::tools::permissions::PendingAuthorizationDecision::AllowRole) => {
-                match engine.tool_registry.permissions().authorize(
-                    &e.call.name,
-                    "role",
-                    &tool_ctx.character_id,
-                ) {
-                    Ok(()) => {
-                        e.permission = crate::tools::permissions::PermissionDecision::allowed(
-                            e.permission.risk,
-                            "用户授权当前角色".into(),
-                        );
-                    }
-                    Err(err) => {
-                        tracing::warn!(tool = e.call.name, error = %err, "角色授权落盘失败,降级为仅本次允许");
-                        e.permission = crate::tools::permissions::PermissionDecision::allowed(
-                            e.permission.risk,
-                            format!("用户允许本次调用(角色授权未保存:{err})"),
-                        );
-                    }
-                }
-            }
             Ok(crate::tools::permissions::PendingAuthorizationDecision::Deny) => {
                 e.output =
                     json!({ "error": "用户拒绝工具调用", "code": "tool_authorization_denied" });
@@ -519,8 +443,6 @@ async fn execute_serial_tool(
 /// 授权收束事件(2026-11-06 三档授权):让前端立即把确认卡移出队列。
 ///
 /// 与 [`emit_authorization_outcome`] 的分工:后者是「一行人类可读进展」,本函数是
-/// **结构化载荷**(run_id/call_id/session_id/decision),任务事件桥据此翻译成
-/// `tool_authorization_resolved`。
 #[allow(clippy::too_many_arguments)]
 async fn emit_authorization_resolved(
     tx: &mpsc::Sender<SseEvent>,

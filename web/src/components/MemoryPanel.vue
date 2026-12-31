@@ -1,13 +1,13 @@
 <script setup lang="ts">
-// 记忆库分区(优化面板):当前角色的跨会话记忆列表 + 检索/筛选 + 蒸馏当前会话 + 手动补录。
+// 记忆库分区(优化面板):当前角色的跨会话记忆列表 + 检索/筛选 + 从当前会话提取（蒸馏） + 手动补录。
 // 数据来自 /api/memory 与 /api/memory/search(api/memory.ts);交互逻辑在
 // useMemoryPanel composable,展示与反馈文案纯函数在 memoryPanel.ts。
 // 操作:顶部搜索框(250ms 防抖,空查询回退全量列表)+ kind 筛选(纯本地)+
 // 行内编辑 content(PATCH)、删除(两段式确认)、注入开关(selected)、
 // 置顶开关(pinned)、「清理已归档」(POST /api/memory/prune,两段式确认)、
-// 「蒸馏当前会话」(未开启时 400 带去设置指引)。
+// 「从当前会话提取（蒸馏）」(未开启时 400 带去设置指引)。
 // onServerPrefetch:服务端渲染测试通道(renderToString 会等待预取完成)。
-import { onMounted, onServerPrefetch, ref } from 'vue';
+import { computed, onMounted, onServerPrefetch, ref } from 'vue';
 import { useMemoryPanel } from '../composables/useMemoryPanel';
 import {
   highlightSegments,
@@ -34,6 +34,11 @@ const {
   requestDelete, cancelDelete, confirmDelete,
   requestPrune, cancelPrune, pruneNow,
 } = panel;
+defineExpose({
+  busy: computed(() => adding.value || savingEdit.value || deleting.value || pruning.value || distilling.value),
+  dirty: computed(() => !!newContent.value.trim() || (editingId.value !== null &&
+    editContent.value !== panel.rows.value.find(row => row.id === editingId.value)?.content)),
+});
 
 /** 模板事件包装:取 checkbox 勾选态(composable 保持纯参数可测) */
 function onToggle(row: MemoryRow, ev: Event): void {
@@ -78,8 +83,7 @@ onServerPrefetch(load);
   <div class="sv-field">
     <div class="sv-field-label"><span class="sv-supreme pink-deep" /> 记忆库</div>
     <p class="sv-note" style="margin: 0 0 var(--space-2); line-height: 1.8">
-      当前角色的跨会话记忆：由会话蒸馏、工具写入或手动补录；勾选「注入」的条目按
-      使用热度注入提示词(条数上限见 设置 → 生成与预算)。置顶条目优先注入。
+      勾选「注入」后，置顶和常用的记忆会优先带入回复。可在「规则设置」中调整条数上限和跨会话提取。
     </p>
 
     <template v-if="characterId">
@@ -91,7 +95,7 @@ onServerPrefetch(load);
           :title="sessionId ? '把当前会话蒸馏为角色记忆' : '当前无会话,无法蒸馏'"
           @click="distillNow"
         >
-          {{ distilling ? '蒸馏中…' : '蒸馏当前会话' }}
+          {{ distilling ? '正在提取…' : '从当前会话提取（蒸馏）' }}
         </button>
         <button class="sv-btn ghost sv-btn-sm" :disabled="loading" @click="load">
           {{ loading ? '加载中…' : '刷新' }}
@@ -168,7 +172,7 @@ onServerPrefetch(load);
             <span class="sv-script-meta" style="font-size: 11px">
               使用 {{ row.usage }} 次 · {{ row.lastUsage }}
             </span>
-            <label class="memory-sel" title="勾选后按使用热度参与提示词注入">
+            <label class="memory-sel" title="勾选后按使用热度加入聊天上下文">
               <input type="checkbox" :checked="row.selected" @change="onToggle(row, $event)" /> 注入
             </label>
           </div>
@@ -210,7 +214,7 @@ onServerPrefetch(load);
         </div>
       </TransitionGroup>
       <p v-else-if="!error && !loading && !searching" class="sv-script-meta" style="font-size: 11px">
-        {{ query.trim() || kindFilter !== 'all' ? '没有匹配的记忆：可调整搜索词或筛选条件。' : '暂无记忆：可蒸馏当前会话或上方手动补录。' }}
+        {{ query.trim() || kindFilter !== 'all' ? '没有匹配的记忆：可调整搜索词或筛选条件。' : '暂无记忆：可从当前会话提取（蒸馏）或上方手动补录。' }}
       </p>
     </template>
     <p v-else class="sv-script-meta" style="font-size: 11px">

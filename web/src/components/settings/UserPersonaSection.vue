@@ -1,7 +1,10 @@
 <script setup lang="ts">
 // 设置区:用户设定与多面具人设库(USERPERSONA-1 / Phase 2)。
 // 支持多套主角面具、一键设为全局默认、按当前角色卡绑定专属面具，并自动联动生图导演外貌参考。
-import { computed, onMounted, ref, watch } from 'vue';
+import { askConfirm } from '../../composables/useFeedback';
+import { guardConnectionExit } from '../../composables/useConnectionEdits';
+import Icon from '../reader/Icon.vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useAppStore } from '../../store';
 import { useUserPersona } from '../../composables/useUserPersona';
 import type { UserPersonaItem } from '../../api';
@@ -13,9 +16,15 @@ const props = withDefaults(defineProps<{
 });
 
 const store = useAppStore();
-const { draft, loading, saving, error, load, save, bindCharacter } = useUserPersona();
+const { draft, loading, saving, error, load, save } = useUserPersona();
 const savedOk = ref(false);
 const selectedId = ref('');
+const nameInput = ref<HTMLInputElement>();
+const snapshot = ref('');
+const loaded = ref(false);
+const dirty = computed(() => loaded.value && JSON.stringify(draft.value) !== snapshot.value);
+guardConnectionExit(computed(() => dirty.value ? ['面具与角色绑定'] : []), saving);
+watch(dirty, changed => { if (changed) savedOk.value = false; });
 
 function ensureList(): UserPersonaItem[] {
   if (!draft.value.personas) draft.value.personas = [];
@@ -32,7 +41,6 @@ function ensureList(): UserPersonaItem[] {
 }
 
 const maskList = computed<UserPersonaItem[]>(() => draft.value.personas ?? []);
-ensureList();
 
 const activeMask = computed<UserPersonaItem | null>(() => {
   const list = maskList.value;
@@ -63,6 +71,11 @@ function syncDefaultFields(): void {
   if (def && !draft.value.default_persona_id) draft.value.default_persona_id = def.id;
 }
 
+function editNew(id: string) {
+  selectedId.value = id;
+  void nextTick(() => { nameInput.value?.focus(); nameInput.value?.select(); });
+}
+
 function addMask(): void {
   const list = ensureList();
   const id = `mask-${Date.now().toString(36)}`;
@@ -72,8 +85,7 @@ function addMask(): void {
     description: '',
     visual_tags: '',
   });
-  selectedId.value = id;
-  savedOk.value = false;
+  editNew(id);
 }
 
 function duplicateMask(): void {
@@ -87,14 +99,21 @@ function duplicateMask(): void {
     description: cur.description,
     visual_tags: cur.visual_tags ?? '',
   });
-  selectedId.value = id;
-  savedOk.value = false;
+  editNew(id);
 }
 
-function removeMask(): void {
+async function removeMask(): Promise<void> {
   const cur = activeMask.value;
   if (!cur || !draft.value.personas) return;
-  if (draft.value.personas.length <= 1) {
+  const last = draft.value.personas.length === 1;
+  const count = Object.values(draft.value.character_bindings ?? {}).filter(id => id === cur.id).length;
+  if (!await askConfirm({
+    title: last ? '清空这张面具？' : '删除这张面具？',
+    message: last ? '将清空称呼、设定和外貌词。保存后生效。'
+      : (count ? '绑定它的 ' + count + ' 个角色将改用默认面具。' : '') + '保存后生效。',
+    confirmText: last ? '清空' : '删除', danger: true,
+  }) || saving.value || cur !== activeMask.value) return;
+  if (last) {
     cur.name = '';
     cur.description = '';
     cur.visual_tags = '';
@@ -127,240 +146,146 @@ const currentCharBinding = computed(() => {
   return draft.value.character_bindings?.[cid] ?? '';
 });
 
-async function onChangeCurrentCharBinding(e: Event): Promise<void> {
+function changeBinding(event: Event) {
   const cid = store.currentCharacterId;
   if (!cid) return;
-  const val = (e.target as HTMLSelectElement).value;
-  if (!draft.value.character_bindings) draft.value.character_bindings = {};
-  if (val) {
-    draft.value.character_bindings[cid] = val;
-  } else {
-    delete draft.value.character_bindings[cid];
-  }
-  const ok = await bindCharacter(cid, val || null);
-  if (ok && store.currentSessionId) {
-    void store.loadHistory(store.currentSessionId);
-  }
+  const id = (event.target as HTMLSelectElement).value;
+  const bindings = { ...draft.value.character_bindings };
+  if (id) bindings[cid] = id;
+  else delete bindings[cid];
+  draft.value.character_bindings = bindings;
+  selectedId.value = id || draft.value.default_persona_id || '';
 }
-
-async function onSave(): Promise<void> {
-  savedOk.value = false;
+function remember() {
+  ensureList();
+  snapshot.value = JSON.stringify(draft.value);
+  loaded.value = true;
+}
+async function reload() {
+  if (!await load()) return;
+  remember();
+  selectedId.value = currentCharBinding.value || draft.value.default_persona_id || '';
+}
+async function onSave() {
+  if (!dirty.value || store.generating || saving.value) return;
+  const session = store.currentSessionId;
+  const revision = store.chatRevision;
   syncDefaultFields();
-  await save();
-  if (!error.value) {
-    savedOk.value = true;
-    if (store.currentSessionId) void store.loadHistory(store.currentSessionId);
-  }
+  if (!await save()) return;
+  remember();
+  savedOk.value = true;
+  if (session && session === store.currentSessionId && revision === store.chatRevision &&
+    !store.chatUnavailable && !store.generating) void store.loadHistory(session);
 }
-
-onMounted(() => {
-  void load().then(() => {
-    ensureList();
-    selectedId.value = draft.value.default_persona_id || draft.value.personas?.[0]?.id || '';
-  });
-});
+onMounted(reload);
 </script>
 
 <template>
-  <div v-show="props.show" class="sv-field">
-    <div class="sv-field-label"><span class="sv-supreme blue" /> 用户设定与多面具库</div>
-    <div class="sv-stack">
-      <p class="sv-note">
-        仅角色扮演模式生效；任务模式不注入、不替换称呼。启用后：
-        <code v-pre>{{user}}</code> / <code v-pre>{{user_name}}</code> 替换为当前面具称呼，
-        系统提示词追加【用户角色】段，并自动联动生图导演外貌参考。
-      </p>
-
-      <div class="sv-inp-row">
-        <label class="sv-inp-tag">启用面具</label>
-        <button
-          type="button"
-          class="sv-btn ghost"
-          :class="{ 'sv-btn-on': draft.enabled }"
-          @click="draft.enabled = !draft.enabled; savedOk = false"
-        >
-          {{ draft.enabled ? '已启用' : '已关闭' }}
+  <article v-show="props.show" class="personas" aria-label="面具与角色绑定">
+    <p v-if="loading" role="status">正在读取面具…</p>
+    <div v-else-if="!loaded && error" role="alert">
+      {{ error }} <button class="sv-btn ghost" @click="reload">重新读取</button>
+    </div>
+    <fieldset v-else :disabled="!loaded || saving">
+      <div class="identity">
+        <div>
+          <h3>我的身份</h3>
+          <p>启用后，称呼和角色设定会随对话发给模型。关闭后仍可编辑。</p>
+        </div>
+        <button class="switch" type="button" role="switch" :aria-checked="draft.enabled" aria-label="启用面具" @click="draft.enabled = !draft.enabled">
+          {{ draft.enabled ? '已启用' : '已关闭' }}<i />
         </button>
-        <span class="sv-note">关闭时不注入任何用户设定，留空字段一律不发送给模型</span>
       </div>
 
-      <!-- 面具胶囊切换栏 -->
-      <div class="kd-mask-bar">
-        <button
-          v-for="m in maskList"
-          :key="m.id"
-          type="button"
-          class="kd-mask-chip"
-          :class="{ active: activeMask?.id === m.id }"
-          @click="selectedId = m.id"
-        >
-          <span v-if="m.id === draft.default_persona_id" class="kd-mask-star" title="全局默认面具">★</span>
-          <span>{{ m.name.trim() || '未命名面具' }}</span>
-        </button>
-        <button type="button" class="kd-mask-chip add" @click="addMask">＋ 新建面具</button>
-      </div>
+      <label v-if="store.currentCharacterId" class="binding" for="persona-binding">
+        <span>与「{{ store.currentCharacterName || '当前角色' }}」对话时</span>
+        <select id="persona-binding" class="sv-select" :value="currentCharBinding" @change="changeBinding">
+          <option value="">跟随默认面具</option>
+          <option v-for="m in maskList" :key="m.id" :value="m.id">{{ m.name.trim() || '未命名面具' }}</option>
+        </select>
+      </label>
+      <p v-else>选择聊天角色后，可以为它单独指定一张面具。</p>
 
-      <!-- 当前选中面具编辑卡 -->
-      <div v-if="activeMask" class="kd-mask-card">
-        <div class="kd-mask-card-head">
-          <strong class="kd-mask-card-title">
-            {{ activeMask.name.trim() || '未命名面具' }}
-            <span v-if="activeMask.id === draft.default_persona_id" class="kd-mask-badge">全局默认</span>
-          </strong>
-          <div class="kd-mask-card-ops">
-            <button
-              v-if="activeMask.id !== draft.default_persona_id"
-              type="button"
-              class="sv-btn ghost sv-btn-sm"
-              @click="setAsDefault(activeMask.id)"
-            >设为默认</button>
-            <button type="button" class="sv-btn ghost sv-btn-sm" @click="duplicateMask">复制</button>
-            <button type="button" class="sv-btn ghost sv-btn-sm" @click="removeMask">
-              {{ maskList.length > 1 ? '删除' : '清空' }}
+      <div class="collection">
+        <div>
+          <div class="actions">
+            <h3>我的面具</h3>
+            <button class="text-action" @click="addMask"><Icon name="plus" :size="16" />新建</button>
+          </div>
+          <div class="choices">
+            <button v-for="m in maskList" :key="m.id" :data-mask-id="m.id" class="choice" :aria-pressed="activeMask?.id === m.id" @click="selectedId = m.id">
+              <span class="portrait"><Icon name="venetian-mask" /></span>
+              <span class="name">{{ m.name.trim() || '未命名面具' }}
+                <small v-if="m.id === draft.default_persona_id">全局默认</small>
+                <small v-if="currentCharBinding === m.id">角色专属</small>
+              </span>
+              <Icon v-if="activeMask?.id === m.id" name="pencil" :size="15" />
             </button>
           </div>
         </div>
-
-        <div class="sv-inp-row">
-          <label class="sv-inp-tag">主角称呼</label>
-          <input
-            v-model="activeMask.name"
-            type="text"
-            maxlength="64"
-            class="sv-input"
-            placeholder="例如：千夏 / 林"
-            :disabled="!draft.enabled"
-            spellcheck="false"
-            @input="savedOk = false"
-          />
-        </div>
-
-        <div class="sv-inp-row" style="align-items: flex-start">
-          <label class="sv-inp-tag">角色设定</label>
-          <textarea
-            v-model="activeMask.description"
-            rows="5"
-            maxlength="4000"
-            class="sv-input"
-            placeholder="身份背景、性格、外貌描写、与角色的关系……"
-            :disabled="!draft.enabled"
-            spellcheck="false"
-            @input="savedOk = false"
-          />
-        </div>
-
-        <div class="sv-inp-row">
-          <label class="sv-inp-tag">生图外貌词</label>
-          <input
-            v-model="activeMask.visual_tags"
-            type="text"
-            maxlength="500"
-            class="sv-input"
-            placeholder="可选（如：long black hair, navy blazer）；仅双人/主角出场配图时参考"
-            :disabled="!draft.enabled"
-            spellcheck="false"
-            @input="savedOk = false"
-          />
+        <div v-if="activeMask" class="editor">
+          <div class="actions">
+            <h3>编辑面具</h3>
+            <button v-if="activeMask.id !== draft.default_persona_id" class="text-action" @click="setAsDefault(activeMask.id)">设为默认</button>
+            <button class="text-action" @click="duplicateMask">复制</button>
+            <button class="text-action remove" data-remove-mask @click="removeMask">{{ maskList.length > 1 ? '删除' : '清空' }}</button>
+          </div>
+          <label>称呼
+            <input id="persona-name" ref="nameInput" v-model="activeMask.name" maxlength="64" class="sv-input" placeholder="希望角色怎么称呼你" />
+          </label>
+          <label>角色设定
+            <textarea v-model="activeMask.description" rows="5" maxlength="4000" class="sv-input" placeholder="身份、性格、与角色的关系…" />
+          </label>
+          <label>生图外貌词 <small>可选</small>
+            <input v-model="activeMask.visual_tags" maxlength="500" class="sv-input" placeholder="主角出现在配图里时，供生图参考" />
+          </label>
+          <p>选中面具只会打开编辑。没有单独指定面具的角色会使用默认面具。</p>
         </div>
       </div>
-
-      <!-- 当前正在聊天的角色快捷绑定 -->
-      <div v-if="store.currentCharacterId" class="sv-inp-row">
-        <label class="sv-inp-tag">当前角色绑定</label>
-        <select
-          class="sv-select"
-          :value="currentCharBinding"
-          :disabled="!draft.enabled || saving"
-          @change="onChangeCurrentCharBinding"
-        >
-          <option value="">跟随全局默认面具</option>
-          <option v-for="m in maskList" :key="m.id" :value="m.id">
-            {{ m.name.trim() || '未命名面具' }}
-          </option>
-        </select>
-        <span class="sv-note">「{{ store.currentCharacterName }}」切换后立即生效，也可在聊天顶栏 ⋯ 菜单一键切换</span>
-      </div>
-
-      <div class="sv-btn-row">
-        <button type="button" class="sv-btn primary sv-btn-fill" :disabled="saving || loading" @click="onSave">
-          {{ saving ? '保存中…' : '保存用户设定' }}
-        </button>
-        <div v-if="error" class="sv-feedback err sv-feedback-flex">{{ error }}</div>
-        <div v-else-if="saving" class="sv-note">正在保存…</div>
-        <div v-else-if="savedOk" class="sv-feedback ok sv-feedback-flex">已保存</div>
-      </div>
-    </div>
-  </div>
+    </fieldset>
+    <footer v-if="loaded">
+      <p v-if="error" class="remove" role="alert">{{ error }}</p>
+      <span v-else role="status">{{ savedOk ? '已保存' : dirty ? (store.generating ? '等本次回复结束后再保存' : '修改尚未保存') : '' }}</span>
+      <button class="sv-btn primary" data-save-mask :disabled="!dirty || saving || store.generating" @click="onSave">{{ saving ? '保存中…' : '保存面具' }}</button>
+    </footer>
+  </article>
 </template>
 
 <style scoped>
-.kd-mask-bar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1-5);
-}
-.kd-mask-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  padding: var(--space-1-5) var(--space-3);
-  border-radius: 999px;
-  border: var(--bw-thin) solid var(--sv-line-strong);
-  background: var(--sv-surface-elevated);
-  color: var(--sv-ink-soft);
-  font-size: var(--text-xs);
-  font-weight: 600;
-  cursor: pointer;
-  transition: background var(--dur-fast) var(--ease-standard), border-color var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard);
-}
-.kd-mask-chip.active {
-  background: var(--sv-pink-deep);
-  border-color: var(--sv-pink-deep);
-  color: var(--sv-accent-fg);
-}
-.kd-mask-chip.add {
-  border-style: dashed;
-  color: var(--sv-pink-deep);
-}
-.kd-mask-star {
-  font-size: var(--text-2xs);
-}
-.kd-mask-card {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2-5);
-  padding: var(--space-3);
-  border-radius: var(--radius);
-  border: var(--bw-thin) solid var(--sv-line-strong);
-  background: var(--sv-surface-elevated);
-}
-.kd-mask-card-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  padding-bottom: var(--space-2);
-  border-bottom: 1px solid var(--sv-line);
-}
-.kd-mask-card-title {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  font-size: var(--text-sm);
-  color: var(--sv-ink);
-}
-.kd-mask-badge {
-  padding: calc(var(--space-1) / 2) var(--space-2);
-  border-radius: 999px;
-  background: var(--sv-pink-light);
-  color: var(--sv-pink-deep);
-  font-size: var(--text-2xs);
-  font-weight: 700;
-}
-.kd-mask-card-ops {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
+.personas { container:personas / inline-size; font-size:14px; line-height:1.6 }
+fieldset { border:0; padding:0; margin:0; min-width:0 }
+h3 { margin:0 auto 0 0; font-size:15px; font-weight:650 }
+p { margin:4px 0 0; color:var(--sv-ink-dim); font-size:13px }
+.identity, .actions, .binding, footer { display:flex; gap:12px; align-items:center; justify-content:space-between }
+.actions { flex-wrap:wrap; gap:2px 12px; min-height:40px; margin-bottom:10px }
+.binding { flex-wrap:wrap; margin-top:18px }
+.binding .sv-select { flex:1 1 16em; min-width:0; max-width:min(100%,360px) }
+.collection { display:grid; grid-template-columns:minmax(160px, 31%) 1fr; gap:30px; margin:20px 0; padding-top:16px; border-top:1px solid var(--sv-line) }
+.editor, .choices { min-width:0 }
+.editor label { display:block; margin:0 0 14px; font-weight:550 }
+.editor .sv-input { display:block; margin-top:6px; width:100%; font:inherit; font-weight:400; line-height:1.65 }
+.editor textarea { min-height:132px; resize:vertical }
+.switch,.text-action,.choice { display:flex; align-items:center; background:none; border:0; cursor:pointer; min-height:38px; font:inherit; gap:5px; color:var(--sv-pink-deep); padding:0 }
+.switch { flex:none; gap:10px; color:var(--sv-ink-dim); font-size:13px }
+.switch i { display:flex; width:40px; border-radius:24px; padding:3px; background:var(--sv-ink-dim) }
+.switch i::after { content:''; width:16px; height:16px; border-radius:50%; background:white }
+.switch[aria-checked=true] i { background:var(--sv-pink-deep); justify-content:end }
+.remove { color:var(--sv-red) }
+.choice { gap:10px; min-height:56px; border-radius:14px; width:100%; padding:9px 12px; text-align:left; color:var(--sv-ink) }
+.choice:hover { background:var(--sv-bg) }
+.choice[aria-pressed=true] { background:var(--sv-pink-light); color:var(--sv-pink-deep) }
+.portrait { display:grid; place-items:center; border-radius:50%; background:var(--sv-surface); width:34px; height:34px; flex:none }
+.name { min-width:0; flex:1; font-weight:600; overflow-wrap:anywhere }
+small { color:var(--sv-ink-dim); font-size:12px; font-weight:400 }
+.choice small { display:block }
+footer { position:sticky; bottom:0; padding:12px 0 max(12px, var(--safe-bottom, 0px)); border-top:1px solid var(--sv-line); background:var(--sv-surface); color:var(--sv-ink-dim); font-size:13px }
+footer button { flex:none; min-height:42px }
+@container personas (max-width:610px) {
+  .collection { grid-template-columns:minmax(0,1fr); gap:16px }
+  .choices { display:flex; flex-wrap:wrap; max-height:164px; overflow:auto; gap:6px; padding:2px }
+  .choice { width:auto; max-width:100%; padding:6px 10px; gap:6px; min-height:42px; background:var(--sv-bg) }
+  .choice small { display:inline; margin-left:5px }
+  .portrait { display:none }
+  .binding .sv-select { max-width:100% }
 }
 </style>

@@ -1,6 +1,6 @@
 // 设置 / 跨会话记忆 / Token / 诊断路由(自 api/mod.rs build_router 迁入)
 use crate::api::app_state::AppState;
-use crate::api::{compat_diag, diagnostics, memory, repo_index, settings, tokens};
+use crate::api::{compat_diag, diagnostics, memory, settings, tokens};
 use axum::routing::{get, post, put};
 use axum::Router;
 use std::sync::Arc;
@@ -26,10 +26,6 @@ pub(crate) fn settings_routes() -> Router<Arc<AppState>> {
         .route(
             "/api/settings/model",
             put(settings::switch_model).get(settings::get_model),
-        )
-        .route(
-            "/api/settings/agent-prompt",
-            get(settings::get_agent_prompt).put(settings::save_agent_prompt),
         )
         .route(
             "/api/settings/prompt-preview",
@@ -76,6 +72,5 @@ pub(crate) fn settings_routes() -> Router<Arc<AppState>> {
             "/api/diagnostics/frame-telemetry",
             post(compat_diag::push_frame_telemetry),
         )
-        // 仓库索引(开发期工具):读取 .kedai-index/index.json 供前端面板浏览
-        .route("/api/repo-index", get(repo_index::get_repo_index))
+    // 仓库索引(开发期工具):读取 .kedai-index/index.json 供前端面板浏览
 }

@@ -278,10 +278,27 @@ fn round_cost(
 /// - 已被回收过的参数占位里同样带着锚点,所以重复调用取到的值一致(幂等)。
 fn anchor_excerpt(arguments: &str, key: &str) -> String {
     const MAX_ANCHOR_CHARS: usize = 80;
-    let raw = serde_json::from_str::<serde_json::Value>(arguments)
-        .ok()
-        .and_then(|v| v.get(key).and_then(|x| x.as_str()).map(|s| s.to_string()))
-        .unwrap_or_default();
+    let Ok(args) = serde_json::from_str::<serde_json::Value>(arguments) else {
+        return String::new();
+    };
+    let raw = if key == "paths" && args.get("_trimmed") != Some(&serde_json::Value::Bool(true)) {
+        args["patches"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|item| item.get("path")?.as_str()?.lines().next())
+            .map(str::trim)
+            .filter(|path| !path.is_empty())
+            .take(6)
+            .map(|path| path.chars().take(MAX_ANCHOR_CHARS + 1).collect::<String>())
+            .collect::<Vec<_>>()
+            .join(", ")
+    } else {
+        args.get(key)
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_owned()
+    };
     let one_line = raw.lines().next().unwrap_or("").trim();
     if one_line.is_empty() {
         return String::new();
@@ -294,18 +311,8 @@ fn anchor_excerpt(arguments: &str, key: &str) -> String {
     }
 }
 
-/// 工作状态锚点取值(批次 3;**2026-10-01 Q6 扩展为值制分派**)——摘要句与参数回收
-/// 两处消费的统一入口:
-/// - `fs_patch` 是结构化补丁,首行(「*** Begin Patch」)无信息量——锚点取**补丁目标
-///   路径清单**(提取在 `agent_tools_fs_patch::patch_anchor`,与执行解析共用头部前缀
-///   常量,单一出处);
-/// - 其余写类/命令类按 `state_anchor_arg` 的键取参数值首行(截断与判空在原路径)。
-///
-/// 返回 (标签, 值):标签进占位 JSON 的键名与摘要句的 `{key}=` 前缀。
-pub(crate) fn anchor_of(name: &str, arguments: &str) -> Option<(String, String)> {
-    if let Some(v) = crate::tools::agent_tools_fs_patch::patch_anchor(name, arguments) {
-        return Some(("files".to_string(), v));
-    }
+/// 摘要和参数回收共用相同的世界书标题或变量路径，不保留正文和变量值。
+fn anchor_of(name: &str, arguments: &str) -> Option<(String, String)> {
     crate::tools::tool_sets::state_anchor_arg(name)
         .map(|key| (key.to_string(), anchor_excerpt(arguments, key)))
         .filter(|(_, value)| !value.is_empty())
@@ -325,8 +332,7 @@ fn reclaim_round_arguments(messages: &mut [LlmMessage], a_idx: usize) -> bool {
             continue;
         }
         let chars = c.arguments.chars().count();
-        // 参数被回收,但**工作状态锚点留在占位里**(批次 3):模型跨压缩后仍要知道
-        // 自己改过哪个文件 / 跑过什么命令,否则会重复读、重复改。占位仍是合法 JSON。
+        // 参数回收后仍使用合法 JSON，并保留已操作的标题或变量路径。
         let anchor = anchor_of(&c.name, &c.arguments);
         c.arguments = match &anchor {
             Some((key, value)) => format!(
@@ -362,9 +368,7 @@ fn summarize_round(messages: &mut [LlmMessage], round: &(usize, Vec<usize>)) {
         let name = matched
             .map(|c| c.name.clone())
             .unwrap_or_else(|| call_id.clone());
-        // 工作状态锚点(批次 3):写类/命令类工具在占位里保留「改了哪个文件 / 跑了什么命令」。
-        // 只补这一句坐标,不豁免摘要——整轮结果与参数照旧回收,
-        // 否则会重新打开「历史回灌无界膨胀」这条已被 R3b 关掉的口子(实测单任务 150 万 token)。
+        // 工具结果仅保留操作对象，避免重复写入。
         let anchor = matched.and_then(|c| anchor_of(&c.name, &c.arguments));
         let chars = messages[ti].content.chars().count();
         messages[ti].content = match &anchor {

@@ -275,13 +275,11 @@ function diffTypes(label, rustFields, tsFields, tsText) {
 // 表示区间外另放行的哨兵值),enum = 字面量集合,free = 有校验但无取值域(长度/引用存在性)。
 // 新增受限字段若不在此表,deriveValueRules() 会发现并 FAIL——必须显式登记。
 const VALUE_RULES = {
-  authorization_mode: { kind: 'enum', values: ['strict', 'loose', 'bypass'] },
   compaction_keep_recent: { kind: 'range', min: 2, max: 200 },
   compaction_mode: { kind: 'enum', values: ['off', 'manual', 'auto'] },
   compaction_snip_bytes: { kind: 'range', min: 0, max: 1048576 },
   compaction_threshold: { kind: 'range', min: 0.5, max: 0.95 },
   default_max_tokens: { kind: 'range', min: 1, max: 131072 },
-  default_node_max_context: { kind: 'range', min: 256, max: 1048576, allowZero: true },
   default_temperature: { kind: 'range', min: 0, max: 2 },
   default_top_p: { kind: 'range', min: 0, max: 1 },
   embedding_dim: { kind: 'range', min: 16, max: 8192, allowZero: true },
@@ -294,9 +292,7 @@ const VALUE_RULES = {
   loop_guard_semantic_max_distinct: { kind: 'range', min: 1, max: 8 },
   loop_guard_semantic_min_calls: { kind: 'range', min: 4, max: 64, allowZero: true },
   loop_guard_semantic_window: { kind: 'range', min: 4, max: 64 },
-  max_context_tokens: { kind: 'range', min: 65536, max: 2097152 },
-  max_flow_call_depth: { kind: 'range', min: 1, max: 5 },
-  max_flow_calls_per_task: { kind: 'range', min: 1, max: 64 },
+  max_context_tokens: { kind: 'range', min: 4096, max: 2097152 },
   max_tool_rounds: { kind: 'range', min: 1, max: 200 },
   memory_inject_char_budget: { kind: 'range', min: 0, max: 20000 },
   memory_inject_limit: { kind: 'range', min: 0, max: 50 },
@@ -308,16 +304,7 @@ const VALUE_RULES = {
   reflect_advice_role: { kind: 'enum', values: ['user', 'assistant'] },
   session_budget_action: { kind: 'enum', values: ['warn', 'stop'] },
   session_token_budget: { kind: 'range', min: 1024, max: 1000000000, allowZero: true },
-  subagent_max_concurrency: { kind: 'range', min: 1, max: 16 },
-  subagent_max_depth: { kind: 'range', min: 1, max: 4 },
-  subagent_result_max_chars: { kind: 'range', min: 500, max: 8000 },
-  task_default_connection_id: { kind: 'free' },
-  task_step_budget_secs: { kind: 'range', min: 1, max: 86400, allowZero: true },
   // 2026-10-26 团队预算口径:600..=1200,超过 1200 归一为 0(不限)。
-  task_team_budget_secs: { kind: 'range', min: 600, max: 1200, allowZero: true },
-  task_tool_policy: { kind: 'enum', values: ['all', 'deny_dangerous', 'allowlist'] },
-  task_total_budget_secs: { kind: 'range', min: 1, max: 86400, allowZero: true },
-  tool_authorization_timeout_secs: { kind: 'range', min: 30, max: 1800 },
   tool_history_budget_tokens: { kind: 'range', min: 1024, max: 1048576, allowZero: true },
   tool_history_keep_rounds: { kind: 'range', min: 1, max: 32 },
 };

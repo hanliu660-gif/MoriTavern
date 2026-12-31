@@ -76,10 +76,7 @@ pub(super) async fn reflect_with_llm(
         tool_choice: crate::models::types::ToolChoice::Auto,
         connection_id: None,
         parallel_tool_calls: None,
-        step_budget: None,
-        semantic_guard: None,
         response_format: None,
-        focused_action: false,
         reasoning_effort: None,
     };
     let gen = generate_collect_healing(engine, &messages, &params, abort).await?;
@@ -166,10 +163,7 @@ pub(super) async fn reflect_with_tools(
             tool_choice: crate::models::types::ToolChoice::Auto,
             connection_id: None,
             parallel_tool_calls: None,
-            step_budget: None,
-            semantic_guard: None,
             response_format: None,
-            focused_action: false,
             reasoning_effort: None,
         };
         let gen = generate_collect_healing(engine, &messages, &params, abort).await?;
@@ -445,10 +439,7 @@ pub(super) async fn critique_and_revise(
             tool_choice: crate::models::types::ToolChoice::Auto,
             connection_id: None,
             parallel_tool_calls: None,
-            step_budget: None,
-            semantic_guard: None,
             response_format: None,
-            focused_action: false,
             reasoning_effort: None,
         };
         let gen = generate_collect_healing(engine, &messages, &params, abort).await?;
@@ -642,10 +633,7 @@ pub(super) async fn generate_reflect_advice(
         tool_choice: crate::models::types::ToolChoice::Auto,
         connection_id: None,
         parallel_tool_calls: None,
-        step_budget: None,
-        semantic_guard: None,
         response_format: None,
-        focused_action: false,
         reasoning_effort: None,
     };
     let connector = engine.connector.read().await.clone();

@@ -1,5 +1,5 @@
 // 角色卡服务(与 Node 版 character.service.ts 对齐):上传/CRUD/文件落盘
-use super::{log_query_failure, log_read_pool_failure};
+use super::log_read_pool_failure;
 use crate::models::db::{now_iso, Db};
 use crate::models::types::CharacterRecord;
 use crate::parsing::character_card::{parse_character_card, safe_file_name};
@@ -13,7 +13,7 @@ use uuid::Uuid;
 /// 内置「系统助手」角色 id(稳定,幂等;无提示词,作为默认助手使用)
 pub const BUILTIN_SYSTEM_ID: &str = "builtin-system";
 
-/// 角色行的 SELECT 列清单(两个调用点共用,**列序必须与 `row_to_character` 一致**:
+/// 角色行的 SELECT 列清单(**列序必须与 `row_to_character` 一致**:
 /// 0 id / 1 name / 2 chara_name / 3 description / 4 file_path / 5 avatar_path /
 /// 6 data_raw / 7 created_at / 8 derived_json)
 const CHARACTER_COLUMNS: &str =
@@ -34,14 +34,15 @@ pub struct CharacterService {
 
 /// 从一行 character 构造记录。
 ///
-/// 派生字段来源(2026-09-17 P-11):优先读 `derived_json` 列(**零 JSON 解析**),
+/// 派生字段来源(2026-09-17 P-11):优先读 `derived_json` 列，
 /// 该列为空/非法时**回退解析 `data_raw`**——列是缓存而非事实源,任何不确定都退回权威数据。
 ///
-/// 列序约定(两个调用点的 SELECT 必须与之一致):
+/// 列序约定(调用点的 SELECT 必须与之一致):
 /// 0 id / 1 name / 2 chara_name / 3 description / 4 file_path / 5 avatar_path /
 /// 6 data_raw / 7 created_at / 8 derived_json
 fn row_to_character(row: &rusqlite::Row, with_data_raw: bool) -> rusqlite::Result<CharacterRecord> {
-    let raw_str: Option<String> = row.get(6)?;
+    // 仅详情与旧卡回退读取原始大字段。缓存命中时不再分配一整份卡片 JSON。
+    let raw = || row.get::<_, Option<String>>(6);
     let derived_str: Option<String> = row.get(8).unwrap_or_default();
     // 详情路径需要 data_raw 本体;列表路径不解析(除非派生列不可用而必须回退)
     let mut data_raw_value: Option<Value> = None;
@@ -51,12 +52,17 @@ fn row_to_character(row: &rusqlite::Row, with_data_raw: bool) -> rusqlite::Resul
 
     let record_fields = match derived {
         Some(d) => {
-            if with_data_raw {
-                data_raw_value = raw_str
-                    .as_deref()
-                    .and_then(|s| serde_json::from_str(s).ok());
+            let tags = character_derived::cached_tags(&d);
+            if with_data_raw || tags.is_none() {
+                data_raw_value = raw()?.as_deref().and_then(|s| serde_json::from_str(s).ok());
             }
             DerivedFields {
+                tags: tags.unwrap_or_else(|| {
+                    data_raw_value
+                        .as_ref()
+                        .map(character_derived::extract_card_tags)
+                        .unwrap_or_default()
+                }),
                 first_mes: character_derived::derived_str(&d, "first_mes"),
                 alternate_greetings: character_derived::derived_string_list(
                     &d,
@@ -72,7 +78,7 @@ fn row_to_character(row: &rusqlite::Row, with_data_raw: bool) -> rusqlite::Resul
         }
         None => {
             // 回退:解析 data_raw 现算(旧库未回填 / 旁路写入未同步时走这里)
-            data_raw_value = raw_str
+            data_raw_value = raw()?
                 .as_deref()
                 .and_then(|s| serde_json::from_str::<Value>(s).ok());
             derive_from_data_raw(data_raw_value.as_ref())
@@ -87,6 +93,7 @@ fn row_to_character(row: &rusqlite::Row, with_data_raw: bool) -> rusqlite::Resul
         file_path: row.get(4)?,
         avatar_path: row.get(5)?,
         data_raw: if with_data_raw { data_raw_value } else { None },
+        tags: record_fields.tags,
         first_mes: record_fields.first_mes,
         alternate_greetings: record_fields.alternate_greetings,
         regex_scripts: record_fields.regex_scripts,
@@ -100,6 +107,7 @@ fn row_to_character(row: &rusqlite::Row, with_data_raw: bool) -> rusqlite::Resul
 
 /// 派生字段集合(读取路径的内部中转,避免六个字段散着传)
 struct DerivedFields {
+    tags: Vec<String>,
     first_mes: Option<String>,
     alternate_greetings: Option<Vec<String>>,
     regex_scripts: Option<Vec<crate::parsing::regex_script::RegexScript>>,
@@ -113,6 +121,7 @@ struct DerivedFields {
 fn derive_from_data_raw(data_raw: Option<&Value>) -> DerivedFields {
     let Some(raw) = data_raw else {
         return DerivedFields {
+            tags: vec![],
             first_mes: None,
             alternate_greetings: None,
             regex_scripts: None,
@@ -124,6 +133,7 @@ fn derive_from_data_raw(data_raw: Option<&Value>) -> DerivedFields {
     let computed = character_derived::compute_derived_json(raw);
     let d: Value = serde_json::from_str(&computed).unwrap_or_else(|_| serde_json::json!({}));
     DerivedFields {
+        tags: character_derived::extract_card_tags(&d),
         first_mes: character_derived::derived_str(&d, "first_mes"),
         alternate_greetings: character_derived::derived_string_list(&d, "alternate_greetings"),
         regex_scripts: d
@@ -144,24 +154,28 @@ impl CharacterService {
 
     /// 列表不含 data_raw,按 created_at DESC。
     ///
-    /// 2026-09-17 P-11:派生字段改读 `derived_json` 列(零 JSON 解析),故列表成本不再随
-    /// 「卡数 × 卡体积」线性增长;列不可用时自动回退解析 data_raw(见 `row_to_character`)。
-    /// `prepare_cached` 让语句在连接的语句缓存中复用(此前每次调用都重新 prepare)。
+    /// SQLite 若在含完整 data_raw 的结果集上排序，会把每张卡的大字段一同写入排序器。
+    /// 读取时先投影到轻量记录，释放读连接后再按原顺序稳定排序。
     pub fn list(&self) -> Vec<CharacterRecord> {
-        let conn = match self.db.read() {
-            Ok(c) => c,
-            Err(e) => return log_read_pool_failure("角色列表", e),
-        };
-        let sql = format!("SELECT {CHARACTER_COLUMNS} FROM characters ORDER BY created_at DESC");
-        let mut stmt = match conn.prepare_cached(&sql) {
-            Ok(s) => s,
-            Err(e) => return log_query_failure("角色列表 prepare", e),
-        };
-        let query = stmt.query_map([], |row| row_to_character(row, false));
-        match query {
-            Ok(rows) => rows.filter_map(|r| r.ok()).collect(),
-            Err(e) => log_query_failure("角色列表 query_map", e),
-        }
+        self.try_list()
+            .unwrap_or_else(|e| log_read_pool_failure("角色列表", e))
+    }
+
+    /// 交互界面不得把读取失败伪装成空库，也不能在某一行损坏时返回半份列表。
+    pub fn try_list(&self) -> Result<Vec<CharacterRecord>, String> {
+        let conn = self.db.read()?;
+        let sql = format!("SELECT {CHARACTER_COLUMNS} FROM characters");
+        let problem = |e: rusqlite::Error| format!("读取角色列表失败: {e}");
+        let mut stmt = conn.prepare_cached(&sql).map_err(problem)?;
+        let mut cards = stmt
+            .query_map([], |row| row_to_character(row, false))
+            .map_err(problem)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(problem)?;
+        drop(stmt);
+        drop(conn);
+        cards.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        Ok(cards)
     }
 
     pub fn get(&self, id: &str) -> Option<CharacterRecord> {
@@ -171,6 +185,37 @@ impl CharacterService {
             .optional()
             .ok()
             .flatten()
+    }
+
+    /// 强制同一读快照，防止覆盖导入途中把新卡和旧授权代次配在一起。
+    pub(crate) fn get_with_script_generation(
+        &self,
+        id: &str,
+    ) -> Result<Option<(CharacterRecord, String)>, String> {
+        let conn = self.db.read()?;
+        let sql = format!(
+            "SELECT {CHARACTER_COLUMNS},
+            (SELECT value FROM backfill_meta WHERE key=?2)
+            FROM characters WHERE id=?1"
+        );
+        let key = format!("{}{id}", crate::migration::SCRIPT_TRUST_PREFIX);
+        let detail = conn
+            .query_row(&sql, params![id, key], |row| {
+                Ok((
+                    row_to_character(row, true)?,
+                    row.get::<_, Option<String>>(9)?,
+                ))
+            })
+            .optional()
+            .map_err(|e| format!("读取角色和脚本授权状态失败: {e}"))?;
+        match detail {
+            Some((card, None)) => Ok(Some((card, String::new()))),
+            Some((card, Some(generation))) if Uuid::parse_str(&generation).is_ok() => {
+                Ok(Some((card, generation)))
+            }
+            Some(_) => Err("角色脚本授权记录损坏，暂停使用本地授权。".into()),
+            None => Ok(None),
+        }
     }
 
     /// 导出角色卡为双写 PNG(在 IEND 前同时写入 `chara` V2 与 `ccv3` V3 两个 tEXt 块)。
@@ -186,6 +231,7 @@ impl CharacterService {
         let avatar_bytes = record
             .avatar_path
             .as_deref()
+            .and_then(|p| resolve_existing_file(&self.data_dir, "avatars", p))
             .and_then(|p| std::fs::read(p).ok());
         let file_stem = safe_file_name(if record.chara_name.is_empty() {
             &record.name
@@ -391,6 +437,7 @@ impl CharacterService {
             description,
             file_path: file_path.to_string_lossy().to_string(),
             avatar_path,
+            tags: character_derived::extract_card_tags(&parsed.data),
             data_raw: Some(parsed.data),
             first_mes,
             alternate_greetings,
@@ -452,9 +499,9 @@ impl CharacterService {
             .map_err(|e| format!("写角色文件失败: {e}"))?;
 
         let avatar_path = source_avatar_path
-            .filter(|p| !p.trim().is_empty() && std::path::Path::new(p).is_file())
+            .and_then(|p| resolve_existing_file(&self.data_dir, "avatars", p))
             .and_then(|src| {
-                let ext = std::path::Path::new(src)
+                let ext = src
                     .extension()
                     .and_then(|e| e.to_str())
                     .filter(|e| !e.is_empty())
@@ -491,6 +538,7 @@ impl CharacterService {
             description,
             file_path: file_path.to_string_lossy().to_string(),
             avatar_path,
+            tags: character_derived::extract_card_tags(card_json),
             data_raw: Some(card_json.clone()),
             first_mes,
             alternate_greetings: None,
@@ -793,39 +841,34 @@ impl CharacterService {
     }
 }
 
-fn resolve_existing_file(data_dir: &Path, subdir: &str, stored_path: &str) -> Option<PathBuf> {
-    if stored_path.trim().is_empty() {
+/// 数据库可能来自仍可写的旧库。只解析当前库直属的普通文件，绝不回访旧绝对路径。
+pub(crate) fn resolve_existing_file(
+    data_dir: &Path,
+    subdir: &str,
+    stored_path: &str,
+) -> Option<PathBuf> {
+    let folder = data_dir.join(subdir);
+    if !folder.symlink_metadata().ok()?.is_dir() {
         return None;
-    }
-    let direct = Path::new(stored_path);
-    if direct.is_file() {
-        return Some(direct.to_path_buf());
     }
     let name = stored_path
         .rsplit(['/', '\\'])
         .next()
         .filter(|n| !n.is_empty() && *n != "." && *n != "..")?;
-    let relocated = data_dir.join(subdir).join(name);
-    relocated.is_file().then_some(relocated)
+    if name.contains([':', '\0']) {
+        return None;
+    }
+    let relocated = folder.join(name);
+    relocated
+        .symlink_metadata()
+        .ok()?
+        .is_file()
+        .then_some(relocated)
 }
 
-/// 删除角色卡关联文件:优先尝试库中记录路径;不存在时提取跨平台 basename 回退到
-/// `data_dir/<subdir>/<basename>`,兼容便携目录整体迁移或跨系统分隔符差异。
 fn remove_stored_or_relocated(data_dir: &Path, subdir: &str, stored_path: &str) {
-    if stored_path.trim().is_empty() {
-        return;
-    }
-    let direct = Path::new(stored_path);
-    if direct.is_file() && std::fs::remove_file(direct).is_ok() {
-        return;
-    }
-    if let Some(name) = stored_path
-        .rsplit(['/', '\\'])
-        .next()
-        .filter(|n| !n.is_empty() && *n != "." && *n != "..")
-    {
-        let relocated = data_dir.join(subdir).join(name);
-        let _ = std::fs::remove_file(relocated);
+    if let Some(local) = resolve_existing_file(data_dir, subdir, stored_path) {
+        let _ = std::fs::remove_file(local);
     }
 }
 
@@ -853,63 +896,5 @@ fn strip_ext(name: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::models::db::Db;
-    use crate::utils::test_support::TempDataDir;
-
-    #[test]
-    fn delete_cleans_up_files_after_data_dir_relocation() {
-        let dir = TempDataDir::new("char-relocated-del");
-        let db = Arc::new(Db::open(&dir.join("kedai.db"), &dir).unwrap());
-        let svc = CharacterService::new(db.clone(), dir.path().to_path_buf());
-        let card_file = dir.join("characters").join("c1.json");
-        let avatar_file = dir.join("avatars").join("c1.png");
-        std::fs::write(&card_file, r#"{"name":"阿绫"}"#).unwrap();
-        std::fs::write(&avatar_file, b"png").unwrap();
-
-        db.write()
-            .execute(
-                "INSERT INTO characters (id, name, chara_name, description, file_path, avatar_path, data_raw, created_at) \
-                 VALUES ('c1', 'aling', '阿绫', '', 'Z:\\old\\data\\characters\\c1.json', '/old/data/avatars/c1.png', '{}', '2026-12-04')",
-                [],
-            )
-            .unwrap();
-
-        assert!(svc.delete("c1"));
-        assert!(!card_file.exists(), "搬移后的角色卡文件应按 basename 清理");
-        assert!(!avatar_file.exists(), "搬移后的头像文件应按 basename 清理");
-    }
-
-    #[test]
-    fn update_with_tags_and_duplicate_preserve_card_and_avatar() {
-        let dir = TempDataDir::new("char-tags-dup");
-        let db = Arc::new(Db::open(&dir.join("kedai.db"), &dir).unwrap());
-        let svc = CharacterService::new(db.clone(), dir.path().to_path_buf());
-        let av_file = dir.join("avatars").join("c1.png");
-        std::fs::write(&av_file, b"fake-png").unwrap();
-
-        db.write()
-            .execute(
-                "INSERT INTO characters (id, name, chara_name, description, file_path, avatar_path, data_raw, created_at) \
-                 VALUES ('c1', 'siren', '塞壬', '海之歌者', 'c1.json', ?1, '{\"name\":\"塞壬\",\"description\":\"海之歌者\",\"data\":{\"name\":\"塞壬\"}}', '2026-12-04')",
-                params![av_file.to_string_lossy()],
-            )
-            .unwrap();
-
-        let tags = vec!["奇幻".into(), "  深海  ".into(), "奇幻".into(), "".into()];
-        let updated = svc
-            .update_with_tags("c1", None, None, None, None, Some(&tags))
-            .unwrap();
-        let raw = updated.data_raw.unwrap();
-        assert_eq!(raw["tags"], serde_json::json!(["奇幻", "深海"]));
-        assert_eq!(raw["data"]["tags"], serde_json::json!(["奇幻", "深海"]));
-
-        let copied = svc.duplicate("c1").unwrap().unwrap();
-        assert_ne!(copied.id, "c1");
-        assert_eq!(copied.chara_name, "塞壬（副本）");
-        assert_eq!(copied.description, "海之歌者");
-        let copied_av = copied.avatar_path.expect("副本应继承头像文件");
-        assert!(Path::new(&copied_av).is_file());
-    }
-}
+#[path = "character_service_tests.rs"]
+mod tests;

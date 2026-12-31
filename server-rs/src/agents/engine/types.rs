@@ -29,12 +29,10 @@ pub struct AgentRunRequest {
     pub session_id: String,
     pub character_id: String,
     pub user_input: String,
-    pub mode: String, // fast | deep | agent | custom
+    pub mode: String, // fast | deep | agent
     pub params: GenerationParams,
     /// 上下文窗口上限(token):历史超出后按时间裁剪(最旧优先丢弃)
     pub max_context_tokens: Option<u32>,
-    /// 自定义流程步骤快照(custom 模式;路由层已校验并过滤启用步骤)
-    pub flow: Option<Vec<PlanStep>>,
     /// 重生成锚点(阶段六 6f):非 None 时收尾原地更新该 assistant 消息行
     /// (旧内容并入 extra.swipes 版本数组),而不是新增一条消息。
     pub regenerate_assistant_id: Option<i64>,
@@ -68,6 +66,9 @@ where
 /// 前端零密钥发包钩子桥返回的出站覆写载荷（白名单字段，Rust 后端二次校验上限与角色）。
 #[derive(Debug, Clone, Default, serde::Deserialize)]
 pub struct OutboundOverride {
+    /// 只读预构建时的历史和摘要版本，独立于脚本改写的消息。
+    #[serde(default)]
+    pub source_revision: String,
     pub messages: Vec<OutboundOverrideMessage>,
     #[serde(default)]
     pub temperature: Option<f64>,
@@ -228,10 +229,6 @@ impl OutboundOverride {
             self.apply_params(params);
             exec_overrides.skip_builtin_route_guard = self.skip_builtin_route_guard;
             exec_overrides.force_omit_stream_options = self.omit_stream_options;
-            let head: String = msgs
-                .first()
-                .map(|m| m.content.chars().take(80).collect())
-                .unwrap_or_default();
             tracing::info!(
                 session_id = %session_id,
                 msg_count = msgs.len(),
@@ -241,7 +238,6 @@ impl OutboundOverride {
                 top_p = ?params.top_p,
                 max_tokens = ?params.max_tokens,
                 reasoning_effort = ?params.reasoning_effort,
-                first_msg_head = %head,
                 "outbound_override applied"
             );
         }
@@ -322,6 +318,39 @@ impl From<String> for EngineError {
     }
 }
 
+impl std::fmt::Display for EngineError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.message())
+    }
+}
+
+/// run_body 内共享可变状态的聚合(供阶段拆分函数按字段借用,避免长参数列表)。
+/// 各字段均为 &mut,调用方在同一函数内可对结构体的不同字段做 disjoint borrow
+/// (如构建消息时同时可变借用 session_vars 与 assistant_vars)。
+pub(super) struct RunContext<'a> {
+    pub(super) assistant_vars: &'a mut AssistantVars,
+    pub(super) session_vars: &'a mut HashMap<String, String>,
+    /// 7 作用域变量(计划二):渲染/宏展开的作用域读写目标;收尾统一落库。
+    /// Arc<Mutex> 共享:阶段三 3b 脚本执行(EvalBridge)经 clone 共享同一容器,
+    /// 脚本对 global/character/script 等作用域的写回随收尾 take_others 一并落库。
+    pub(super) scopes: Arc<Mutex<crate::parsing::scopes::ScopeVars>>,
+    pub(super) llm_messages: &'a mut Vec<LlmMessage>,
+    pub(super) total_usage: &'a mut TokenUsage,
+    /// 最后一步生成的 finish_reason(可观测性问题①,2026-09-15):步骤循环每轮
+    /// 用 `result.finish_reason` 覆盖(与 content 的覆盖语义一致),收尾据此判定
+    /// 聊天回复是否被 max_tokens 截断,并透出到 SseEvent::Finish / 落库 extra。
+    pub(super) last_finish_reason: Option<String>,
+    /// 本轮是否因 token 预算上限而停止工具循环(HB-1):步骤循环逐轮覆盖,
+    /// 收尾据此在落库消息 extra 里写 budget_exceeded(刷新后仍能看出停止原因)。
+    pub(super) budget_stopped: bool,
+    /// 本轮正文步累积的思考过程文本(Phase 2 · P2-2):收尾写入消息 extra.thinking 与 swipe 快照。
+    pub(super) last_thinking: String,
+    /// 延迟到 Finish 后执行的后台归档作业(Phase 2 · P1-3):避免 archive 步卡住玩家阅读与输入。
+    pub(super) deferred_archive: Option<super::DeferredArchive>,
+    /// 本轮主聊天生成的路由体检报告(只读观测;收尾写入 message.extra.route_health)
+    pub(super) last_route_health: Option<super::route_health::RouteHealthReport>,
+}
+
 #[cfg(test)]
 mod outbound_override_tests {
     use super::*;
@@ -330,6 +359,7 @@ mod outbound_override_tests {
     #[test]
     fn outbound_override_converts_text_and_inline_images_and_blocks_http_ssrf() {
         let ok_ov = OutboundOverride {
+            source_revision: String::new(),
             messages: vec![
                 OutboundOverrideMessage {
                     role: "system".into(),
@@ -410,10 +440,7 @@ mod outbound_override_tests {
             tool_choice: crate::models::types::ToolChoice::Auto,
             connection_id: None,
             parallel_tool_calls: None,
-            step_budget: None,
-            semantic_guard: None,
             response_format: None,
-            focused_action: false,
             reasoning_effort: Some("high".to_string()),
         };
         omitted.apply_params(&mut params);
@@ -423,37 +450,4 @@ mod outbound_override_tests {
         cleared.apply_params(&mut params);
         assert_eq!(params.reasoning_effort, None);
     }
-}
-
-impl std::fmt::Display for EngineError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.message())
-    }
-}
-
-/// run_body 内共享可变状态的聚合(供阶段拆分函数按字段借用,避免长参数列表)。
-/// 各字段均为 &mut,调用方在同一函数内可对结构体的不同字段做 disjoint borrow
-/// (如构建消息时同时可变借用 session_vars 与 assistant_vars)。
-pub(super) struct RunContext<'a> {
-    pub(super) assistant_vars: &'a mut AssistantVars,
-    pub(super) session_vars: &'a mut HashMap<String, String>,
-    /// 7 作用域变量(计划二):渲染/宏展开的作用域读写目标;收尾统一落库。
-    /// Arc<Mutex> 共享:阶段三 3b 脚本执行(EvalBridge)经 clone 共享同一容器,
-    /// 脚本对 global/character/script 等作用域的写回随收尾 take_others 一并落库。
-    pub(super) scopes: Arc<Mutex<crate::parsing::scopes::ScopeVars>>,
-    pub(super) llm_messages: &'a mut Vec<LlmMessage>,
-    pub(super) total_usage: &'a mut TokenUsage,
-    /// 最后一步生成的 finish_reason(可观测性问题①,2026-09-15):步骤循环每轮
-    /// 用 `result.finish_reason` 覆盖(与 content 的覆盖语义一致),收尾据此判定
-    /// 聊天回复是否被 max_tokens 截断,并透出到 SseEvent::Finish / 落库 extra。
-    pub(super) last_finish_reason: Option<String>,
-    /// 本轮是否因 token 预算上限而停止工具循环(HB-1):步骤循环逐轮覆盖,
-    /// 收尾据此在落库消息 extra 里写 budget_exceeded(刷新后仍能看出停止原因)。
-    pub(super) budget_stopped: bool,
-    /// 本轮正文步累积的思考过程文本(Phase 2 · P2-2):收尾写入消息 extra.thinking 与 swipe 快照。
-    pub(super) last_thinking: String,
-    /// 延迟到 Finish 后执行的后台归档作业(Phase 2 · P1-3):避免 archive 步卡住玩家阅读与输入。
-    pub(super) deferred_archive: Option<super::DeferredArchive>,
-    /// 本轮主聊天生成的路由体检报告(只读观测;收尾写入 message.extra.route_health)
-    pub(super) last_route_health: Option<super::route_health::RouteHealthReport>,
 }

@@ -1,30 +1,14 @@
-﻿# Kedai 一键构建脚本(默认双端同步)
-# 1) 构建前端 web/dist(Vue 3 + Vite)
-# 2) 编译 Rust 后端(内嵌 web/dist 的单二进制 mori-server.exe)→ dist\
-# 3) 默认继续构建便携版 dist\Kedai-portable\Kedai.exe:两版各自把编译那一刻的
-#    web/dist 冻结进二进制,分开构建必然漂移,因此双端同步产出是默认行为而非选项。
-#
-# 用法:
-#   .\build.ps1               # 前端 + Rust release + 便携版(双端同步;发布/交付/日常构建用这条)
-#   .\build.ps1 -Fast         # 快速日常构建(跳过 LTO 全局内联,秒级链接,构建立省近 5 分钟;日常迭代首选)
-#   .\build.ps1 -TestOnly     # 仅测试版(快速迭代);结尾会警告便携版未同步
-#   .\build.ps1 -Dev          # 前端 + Rust debug(供 cargo run 开发调试;保留编译缓存,仅按需清 mori-server 指纹)
-#   .\build.ps1 -NoWeb        # 复用现有 web/dist,仅重编 Rust(双端)
-#   .\build.ps1 -Tauri        # 双端同步之外再追加 NSIS 安装包(需 tauri CLI)
-#   .\build.ps1 -WithPortable # 兼容旧用法;双端同步已是默认,此开关为无操作
-#   .\build.ps1 -Clean        # 构建成功后额外清掉 target 回收磁盘(默认保留,下次增量)
-#   .\build.ps1 -Parallel     # 后端与便携版两条 release 链接并行(需 >=8 GB 空闲内存,见 -ParallelMinFreeGB)
-#
-# 前端新鲜度:web/dist 在编译期经 include_dir! 嵌入 mori-server(见 server-rs/src/api/mod.rs),
-# 由 server-rs/build.rs 声明 rerun-if-changed 保证 cargo 感知;脚本另做 mtime 检测兜底。
-# 末尾保留 target 以复用增量(2026-10-26 起):此前每次构建后整删 target,导致
-# 「314 个 crate 全量冷编」,实测一次 12m33s。改默认保留后,未改动的 crate 直接复用,
-# 只有自身 crate + 链接重做。**新鲜度不依赖删 target**:web/dist 嵌入由 build.rs 的
-# rerun-if-changed 保证;需要回收磁盘时显式加 -Clean。
-#
-# 构建指纹:每个 dist 产物写出 <exe>.build.json(version/build_time/dist_hash,
-# 见 tools/Write-BuildStamp.ps1),供 start.ps1 与 launcher 启动前比对两版是否同步;
-# server-rs/build.rs 另把 KEDAI_DIST_HASH/KEDAI_BUILD_TIME 编进二进制,经 /api/health 暴露。
+﻿# 森屿酒馆 Windows 与 Android 构建
+#   .\build.ps1                    构建当前版本 Windows 便携版和图形启动器
+#   .\build.ps1 -Server            一并构建独立服务，验证两者使用同一批前端文件
+#   .\build.ps1 -TestOnly          仅构建独立服务
+#   .\build.ps1 -Dev               调试服务
+#   .\build.ps1 -NoWeb             仅复用源码与产物均通过指纹核对的前端
+#   .\build.ps1 -Android           仅构建 Android 包
+#   .\build.ps1 -All               Windows 便携版与 Android
+#   .\build.ps1 -Tauri             附加 NSIS 安装包
+#   .\build.ps1 -Server -Parallel  并行发起两项构建
+#   .\build.ps1 -Clean             构建后清理目标缓存
 
 param(
     [switch]$Dev,
@@ -69,71 +53,26 @@ $ErrorActionPreference = "Stop"
 # 触发重编。实测:门禁稳态多花 51.1s(首次建第二套缓存时 95.3s)。
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $Root "tools\Write-BuildStamp.ps1")
+. (Join-Path $Root "launcher/src/Portable.ps1")
+$layout = Get-MoriPortableLayout -Root $Root
 
-# 版本一致性断言:全仓自身版本号必须一致,任一漏改即构建失败。
-# 覆盖 8 处声明(package.json / web/package.json / package-lock.json /
-# server-rs|src-tauri|launcher 的 Cargo.toml / tauri.conf.json /
-# AboutSection.vue 的 FALLBACK_VERSION 兜底常量)。
-# 由 tools/bump-version.ps1 统一维护;此处只读校验,不代改。
+# 与跨平台版本命令共用同一份声明清单，构建时只读核对。
 function Assert-VersionConsistency {
-    $declared = [ordered]@{}
-    # 统一口径:取文件第一处 "version" 字段(与 tools/bump-version.ps1 同语义)。
-    # 不用 ConvertFrom-Json:PS 5.1 解析 package-lock.json 会因依赖键名报错。
-    function Get-JsonVersion([string]$rel) {
-        $p = Join-Path $Root $rel
-        if (-not (Test-Path $p)) { return "(缺失)" }
-        $m = [regex]::Match([System.IO.File]::ReadAllText($p), '"version"\s*:\s*"([^"]*)"')
-        if ($m.Success) { return $m.Groups[1].Value }
-        return "(解析失败)"
-    }
-    function Get-TomlVersion([string]$rel) {
-        $p = Join-Path $Root $rel
-        if (-not (Test-Path $p)) { return "(缺失)" }
-        $m = [regex]::Match([System.IO.File]::ReadAllText($p), '(?m)^version\s*=\s*"([^"]*)"')
-        if ($m.Success) { return $m.Groups[1].Value }
-        return "(解析失败)"
-    }
-    # 前端关于页的兜底版本常量(后端不可达时展示,会编进 web/dist 与 exe):
-    # 与产品版本必须一致,漏改即 FAIL——历史上 0.3.0-A-beta → B-beta 就漏过这一处。
-    function Get-AboutFallbackVersion([string]$rel) {
-        $p = Join-Path $Root $rel
-        if (-not (Test-Path $p)) { return "(缺失)" }
-        $m = [regex]::Match([System.IO.File]::ReadAllText($p), "const FALLBACK_VERSION = '([^']*)'")
-        if ($m.Success) { return $m.Groups[1].Value }
-        return "(解析失败)"
-    }
-    $declared["package.json"] = Get-JsonVersion "package.json"
-    $declared["web/package.json"] = Get-JsonVersion "web\package.json"
-    $declared["package-lock.json"] = Get-JsonVersion "package-lock.json"
-    $declared["server-rs/Cargo.toml"] = Get-TomlVersion "server-rs\Cargo.toml"
-    $declared["src-tauri/Cargo.toml"] = Get-TomlVersion "src-tauri\Cargo.toml"
-    $declared["launcher/Cargo.toml"] = Get-TomlVersion "launcher\Cargo.toml"
-    $declared["src-tauri/tauri.conf.json"] = Get-JsonVersion "src-tauri\tauri.conf.json"
-    $declared["UpdatesSection.vue(FALLBACK_VERSION)"] = Get-AboutFallbackVersion "web\src\components\settings\UpdatesSection.vue"
-
-    $distinct = @($declared.Values | Select-Object -Unique)
-    if ($distinct.Count -gt 1) {
-        Write-Host "[FAIL] 版本号不一致,构建中止。请跑 npm run version:bump -- <x.y.z> 统一:" -ForegroundColor Red
-        foreach ($k in $declared.Keys) {
-            Write-Host ("       {0,-30} {1}" -f $k, $declared[$k]) -ForegroundColor Red
-        }
-        throw "版本号不一致(详见上列)"
-    }
-    Write-Host "版本一致性校验通过:$($distinct[0])(8 处声明)" -ForegroundColor DarkGray
+    & node (Join-Path $Root "tools\mori-version.mjs") --check
+    if ($LASTEXITCODE -ne 0) { throw "产品版本或应用标识不一致，构建中止。" }
 }
-
 
 if ($Dev -and $WithPortable) {
     throw "-Dev 与 -WithPortable 不能同时使用:便携版构建会清理 -Dev 需要保留的编译缓存"
 }
 if ($TestOnly -and $WithPortable) {
-    throw "-TestOnly 与 -WithPortable 语义相反:双端同步已是默认行为,请去掉 -WithPortable"
+    throw "-TestOnly 与 -WithPortable 语义相反:便携版是默认构建目标,请去掉 -WithPortable"
 }
 if ($TestOnly -and $Dev) {
     throw "-TestOnly 与 -Dev 语义重叠:-Dev 本就只构建测试版,请去掉 -TestOnly"
 }
 
-# 2026-12-04 架构重构:默认只打 Windows 便携版(Kedai.exe),不再重复编独立 mori-server.exe;
+# 2026-12-04 架构重构:默认只打 Windows 便携版(MoriTavern.exe),不再重复编独立 mori-server.exe;
 # 需要独立 Web 服务端加 -Server/-TestOnly;需要 Android APK 加 -Android;双端同打加 -All。
 $BuildServer = $Dev -or $TestOnly -or $Server
 $BuildAndroid = $Android -or $All
@@ -205,7 +144,7 @@ if (-not $SkipChecks) {
 
 Assert-VersionConsistency
 
-Write-Host "========== Kedai Build ==========" -ForegroundColor Cyan
+Write-Host "========== MoriTavern Build ==========" -ForegroundColor Cyan
 
 # 0) 编译档位解析(2026-11-03 起由 profile 承载,不再用 RUSTFLAGS)
 #      日常 → --profile release  (lto=false)          → target\release\
@@ -230,54 +169,23 @@ if ($Fast -and -not $Dev -and -not $Dist) {
 if ($Dist) {
     Write-Host "[发布档] --profile dist(thin LTO + codegen-units=1,产物在 target\dist)" -ForegroundColor Cyan
 }
-# 透传给 tools\build-portable.ps1 的档位参数(空数组 = 日常 release 档)
-$distArg = if ($Dist) { @('-Dist') } else { @() }
 
-# [WEB-HASH 2026-11-03] 前端源码内容哈希:未变则跳过 vite。
-# 解决的问题:vite 每次构建都会清空并重写 web/dist 全部 88 个文件 ⇒ mtime 全变 ⇒
-# server-rs/build.rs 的 rerun-if-changed=../web/dist 判定「前端变了」⇒ 整个
-# mori-server(12 万行)在两端各重编一次。实测:源码零改动的双端构建仍要 197.7s,
-# 其中约 190s 是这两次纯属无辜的重编。
-# 判据用「内容哈希」而非 mtime:vite 输出是确定性的,输入未变则产物逐字节相同,
-# 跳过是安全的;hash 文件缺失(首次)或 dist 缺失时一律照常构建。
-function Get-WebSourceHash {
-    param([Parameter(Mandatory = $true)][string]$RootPath)
-
-    $files = @()
-    foreach ($sub in @("web\src", "web\public")) {
-        $dir = Join-Path $RootPath $sub
-        if (Test-Path $dir) {
-            $files += Get-ChildItem -Path $dir -Recurse -File -ErrorAction SilentlyContinue
-        }
-    }
-    foreach ($rel in @("web\index.html", "web\vite.config.ts", "web\tsconfig.json", "web\package.json", "package-lock.json")) {
-        $p = Join-Path $RootPath $rel
-        if (Test-Path $p) { $files += Get-Item -Path $p }
-    }
-    $sb = New-Object System.Text.StringBuilder
-    foreach ($f in ($files | Sort-Object FullName)) {
-        $rel = $f.FullName.Substring($RootPath.Length).Replace("\", "/")
-        $h = (Get-FileHash -Algorithm SHA256 -Path $f.FullName).Hash
-        [void]$sb.Append($rel).Append(":").Append($h).Append("`n")
-    }
-    $sha = [System.Security.Cryptography.SHA256]::Create()
-    try {
-        $bytes = [System.Text.Encoding]::UTF8.GetBytes($sb.ToString())
-        return ([BitConverter]::ToString($sha.ComputeHash($bytes))).Replace("-", "").ToLowerInvariant()
-    } finally {
-        $sha.Dispose()
-    }
-}
-
-# 1) 前端构建
-if (-not $NoWeb) {
-    Write-Host "[1/3] 构建前端 (web/dist) ..." -ForegroundColor Green
-    $webHashFile = "$Root\web\.build-src-hash"
-    $webHash = Get-WebSourceHash -RootPath $Root
-    $prevHash = if (Test-Path $webHashFile) { (Get-Content $webHashFile -Raw).Trim() } else { "" }
-    if ($prevHash -eq $webHash -and (Test-Path "$Root\web\dist\index.html")) {
-        Write-Host "[跳过] 前端源码未变($($webHash.Substring(0, 12))),复用现有 web/dist;后端不会因此重编" -ForegroundColor DarkGray
-    } else {
+# 前端和二进制独立校验。复用前必须同时核对源码与实际输出。
+$webHashFile = Join-Path $Root 'web/.build-src-hash'
+$webDistFile = Join-Path $Root 'web/.build-dist-hash'
+$webHash = Get-WebSourceHash -RootPath $Root
+$webIndex = Join-Path $Root 'web/dist/index.html'
+$reusable = (Test-Path -LiteralPath $webHashFile -PathType Leaf) -and
+    (Test-Path -LiteralPath $webDistFile -PathType Leaf) -and
+    (Test-Path -LiteralPath $webIndex -PathType Leaf) -and
+    [IO.File]::ReadAllText($webHashFile).Trim() -ceq $webHash -and
+    [IO.File]::ReadAllText($webDistFile).Trim() -ceq (Get-KedaiDistHash -Root $Root)
+if ($reusable) {
+    Write-Host "[1/3] 前端源码和资源校验通过，复用 web/dist" -ForegroundColor DarkGray
+} elseif ($NoWeb) {
+    throw "现有前端与源码或产物记录不一致，请去掉 -NoWeb 重新构建。"
+} else {
+    Write-Host "[1/3] 构建前端 ..." -ForegroundColor Green
     Push-Location $Root
     try {
         if (-not (Test-Path "$Root\package-lock.json")) {
@@ -302,34 +210,20 @@ if (-not $NoWeb) {
     if (-not (Test-Path "$Root\web\dist\index.html")) {
         throw "前端构建失败:未生成 web/dist/index.html"
     }
-    Set-Content -Path $webHashFile -Value $webHash -Encoding ASCII
-    Write-Host "[OK] 前端构建完成(源码哈希 $($webHash.Substring(0, 12)))" -ForegroundColor Green
-    }
-}
 
-# 2) 前端新鲜度检测(兜底):mori-server 用 include_dir! 在编译期嵌入 web/dist,
-#    build.rs 已声明 rerun-if-changed 让 cargo 自动感知;此处再加 mtime 检测,
-#    防止旧 exe 残留导致增量编译复用旧前端。仅当 exe 已存在且比 dist 旧时,
-#    清掉 mori-server 的编译指纹强制重编(不会触发 500 个 crate 全量重编)。
-if (-not $NoWeb) {
-    $distIndex = "$Root\web\dist\index.html"
-    $exeCheck = "$ProfileDir\mori-server.exe"
-    if ((Test-Path $distIndex) -and (Test-Path $exeCheck)) {
-        $distTime = (Get-Item $distIndex).LastWriteTime
-        $exeTime = (Get-Item $exeCheck).LastWriteTime
-            # [CLEAN-REMOVED] 2026-10-31:删掉 cargo clean -p mori-server。
-            # 原因:① 它会连根删掉 release/incremental 缓存,使 [profile.release].incremental=true 失效;
-            #       ② server-rs/build.rs 的 rerun-if-changed=../web/dist 已能精确感知前端变化
-            #          (实测:改 web/dist 内容即触发重编),无需靠 clean 强制。
-            Write-Host "[信息] 前端更新由 build.rs 的 rerun-if-changed 自动触发重编(不再 cargo clean)" -ForegroundColor DarkGray
+    if ($webHash -cne (Get-WebSourceHash -RootPath $Root)) {
+        throw "编译期间前端源码发生变化，请重新构建。"
     }
+    Set-Content -LiteralPath $webHashFile -Value $webHash -Encoding ASCII
+    Set-Content -LiteralPath $webDistFile -Value (Get-KedaiDistHash -Root $Root) -Encoding ASCII
 }
+$frontendHash = [IO.File]::ReadAllText($webDistFile).Trim()
 
 # 3) Rust 编译
 # -Parallel:先把便携版(src-tauri,单独 target)丢到后台,再在前台编 server-rs,
 # 两条 release 链接错峰重叠。失败信息从日志文件读回。
 $parallelProc = $null
-$parallelLog = Join-Path $env:TEMP "mori-portable-parallel.log"
+$parallelLog = Join-Path ([IO.Path]::GetTempPath()) ("mori-portable-$PID.log")
 if ($Parallel) {
     $freeGB = [math]::Round((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB, 2)
     if ($freeGB -lt $ParallelMinFreeGB) {
@@ -339,10 +233,12 @@ if ($Parallel) {
         throw $parallelMsg
     }
     Write-Host "[并行] 便携版转入后台(空闲 $freeGB GB >= $ParallelMinFreeGB GB),前台先编后端 ..." -ForegroundColor Cyan
-    $portableArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $Root 'tools\build-portable.ps1'), '-NoWeb')
+    # Start-Process 会串联参数，必须在脚本路径两侧保留实际引号。
+    $portableScript = Join-Path $Root 'tools\build-portable.ps1'
+    $portableArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $portableScript + '"'), '-NoWeb')
     if (-not $Clean) { $portableArgs += '-KeepTarget' }
     if ($Dist) { $portableArgs += '-Dist' }
-    $parallelProc = Start-Process -FilePath (Get-Command powershell).Source -ArgumentList $portableArgs -PassThru -WindowStyle Hidden -RedirectStandardOutput $parallelLog
+    $parallelProc = Start-Process -FilePath (Get-Command powershell).Source -ArgumentList ($portableArgs -join ' ') -PassThru -WindowStyle Hidden -RedirectStandardOutput $parallelLog
     Write-Host "[并行] 便携版日志:$parallelLog" -ForegroundColor DarkGray
 }
 
@@ -426,7 +322,8 @@ if (-not $Dev -and $BuildServer) {
         }
         Write-Host "[保留] 已复制 $(Split-Path $exe -Leaf) 到 dist\" -ForegroundColor Green
         # 构建指纹 sidecar:start.ps1 / launcher 据此比对两版是否同步
-        $stampPath = Write-KedaiBuildStamp -Root $Root -ExePath $dest
+        $stampPath = New-MoriBuildStamp -Root $Root -ExePath $dest -ExpectedDistHash $frontendHash
+        Assert-MoriArtifact -Root $Root -ExePath $dest -CheckSources
         Write-Host "[指纹] 已写出 $(Split-Path $stampPath -Leaf)" -ForegroundColor Green
     }
     # 清理产物释放磁盘(仅在 -Clean 时;默认保留缓存以便下次增量)。
@@ -476,7 +373,7 @@ if ($Tauri -and -not $BuildPortable -and (Test-Path "$Root\src-tauri\target")) {
 }
 
 # 4) 便携版构建(默认行为):复用刚产出的 web/dist 与 src-tauri\target 编译缓存,
-#    由 build-portable.ps1 组装 dist\Kedai-portable、写 sidecar 并统一清理 src-tauri\target。
+#    由 build-portable.ps1 组装 带版本号的便携目录、写 sidecar 并统一清理 src-tauri\target。
 #    被调脚本失败会以终止错误传播,此处无需再判退出码。
 if ($BuildPortable) {
     if ($parallelProc) {
@@ -488,7 +385,7 @@ if ($BuildPortable) {
         }
         Get-Content $parallelLog -Tail 6 | ForEach-Object { Write-Host $_ -ForegroundColor DarkGray }
     } else {
-        Write-Host "[3/3] 构建便携版 dist\MoriTavern-portable\MoriTavern.exe(与测试版同一份前端) ..." -ForegroundColor Green
+        Write-Host "[3/3] 构建便携版 $($layout.Exe)(与测试版同一份前端) ..." -ForegroundColor Green
         # 默认 -KeepTarget:便携版脚本收尾不再整删 target,下次构建走增量(-Clean 时才清)。
         # 使用哈希表 splatting 传入命名开关，避免数组 @distArg 被错误绑定到位置参数 $OutputDir（导致生成 .\- 怪目录）
         $portableParams = @{
@@ -500,12 +397,11 @@ if ($BuildPortable) {
     }
 }
 
-# 5) 图形启动器与快捷方式(幂等):项目根 Kedai.exe 是双击正式入口(过期询问重建/
-#    端口探测/数据迁移/进程存活确认,见 launcher/src/main.rs)。Kedai.lnk 必须指向它,
-#    而不是 dist 里的裸便携版 exe——后者双击没有任何新鲜度校验,是版本漂移的入口。
-if (-not $Dev) {
-    $launcherExe = Join-Path $Root "Kedai.exe"
-    $launcherBuilt = Join-Path $Root "launcher\target\release\Kedai.exe"
+# 图形启动器也使用同一版本和指纹判断。
+if ($BuildPortable) {
+    Assert-MoriArtifact -Root $Root -ExePath $layout.Exe -CheckSources
+    $launcherExe = Join-Path $Root "MoriTavernLauncher.exe"
+    $launcherBuilt = Join-Path $Root "launcher\target\release\MoriTavernLauncher.exe"
 
     $launcherSrcNewer = $true
     if (Test-Path $launcherBuilt) {
@@ -520,7 +416,7 @@ if (-not $Dev) {
         Push-Location $Root
         try {
             $ErrorActionPreference = "Continue"
-            & $env:ComSpec /d /c "cargo build --release --manifest-path `"$Root\launcher\Cargo.toml`" 2>&1"
+            & $env:ComSpec /d /c "cargo build --release --locked --target-dir `"$Root\launcher\target`" --manifest-path `"$Root\launcher\Cargo.toml`" 2>&1"
             $code = $LASTEXITCODE
             if ($code -ne 0) { throw "launcher 编译失败(exit=$code)" }
         } finally {
@@ -529,17 +425,17 @@ if (-not $Dev) {
         }
     }
     if ((Test-Path $launcherBuilt) -and ((-not (Test-Path $launcherExe)) -or
-        ((Get-Item $launcherBuilt).LastWriteTime -gt (Get-Item $launcherExe).LastWriteTime))) {
+        (Get-MoriFileHash -Path $launcherBuilt) -cne (Get-MoriFileHash -Path $launcherExe))) {
         try {
             Copy-Item $launcherBuilt $launcherExe -Force -ErrorAction Stop
-            Write-Host "[附加] 已更新项目根 Kedai.exe(图形启动器)" -ForegroundColor Green
+            Write-Host "[附加] 已更新项目根 MoriTavernLauncher.exe(图形启动器)" -ForegroundColor Green
         } catch [System.IO.IOException] {
-            Write-Host "[警告] 项目根 Kedai.exe 正在运行,本次未能更新启动器;关闭后重跑构建即可" -ForegroundColor Yellow
+            Write-Host "[警告] 项目根 MoriTavernLauncher.exe 正在运行,本次未能更新启动器;关闭后重跑构建即可" -ForegroundColor Yellow
         }
     }
 
     # 快捷方式:仅修正目标与工作目录,图标等其余字段保持不动;lnk 缺失时顺手创建
-    $lnkPath = Join-Path $Root "Kedai.lnk"
+    $lnkPath = Join-Path $Root "MoriTavern.lnk"
     try {
         $wshell = New-Object -ComObject WScript.Shell
         $sc = $wshell.CreateShortcut($lnkPath)
@@ -547,14 +443,14 @@ if (-not $Dev) {
             $sc.TargetPath = $launcherExe
             $sc.WorkingDirectory = $Root
             if ([string]::IsNullOrEmpty($sc.IconLocation)) {
-                $portableForIcon = Join-Path $Root "dist\MoriTavern-portable\MoriTavern.exe"
+                $portableForIcon = $layout.Exe
                 if (Test-Path $portableForIcon) { $sc.IconLocation = "$portableForIcon,0" }
             }
             $sc.Save()
-            Write-Host "[附加] Kedai.lnk 已指向图形启动器(双击自带过期检测)" -ForegroundColor Green
+            Write-Host "[附加] MoriTavern.lnk 已指向图形启动器(双击自带过期检测)" -ForegroundColor Green
         }
     } catch {
-        Write-Host "[警告] 更新 Kedai.lnk 失败: $($_.Exception.Message)" -ForegroundColor Yellow
+        Write-Host "[警告] 更新 MoriTavern.lnk 失败: $($_.Exception.Message)" -ForegroundColor Yellow
     }
 }
 
@@ -622,11 +518,23 @@ if ($BuildAndroid) {
     }
     $apkOutDir = Join-Path $Root "dist\android"
     New-Item -ItemType Directory -Force -Path $apkOutDir | Out-Null
-    $apks = Get-ChildItem (Join-Path $Root "src-tauri\gen\android\app\build\outputs\apk") -Recurse -Filter "*.apk" -ErrorAction SilentlyContinue
-    foreach ($apk in $apks) {
-        Copy-Item $apk.FullName $apkOutDir -Force
-        Write-Host "[OK] Android APK: $(Join-Path $apkOutDir $apk.Name)" -ForegroundColor Green
+    $previousEncoding = [Console]::OutputEncoding
+    try {
+        [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+        $apkSource = @( & node (Join-Path $Root "tools\select-android-apk.mjs") (Join-Path $Root "src-tauri\gen\android\app\build\outputs\apk") )
+        $selectionExitCode = $LASTEXITCODE
+    } finally {
+        [Console]::OutputEncoding = $previousEncoding
     }
+    if ($selectionExitCode -ne 0 -or $apkSource.Count -ne 1 -or [string]::IsNullOrWhiteSpace($apkSource[0])) {
+        throw "当前版本没有唯一的已签名 Android 正式包，未复制文件。"
+    }
+    $apkDestination = Join-Path $apkOutDir ([System.IO.Path]::GetFileName($apkSource[0]))
+    Copy-Item -LiteralPath $apkSource[0] -Destination $apkDestination -Force -ErrorAction Stop
+    if ((Get-FileHash -LiteralPath $apkSource[0] -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $apkDestination -Algorithm SHA256).Hash) {
+        throw "拷贝后的 Android 文件与本次构建不一致。"
+    }
+    Write-Host "[OK] Android APK $apkDestination" -ForegroundColor Green
 }
 
 Write-Host "==================================" -ForegroundColor Cyan
@@ -639,18 +547,18 @@ if ($Tauri) { Write-Host "桌面安装包: $Root\dist\" -ForegroundColor Green }
 if ($BuildAndroid) { Write-Host "Android APK: $Root\dist\android\" -ForegroundColor Green }
 
 if ($BuildPortable) {
-    Write-Host "便携版: $Root\dist\MoriTavern-portable\MoriTavern.exe" -ForegroundColor Green
-    $hPort = Read-KedaiDistHash -ExePath (Join-Path $Root "dist\MoriTavern-portable\MoriTavern.exe")
+    Write-Host "便携版: $($layout.Exe)" -ForegroundColor Green
+    $hPort = Read-KedaiDistHash -ExePath $layout.Exe
     if ($BuildServer) {
         $hTest = Read-KedaiDistHash -ExePath (Join-Path $Root "dist\mori-server.exe")
         if ($hTest -and $hPort -and ($hTest -eq $hPort)) {
             Write-Host "[同步] 独立服务与便携版指纹一致(dist_hash=$($hTest.Substring(0,12))…)" -ForegroundColor Green
         } else {
-            Write-Host "[严重] 两端指纹不一致或缺失(server=$hTest portable=$hPort),请立即重跑 .\build.ps1 -Server" -ForegroundColor Red
+            throw "独立服务与便携版的前端指纹不一致，请重新构建。"
         }
     } elseif ($hPort) {
         Write-Host "[指纹] 便携版 dist_hash=$($hPort.Substring(0,12))…" -ForegroundColor Green
     }
 } elseif ($TestOnly) {
-    Write-Host "[警告] 本次为 -TestOnly 单端构建:便携版 dist\MoriTavern-portable\MoriTavern.exe 未更新。" -ForegroundColor Yellow
+    Write-Host "[警告] 本次为 -TestOnly 单端构建:便携版 $($layout.Exe) 未更新。" -ForegroundColor Yellow
 }

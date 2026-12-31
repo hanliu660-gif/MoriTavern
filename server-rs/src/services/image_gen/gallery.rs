@@ -1,11 +1,12 @@
 // 全会话艺术画廊聚合检索 + 纸质书页式自包含 HTML 图文纪念集导出（从 image_gen/mod.rs 拆出）。
 use serde::Serialize;
 use std::collections::HashSet;
+use std::time::SystemTime;
 
 use crate::services::image_service::ImageService;
 use crate::services::session_service::SessionService;
 
-use super::config::{GeneratedImageItem, ImageGenConfig};
+use super::config::{GeneratedImageItem, GeneratedImageSlot, ImageGenConfig};
 use super::tags::strip_image_tags_for_context;
 
 #[derive(Debug, Clone, Serialize)]
@@ -42,6 +43,39 @@ fn mime_from_ext(name: &str) -> &'static str {
     }
 }
 
+// 与 get_messages(...).rev() 同序。只取图像所需的两列，达到上限后不再
+// 读取较早的记录。SQL 不能直接 LIMIT，单行可能没有图片、含多张或有重复版本。
+fn visit_gallery_slots(
+    sessions: &SessionService,
+    session_id: &str,
+    mut visit: impl FnMut(i64, GeneratedImageSlot) -> bool,
+) -> Result<(), String> {
+    let conn = sessions.db().read()?;
+    let mut query = conn
+        .prepare_cached(
+            "SELECT id, extra FROM messages
+             WHERE session_id = ?1 AND extra NOT IN ('{}', '', 'null')
+             ORDER BY id DESC",
+        )
+        .map_err(|e| e.to_string())?;
+    let mut rows = query.query([session_id]).map_err(|e| e.to_string())?;
+    while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+        let (Ok(id), Ok(rusqlite::types::ValueRef::Text(raw))) = (row.get(0), row.get_ref(1))
+        else {
+            continue;
+        };
+        let Ok(extra) = serde_json::from_slice(raw) else {
+            continue;
+        };
+        for slot in read_slots_from_extra(&extra) {
+            if !visit(id, slot) {
+                return Ok(());
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn list_gallery(
     sessions: &SessionService,
     images: &ImageService,
@@ -67,116 +101,191 @@ pub fn list_gallery(
                 continue;
             }
         }
-        let msgs = sessions.get_messages(&s.id);
-        for m in msgs.into_iter().rev() {
-            let slots = read_slots_from_extra(&m.extra);
-            for slot in slots {
-                // 优先排入当前激活版本，再补入同槽位其余重绘/历史版本（按 id 去重）
-                let mut ordered: Vec<&GeneratedImageItem> = Vec::with_capacity(slot.items.len());
-                if let Some(active) = slot.items.get(slot.active_index) {
-                    ordered.push(active);
+        let result = visit_gallery_slots(sessions, &s.id, |message_id, slot| {
+            // 优先排入当前激活版本，再补入同槽位其余重绘/历史版本（按 id 去重）
+            let mut ordered: Vec<&GeneratedImageItem> = Vec::with_capacity(slot.items.len());
+            if let Some(active) = slot.items.get(slot.active_index) {
+                ordered.push(active);
+            }
+            for (idx, it) in slot.items.iter().enumerate().rev() {
+                if idx != slot.active_index {
+                    ordered.push(it);
                 }
-                for (idx, it) in slot.items.iter().enumerate().rev() {
-                    if idx != slot.active_index {
-                        ordered.push(it);
-                    }
+            }
+            for item in ordered {
+                if !seen_ids.insert(item.id.clone()) {
+                    continue;
                 }
-                for item in ordered {
-                    if !seen_ids.insert(item.id.clone()) {
+                if let Some(rf) = rating_filter {
+                    let actual = item.rating.as_deref().unwrap_or("sfw");
+                    if actual != rf {
                         continue;
                     }
-                    if let Some(rf) = rating_filter {
-                        let actual = item.rating.as_deref().unwrap_or("sfw");
-                        if actual != rf {
-                            continue;
-                        }
-                    }
-                    entries.push(GalleryEntry {
-                        session_id: s.id.clone(),
-                        session_title: s.title.clone(),
-                        character_id: s.character_id.clone(),
-                        character_name: s
-                            .character_name
-                            .clone()
-                            .unwrap_or_else(|| "未知角色".to_string()),
-                        message_id: m.id,
-                        slot_id: slot.slot_id.clone(),
-                        swipe_index: slot.swipe_index,
-                        item: item.clone(),
-                    });
-                    if entries.len() >= cap {
-                        return entries;
-                    }
                 }
-            }
-        }
-    }
-
-    // 「全部作品」视图下补充扫描 outputs/images 目录中的自由生图、同步图与历史归档图，
-    // 避免已落盘/已同步的作品因未绑定当前消息槽而隐身。
-    let is_all_scope = session_id.is_none_or(|v| v.is_empty())
-        && character_id.is_none_or(|v| v.is_empty())
-        && rating_filter.is_none();
-    if is_all_scope && entries.len() < cap {
-        if let Ok(rd) = std::fs::read_dir(images.dir()) {
-            let mut disk_files: Vec<(std::time::SystemTime, String)> = Vec::new();
-            for ent in rd.flatten() {
-                let p = ent.path();
-                if !p.is_file() {
-                    continue;
-                }
-                let Some(name) = p.file_name().and_then(|s| s.to_str()).map(str::to_string) else {
-                    continue;
-                };
-                if !is_gallery_image_file(&name) || seen_ids.contains(&name) {
-                    continue;
-                }
-                let mtime = ent
-                    .metadata()
-                    .and_then(|m| m.modified())
-                    .unwrap_or(std::time::UNIX_EPOCH);
-                disk_files.push((mtime, name));
-            }
-            disk_files.sort_by_key(|b| std::cmp::Reverse(b.0));
-            for (mtime, name) in disk_files {
-                if !seen_ids.insert(name.clone()) {
-                    continue;
-                }
-                let created_at = chrono::DateTime::<chrono::Utc>::from(mtime).to_rfc3339();
                 entries.push(GalleryEntry {
-                    session_id: String::new(),
-                    session_title: "图库归档".to_string(),
-                    character_id: String::new(),
-                    character_name: "本地作品".to_string(),
-                    message_id: 0,
-                    slot_id: String::new(),
-                    swipe_index: 0,
-                    item: GeneratedImageItem {
-                        id: name.clone(),
-                        mime: mime_from_ext(&name).to_string(),
-                        width: 0,
-                        height: 0,
-                        aspect: String::new(),
-                        prompt: String::new(),
-                        negative_prompt: String::new(),
-                        raw_scene: None,
-                        caption: Some("画廊作品".to_string()),
-                        provider: "local".to_string(),
-                        model: String::new(),
-                        seed: 0,
-                        rating: None,
-                        elapsed_ms: 0,
-                        created_at,
-                    },
+                    session_id: s.id.clone(),
+                    session_title: s.title.clone(),
+                    character_id: s.character_id.clone(),
+                    character_name: s
+                        .character_name
+                        .clone()
+                        .unwrap_or_else(|| "未知角色".to_string()),
+                    message_id,
+                    slot_id: slot.slot_id.clone(),
+                    swipe_index: slot.swipe_index,
+                    item: item.clone(),
                 });
                 if entries.len() >= cap {
-                    break;
+                    return false;
                 }
             }
+            true
+        });
+        if let Err(error) = result {
+            tracing::warn!(error, "读取会话画廊失败，保留其余可用作品");
+        }
+        if entries.len() >= cap {
+            break;
         }
     }
 
+    // 自由生图及挂载失败的成品才有独立归档名。不能凭扩展名将附件、头像当作作品。
+    if session_id.is_none_or(str::is_empty)
+        && character_id.is_none_or(str::is_empty)
+        && rating_filter.is_none()
+    {
+        if let Ok(files) = disk_images(images, &seen_ids, false) {
+            let archived = files
+                .into_iter()
+                .take(cap)
+                .map(|file| disk_entry(file, false));
+            entries.extend(archived);
+            entries.sort_by_cached_key(|e| {
+                std::cmp::Reverse(chrono::DateTime::parse_from_rfc3339(&e.item.created_at).ok())
+            });
+            entries.truncate(cap);
+        }
+    }
     entries
+}
+
+fn is_archived(name: &str) -> bool {
+    name.strip_prefix("mori-art-")
+        .and_then(|s| s.split_once('.'))
+        .is_some_and(|(id, _)| id.len() == 36 && uuid::Uuid::parse_str(id).is_ok())
+}
+
+fn disk_images(
+    images: &ImageService,
+    seen: &HashSet<String>,
+    history: bool,
+) -> Result<Vec<(SystemTime, String)>, String> {
+    let files = match std::fs::read_dir(images.dir()) {
+        Ok(files) => files,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(_) => return Err("未能读取图片目录。".into()),
+    };
+    let mut out = Vec::new();
+    for entry in files.flatten() {
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if !is_gallery_image_file(&name)
+            || is_archived(&name) == history
+            || seen.contains(&name)
+            || images.file_path(&name).is_none()
+            || !entry.file_type().is_ok_and(|t| t.is_file())
+        {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else { continue };
+        out.push((meta.modified().unwrap_or(SystemTime::UNIX_EPOCH), name));
+    }
+    out.sort_unstable_by(|a, b| b.cmp(a));
+    Ok(out)
+}
+
+fn disk_entry((mtime, name): (SystemTime, String), history: bool) -> GalleryEntry {
+    GalleryEntry {
+        session_id: String::new(),
+        session_title: if history {
+            "本地历史图片"
+        } else {
+            "图库归档"
+        }
+        .into(),
+        character_id: String::new(),
+        character_name: if history {
+            "本地历史图片"
+        } else {
+            "本地作品"
+        }
+        .into(),
+        message_id: 0,
+        slot_id: String::new(),
+        swipe_index: 0,
+        item: GeneratedImageItem {
+            mime: mime_from_ext(&name).into(),
+            id: name,
+            width: 0,
+            height: 0,
+            aspect: String::new(),
+            prompt: String::new(),
+            negative_prompt: String::new(),
+            raw_scene: None,
+            caption: Some(
+                if history {
+                    "未分类图片"
+                } else {
+                    "画廊作品"
+                }
+                .into(),
+            ),
+            provider: "local".into(),
+            model: String::new(),
+            seed: 0,
+            rating: None,
+            elapsed_ms: 0,
+            created_at: chrono::DateTime::<chrono::Utc>::from(mtime).to_rfc3339(),
+        },
+    }
+}
+
+// 只在用户主动选「本地历史图片」时访问。只读消息中的作品标识，避免把全部消息正文载入内存。
+pub(super) fn local_history(
+    sessions: &SessionService,
+    images: &ImageService,
+    offset: usize,
+    limit: usize,
+) -> Result<(Vec<GalleryEntry>, usize), String> {
+    const FAILED: &str = "未能核对已有作品，请稍后重试。";
+    let mut seen = HashSet::new();
+    {
+        let conn = sessions.db().read().map_err(|_| FAILED)?;
+        let mut query = conn
+            .prepare(
+                "SELECT DISTINCT json_extract(item.value, '$.id')
+             FROM messages AS m, json_each(m.extra,'$.generated_images') AS slot,
+                  json_each(slot.value,'$.items') AS item
+             WHERE json_valid(m.extra) AND json_extract(item.value, '$.id') IS NOT NULL",
+            )
+            .map_err(|_| FAILED)?;
+        let ids = query
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(|_| FAILED)?;
+        for id in ids {
+            seen.insert(id.map_err(|_| FAILED)?);
+        }
+    }
+    let files = disk_images(images, &seen, true)?;
+    let total = files.len();
+    let items = files
+        .into_iter()
+        .skip(offset)
+        .take(limit.clamp(1, 500))
+        .map(|v| disk_entry(v, true))
+        .collect();
+    Ok((items, total))
 }
 
 pub fn export_illustrated_html(

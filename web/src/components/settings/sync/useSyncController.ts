@@ -34,9 +34,21 @@ import {
   type SyncReport,
 } from '../../../api/sync';
 import { useSlidingIndicator } from '../../../composables/useSlidingIndicator';
-import { useUserPersona } from '../../../composables/useUserPersona';
+import { receiveSyncResult } from '../../../composables/refreshSyncedData';
+import { announceLanState } from '../../../composables/useLanReceipts';
+import type { SyncConfirmation, SyncInventoryItem, SyncScope } from '../../../api/sync';
 import { askConfirm, showToast } from '../../../composables/useFeedback';
 
+
+// 复用同一顺序和键，确保镜像确认框与开关的同步范围一致。
+export const syncScopes = [
+  ['characters_worldbooks', '角色卡、角色文件与世界书', '角色卡、角色文件与世界书'],
+  ['chats_and_usage', '会话、小手机日记与动态、剧情状态及用量', '会话、小手机与用量'],
+  ['memory', '长期记忆与会话压缩', '记忆与压缩'],
+  ['configs', '预设库、单卡绑定、面具、正则、脚本与群聊配置', '预设与便携配置'],
+  ['avatars', '角色头像（小图，推荐开启）', '头像'],
+  ['gallery_images', '聊天配图与生图画廊（占空间较大）', '画廊'],
+] as const satisfies ReadonlyArray<readonly [keyof SyncScope, string, string]>;
 
 export function stripHttpScheme(url: string): string {
   return url.replace(/^http:\/\//i, '');
@@ -53,9 +65,31 @@ export function formatBytes(bytes: number): string {
 export function useSyncController(props: { show: boolean }) {
 
   const store = useAppStore();
-  const userPersona = useUserPersona();
+  const inventory = ref<SyncInventoryItem[]>([]);
 
-  const activeTab = ref<'cloud' | 'lan' | 'webdav'>('cloud');
+  type SyncTab = 'cloud' | 'lan' | 'webdav';
+  const preference = 'mori:sync-tab';
+  function preferredTab(): SyncTab {
+    try {
+      const saved = localStorage.getItem(preference);
+      if (saved === 'lan' || saved === 'webdav') return saved;
+    } catch { /* 无本地存储时使用默认页 */ }
+    return 'cloud';
+  }
+  const selectedTab = ref<SyncTab>(preferredTab());
+  const activeTab = computed({
+    get: () => selectedTab.value,
+    set: (tab: SyncTab) => {
+      selectedTab.value = tab;
+      try { localStorage.setItem(preference, tab); } catch { /* 不影响当前选择 */ }
+    },
+  });
+  watch(() => [store.syncLanding, props.show] as const, ([target, show]) => {
+    if (show && target) {
+      selectedTab.value = target;
+      store.syncLanding = null;
+    }
+  }, { immediate: true });
   const tabsRef = ref<HTMLElement | null>(null);
   const { hasThumb, thumbStyle } = useSlidingIndicator(
     tabsRef,
@@ -115,6 +149,20 @@ export function useSyncController(props: { show: boolean }) {
 
   const loading = ref(false);
   const busy = ref(false);
+  const savingScope = ref(false);
+  const scopeFailed = ref(false);
+  const webdavTarget = (cfg: SyncConfigView) =>
+    JSON.stringify([cfg.webdav_url.trim(), cfg.webdav_username.trim(), cfg.webdav_e2ee_enabled]);
+  let savedWebdavTarget = '';
+  const reloadRequired = ref(false);
+  const scopeLocked = computed(() => busy.value || loading.value || savingScope.value);
+  const syncBlocked = computed(() => scopeLocked.value || scopeFailed.value || reloadRequired.value);
+  const mirrorBlocked = computed(() => syncBlocked.value || !config.value.revision);
+
+  function requireReloadIfConflict(e: unknown): void {
+    const problem = e as { status?: number; requiresSyncReload?: boolean } | null;
+    if (problem?.status === 409 || problem?.requiresSyncReload) reloadRequired.value = true;
+  }
   const feedback = ref('');
   const feedbackErr = ref(false);
   const lastReport = ref<SyncReport | null>(null);
@@ -181,12 +229,23 @@ export function useSyncController(props: { show: boolean }) {
     }
   }
 
+  function confirmPreferences(saved: SyncConfigView): void {
+    window.dispatchEvent(new CustomEvent('mori:sync-preferences-confirmed', { detail: saved }));
+  }
+
   async function refresh(): Promise<void> {
+    if (loading.value || savingScope.value) return;
     loading.value = true;
     try {
       const res = await getSyncConfig();
-      config.value = res.config;
+      savedWebdavTarget = webdavTarget(res.config);
+      inventory.value = res.inventory ?? [];
+      config.value = { ...res.config, scope: { ...res.config.scope } };
+      confirmPreferences(res.config);
+      scopeFailed.value = false;
+      reloadRequired.value = false;
       lan.value = res.lan;
+      announceLanState(lan.value);
       selectedHostIdx.value = 0;
       if (!cloudUrlInput.value && res.config.cloud_url) {
         cloudUrlInput.value = res.config.cloud_url;
@@ -197,6 +256,7 @@ export function useSyncController(props: { show: boolean }) {
         cloudMeta.value = null;
       }
     } catch (e) {
+      reloadRequired.value = true;
       setFeedback(`读取同步配置失败：${(e as Error).message}`, true);
     } finally {
       loading.value = false;
@@ -232,6 +292,7 @@ export function useSyncController(props: { show: boolean }) {
   }
 
   async function onCloudSubmit(): Promise<void> {
+    if (syncBlocked.value) return;
     const url = cloudUrlInput.value.trim();
     const uname = cloudUsernameInput.value.trim();
     const pw = cloudPasswordInput.value;
@@ -320,6 +381,7 @@ export function useSyncController(props: { show: boolean }) {
   }
 
   async function onClearCloudMedia(): Promise<void> {
+    if (syncBlocked.value) return;
     const ok = await askConfirm({
       title: '清空云端媒体缓存释放配额',
       message: '仅删除云端保存的加密头像与画廊图片以释放服务器配额，不会删除云端的角色卡/聊天记录/世界书快照，也不会删除你本机的任何图片。确认清理？',
@@ -341,19 +403,19 @@ export function useSyncController(props: { show: boolean }) {
   }
 
   async function onRunCloudSync(direction: SyncDirection, mode: SyncMode = 'merge'): Promise<void> {
-    if (mode === 'mirror' && (direction === 'push' || direction === 'pull')) {
-      const ok = await confirmMirrorAction('cloud', direction);
-      if (!ok) return;
-    }
+    if (syncBlocked.value) return;
     busy.value = true;
     setFeedback('');
     try {
-      const { report, meta } = await runCloudSync(direction, mode);
+      const confirmation = await confirmMirrorAction('cloud', direction, mode);
+      if (confirmation === null) return;
+      const { report, meta } = await receiveSyncResult(store, direction, () => runCloudSync(direction, mode, confirmation));
       lastReport.value = report;
       cloudMeta.value = meta;
       setFeedback(report.summary);
-      await afterPullRefresh(direction);
+      await refresh();
     } catch (e) {
+      requireReloadIfConflict(e);
       setFeedback(`加密云同步失败：${(e as Error).message}`, true);
     } finally {
       busy.value = false;
@@ -361,16 +423,29 @@ export function useSyncController(props: { show: boolean }) {
   }
 
   async function onSaveScopeAndAuto(): Promise<void> {
+    if (scopeLocked.value || reloadRequired.value) return;
+    savingScope.value = true;
+    // 防止保存期间（或失败后）继续按旧选项静默推送。仅保存成功或重新读取后解除。
+    window.dispatchEvent(new Event('mori:sync-preferences-pending'));
+    setFeedback('');
     try {
       const saved = await saveSyncConfig({
+        expected_revision: config.value.revision,
         scope: { ...config.value.scope },
         auto_sync_enabled: config.value.auto_sync_enabled,
         sync_media: config.value.scope.avatars || config.value.scope.gallery_images,
       });
-      config.value = saved;
+      config.value = { ...config.value, scope: { ...saved.scope }, revision: saved.revision,
+        sync_media: saved.sync_media, auto_sync_enabled: saved.auto_sync_enabled };
+      scopeFailed.value = false;
+      confirmPreferences(saved);
       showToast('同步范围与自动同步偏好已保存', 'success');
     } catch (e) {
-      setFeedback(`保存同步偏好失败：${(e as Error).message}`, true);
+      scopeFailed.value = true;
+      requireReloadIfConflict(e);
+      setFeedback(`自动同步已暂停，保存同步偏好失败：${(e as Error).message}`, true);
+    } finally {
+      savingScope.value = false;
     }
   }
 
@@ -395,10 +470,12 @@ export function useSyncController(props: { show: boolean }) {
   }
 
   async function onStartLanHost(): Promise<void> {
+    if (syncBlocked.value) return;
     busy.value = true;
     setFeedback('');
     try {
       lan.value = await startLanSyncHost();
+      announceLanState(lan.value);
       selectedHostIdx.value = 0;
       setFeedback('局域网同步主机已启动（10 分钟后自动关闭，同 Wi-Fi 设备可直接搜到本机）');
     } catch (e) {
@@ -412,6 +489,7 @@ export function useSyncController(props: { show: boolean }) {
     busy.value = true;
     try {
       lan.value = await stopLanSyncHost();
+      announceLanState(lan.value);
       setFeedback('局域网同步主机已关闭');
     } catch (e) {
       setFeedback(`关闭主机失败：${(e as Error).message}`, true);
@@ -420,34 +498,40 @@ export function useSyncController(props: { show: boolean }) {
     }
   }
 
-  async function afterPullRefresh(direction: SyncDirection): Promise<void> {
-    if (direction === 'pull' || direction === 'both') {
-      await Promise.allSettled([store.loadCharacters(), userPersona.load()]);
-      if (store.currentCharacterId) {
-        await store.selectCharacter(store.currentCharacterId).catch(() => {});
-      }
-    }
-    await refresh();
-  }
-
   async function confirmMirrorAction(
     channel: 'cloud' | 'lan' | 'webdav',
-    direction: 'push' | 'pull',
-  ): Promise<boolean> {
+    direction: SyncDirection,
+    mode: SyncMode,
+  ): Promise<SyncConfirmation | undefined | null> {
+    if (mode !== 'mirror') return undefined;
+    const { revision, sync_media } = config.value;
+    if (!revision || direction === 'both') {
+      setFeedback('请更新主程序并重新读取同步设置，再选择单向镜像。', true);
+      return null;
+    }
     const isPush = direction === 'push';
     const remoteName = channel === 'cloud' ? '加密云端' : channel === 'lan' ? '对端主机设备' : 'WebDAV 云端';
     const targetLabel = isPush ? remoteName : '本机';
     const sourceLabel = isPush ? '本机' : remoteName;
-    return askConfirm({
+    // 固定确认框展示的完整范围，异步返回后不再读取表单。
+    const scope = { ...config.value.scope };
+    if (!sync_media) scope.avatars = scope.gallery_images = false;
+    const selected = syncScopes.filter(([key]) => scope[key]).map(([, , summary]) => summary);
+    if (!selected.length) {
+      setFeedback('请先勾选要同步的资料。', true);
+      return null;
+    }
+    const accepted = await askConfirm({
       title: isPush ? `确认镜像推送（覆盖${targetLabel}）` : `确认镜像拉取（覆盖${targetLabel}）`,
       message:
-        `镜像模式会以「${sourceLabel}」为唯一基准严格对齐「${targetLabel}」，` +
-        `并在「${targetLabel}」删除源端已移除的角色卡、会话历史、世界书、便携配置` +
-        `${config.value.scope.avatars || config.value.scope.gallery_images ? '及孤立头像/配图' : ''}。` +
-        `本机 API 密钥不受影响，且本机被覆盖前会自动落盘 backups/pre-mirror-*.db 快照。确认继续？`,
+        `将从「${sourceLabel}」同步${selected.join('、')}。
+` +
+        `「${targetLabel}」中仅在目标端存在的已选资料可能被删除，未选范围保留。` +
+        (isPush ? '推送前请确认目标端已有备份。' : '覆盖前会自动备份本机数据库。') + '确认继续？',
       confirmText: isPush ? '确认镜像推送' : '确认镜像拉取',
       danger: true,
     });
+    return accepted ? { revision, scope } : null;
   }
 
   async function onRunLanSync(direction: SyncDirection, mode: SyncMode = 'merge'): Promise<void> {
@@ -455,24 +539,28 @@ export function useSyncController(props: { show: boolean }) {
       setFeedback('请先点选附近设备（或填写主机地址）并输入 6 位配对码', true);
       return;
     }
-    if (mode === 'mirror' && (direction === 'push' || direction === 'pull')) {
-      const ok = await confirmMirrorAction('lan', direction);
-      if (!ok) return;
-    }
+    if (syncBlocked.value) return;
     busy.value = true;
     setFeedback('');
     try {
-      const report = await runLanSync({
-        lan_url: peerUrl.value.trim(),
-        pair_code: peerCode.value.trim(),
+      const url = peerUrl.value.trim();
+      const code = peerCode.value.trim();
+      const confirmation = await confirmMirrorAction('lan', direction, mode);
+      if (confirmation === null) return;
+      const report = await receiveSyncResult(store, direction, () => runLanSync({
+        lan_url: url,
+        pair_code: code,
         direction,
         mode,
-        sync_media: config.value.scope.avatars || config.value.scope.gallery_images,
-      });
+        confirmation,
+        sync_media: confirmation ? confirmation.scope.avatars || confirmation.scope.gallery_images
+          : config.value.scope.avatars || config.value.scope.gallery_images,
+      }));
       lastReport.value = report;
       setFeedback(report.summary);
-      await afterPullRefresh(direction);
+      await refresh();
     } catch (e) {
+      requireReloadIfConflict(e);
       setFeedback(`局域网同步失败：${(e as Error).message}`, true);
     } finally {
       busy.value = false;
@@ -480,10 +568,12 @@ export function useSyncController(props: { show: boolean }) {
   }
 
   async function onSaveWebdav(clearPassword = false, clearE2eePass = false): Promise<boolean> {
+    if (syncBlocked.value) return false;
     busy.value = true;
     setFeedback('');
     try {
       const saved = await saveSyncConfig({
+        expected_revision: config.value.revision,
         webdav_url: config.value.webdav_url,
         webdav_username: config.value.webdav_username,
         webdav_password: passwordInput.value || undefined,
@@ -496,6 +586,7 @@ export function useSyncController(props: { show: boolean }) {
         scope: { ...config.value.scope },
         auto_sync_enabled: config.value.auto_sync_enabled,
       });
+      savedWebdavTarget = webdavTarget(saved);
       config.value = saved;
       passwordInput.value = '';
       webdavE2eePassInput.value = '';
@@ -508,6 +599,7 @@ export function useSyncController(props: { show: boolean }) {
       );
       return true;
     } catch (e) {
+      requireReloadIfConflict(e);
       setFeedback(`保存失败：${(e as Error).message}`, true);
       return false;
     } finally {
@@ -515,11 +607,17 @@ export function useSyncController(props: { show: boolean }) {
     }
   }
 
-  async function onTestWebdav(): Promise<void> {
-    if (passwordInput.value || webdavE2eePassInput.value) {
-      const ok = await onSaveWebdav(false, false);
-      if (!ok) return;
+  function webdavReady(): boolean {
+    if (syncBlocked.value) return false;
+    if (webdavTarget(config.value) !== savedWebdavTarget || passwordInput.value || webdavE2eePassInput.value) {
+      setFeedback('请先保存 WebDAV 配置，再核对目标并测试或同步。', true);
+      return false;
     }
+    return true;
+  }
+
+  async function onTestWebdav(): Promise<void> {
+    if (!webdavReady()) return;
     busy.value = true;
     setFeedback('');
     try {
@@ -533,22 +631,18 @@ export function useSyncController(props: { show: boolean }) {
   }
 
   async function onRunWebdav(direction: SyncDirection, mode: SyncMode = 'merge'): Promise<void> {
-    if (mode === 'mirror' && (direction === 'push' || direction === 'pull')) {
-      const ok = await confirmMirrorAction('webdav', direction);
-      if (!ok) return;
-    }
-    if (passwordInput.value || webdavE2eePassInput.value) {
-      const ok = await onSaveWebdav(false, false);
-      if (!ok) return;
-    }
+    if (!webdavReady()) return;
     busy.value = true;
     setFeedback('');
     try {
-      const report = await runWebdavSync(direction, mode);
+      const confirmation = await confirmMirrorAction('webdav', direction, mode);
+      if (confirmation === null) return;
+      const report = await receiveSyncResult(store, direction, () => runWebdavSync(direction, mode, confirmation));
       lastReport.value = report;
       setFeedback(report.summary);
-      await afterPullRefresh(direction);
+      await refresh();
     } catch (e) {
+      requireReloadIfConflict(e);
       setFeedback(`WebDAV 同步失败：${(e as Error).message}`, true);
     } finally {
       busy.value = false;
@@ -603,6 +697,7 @@ export function useSyncController(props: { show: boolean }) {
     feedback,
     feedbackErr,
     lastReport,
+    inventory,
     stripHttpScheme,
     formatBytes,
     quotaPercent,
@@ -611,22 +706,28 @@ export function useSyncController(props: { show: boolean }) {
     hostUrls,
     currentHostDisplay,
     remotePeers,
-    setFeedback,
     copyText,
     refreshCloudMetaSilent,
-    refresh,
     onProbeCloudServer,
     onCloudSubmit,
     onCloudLogout,
     onClearCloudMedia,
     onRunCloudSync,
     onSaveScopeAndAuto,
+    scopeLocked,
+    scopeFailed,
+    reloadRequired,
+    syncBlocked,
+    mirrorBlocked,
+    savingScope,
+    reloadSyncConfig: async () => {
+      setFeedback('');
+      await refresh();
+    },
     onScanLanPeers,
     selectPeer,
     onStartLanHost,
     onStopLanHost,
-    afterPullRefresh,
-    confirmMirrorAction,
     onRunLanSync,
     onSaveWebdav,
     onTestWebdav,

@@ -217,72 +217,6 @@ async fn resource_proxy_errors_carry_code_without_leaking_upstream_detail() {
     assert_no_internal_leak(&body);
 }
 
-/// 仓库索引不可用时的上报形态:`available:false` 语义保留,补 code,且不回显
-/// serde 解析细节(此前 `reason` 里直接拼 `{e}`)
-#[tokio::test]
-async fn repo_index_unavailable_reports_code_without_parse_detail() {
-    let app = test_app();
-    let _guard = test_lock().await;
-    // 指向一个存在但内容非法的索引文件,命中「解析失败」分支
-    // (守卫目录:断言失败/panic 时也不在 TEMP 残留)
-    let bad_dir = mori_test_support::TempDataDir::new("bad-index");
-    let bad = bad_dir.join("index.json");
-    std::fs::write(&bad, b"{ this is not json").unwrap();
-    let prev = std::env::var_os("KEDAI_REPO_INDEX");
-    std::env::set_var("KEDAI_REPO_INDEX", &bad);
-
-    let (status, body) = send_json(app, "GET", "/api/repo-index", json!({})).await;
-
-    // 恢复环境变量(避免污染同进程其它用例)
-    match prev {
-        Some(v) => std::env::set_var("KEDAI_REPO_INDEX", v),
-        None => std::env::remove_var("KEDAI_REPO_INDEX"),
-    }
-    // 索引不可用属正常上报(HTTP 200 + available:false),不改状态码
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "索引不可用不上报为 HTTP 错误: {body}"
-    );
-    assert_eq!(body["available"], json!(false));
-    assert_eq!(body["code"], json!("INTERNAL"));
-    assert!(
-        body["reason"]
-            .as_str()
-            .is_some_and(|s| s.contains("重新运行")),
-        "应给出可操作的重新生成指引: {body}"
-    );
-    assert_no_internal_leak(&body);
-}
-
-/// 插件热重载:有失败项时保留 loaded/errors 业务数据,补 code 供前端统一分支
-#[tokio::test]
-async fn plugins_reload_error_keeps_payload_and_carries_code() {
-    let app = test_app();
-    let _guard = test_lock().await;
-    // 往测试数据目录写一个非法插件文件,触发 parse_all 的逐项错误
-    let dir = std::env::temp_dir()
-        .join(format!("kedai-test-{}", std::process::id()))
-        .join("plugins")
-        .join("tools");
-    std::fs::create_dir_all(&dir).unwrap();
-    let bad = dir.join("b1-broken_plugin.json");
-    std::fs::write(&bad, b"{ broken").unwrap();
-
-    let (status, body) = send_json(app, "POST", "/api/plugins/tools/reload", json!({})).await;
-
-    let _ = std::fs::remove_file(&bad);
-    let _ = std::fs::remove_dir_all(&dir);
-
-    assert_error_shape(status, &body, StatusCode::BAD_REQUEST, "VALIDATION");
-    // 业务数据必须保留:loaded 数量 + 逐项错误清单
-    assert!(body["loaded"].is_number(), "loaded 计数不应丢失: {body}");
-    assert!(
-        body["errors"].as_array().is_some_and(|a| !a.is_empty()),
-        "逐项错误清单不应丢失: {body}"
-    );
-}
-
 /// 畸形 JSON 请求体统一为 JSON + code(批次 1 · JsonBody 接入):
 /// 逐个热门 handler 断言「400 + application/json + code=VALIDATION」,而非
 /// axum 默认的 `400 text/plain`(前端 request() 解析不出任何可读原因)。
@@ -295,10 +229,10 @@ async fn malformed_json_body_is_uniform_json_400_on_hot_handlers() {
         ("POST", "/api/chat/send"),
         ("POST", "/api/chat/stop"),
         ("POST", "/api/chat/compact"),
-        ("POST", "/api/tasks"),
+        ("POST", "/api/chat/tool-confirm"),
         ("PUT", "/api/settings"),
         ("PUT", "/api/settings/model"),
-        ("PUT", "/api/settings/agent-prompt"),
+        ("PUT", "/api/chat/compact/prefs"),
     ];
     for (method, path) in routes {
         let (status, ct, raw) = send_raw_body(app, method, path, "{这不是合法 JSON").await;
@@ -326,10 +260,10 @@ async fn malformed_json_body_is_uniform_json_400_on_hot_handlers() {
 async fn missing_required_field_is_uniform_json_400() {
     let app = test_app();
     let _guard = test_lock().await;
-    // 任务标题必填:缺 title
+    // 单次确认必须带会话和请求标识
     let (status, ct, raw) =
-        send_raw_body(app, "POST", "/api/tasks", r#"{"character_id":null}"#).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "缺 title: {raw}");
+        send_raw_body(app, "POST", "/api/chat/tool-confirm", r#"{"scope":"once"}"#).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "缺请求标识: {raw}");
     assert!(ct.starts_with("application/json"), "content-type: {ct}");
     let body: Value = serde_json::from_str(&raw).unwrap();
     assert_eq!(body["code"], "VALIDATION", "{body}");

@@ -1,223 +1,129 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-palette="mori">
+<html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="color-scheme" content="light dark" />
   <script>
-    (function () {
-      try {
-        var r = document.documentElement;
-        var p = localStorage.getItem('mori_site_palette');
-        if (p && ['mori','synth','clay','aqua','glass'].indexOf(p) !== -1) r.setAttribute('data-palette', p);
-        var s = localStorage.getItem('mori_site_color_scheme');
-        if (s !== 'dark' && s !== 'light') {
-          var leg = localStorage.getItem('mori_site_dark');
-          if (leg === '1') s = 'dark';
-          else if (leg === '0') s = 'light';
-        }
-        var m = document.querySelector('meta[name="color-scheme"]');
-        if (m) m.content = s || 'light dark';
-        var dark = s === 'dark' || (!s && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
-        if (dark) r.setAttribute('data-theme', 'dark');
-        else r.removeAttribute('data-theme');
-      } catch (_) {}
-    })();
+    try {
+      const scheme = localStorage.getItem('mori_site_color_scheme');
+      if (scheme === 'dark' || (scheme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches)) document.documentElement.dataset.theme = 'dark';
+    } catch {}
   </script>
-  <title>正式版与金丝雀渠道 — MoriTavern 官方文档</title>
-  <meta name="description" content="了解 MoriTavern 正式版（Stable）与金丝雀测试版（Canary / Pre-release）的区别、数据备份纪律、SHA-256 核验与各平台首次安装提示。" />
-  <link rel="icon" href="../favicon.ico" />
+  <title>下载与更新 · 森屿酒馆使用指南</title>
+  <meta name="description" content="查看已发布的稳定版安装包和渠道，核对目标平台、版本号与文件后再更新。" />
+  <link rel="icon" href="../assets/sail.svg" />
   <link rel="stylesheet" href="../assets/site-common.css" />
   <link rel="stylesheet" href="../assets/docs-page.css" data-page-css="docs" />
 </head>
 <body data-mori-page="docs">
   <header class="site-header">
     <div class="site-header-inner">
-      <a class="site-brand" href="../index.html">
-        <img src="../logo.png" alt="MoriTavern 图标" width="32" height="32" />
-        <span class="site-brand-name">
-          <span>MoriTavern<span class="site-brand-extra"> · 森屿酒馆</span></span>
-          <span id="nav-ver" class="ver-pill">v0.5.3</span>
-        </span>
-      </a>
-
-      <nav class="site-nav" aria-label="主导航">
-        <button type="button" class="site-menu-btn" popovertarget="site-menu" popovertargetaction="toggle" aria-controls="site-menu">
-          <span aria-hidden="true">☰</span>
-          <span>菜单</span>
-        </button>
-        <ul id="site-menu" class="site-menu" popover="auto">
-          <li><a href="../index.html">首页</a></li>
-          <li><a href="../downloads.html">下载</a></li>
-          <li><a href="./index.html" aria-current="page">文档</a></li>
-          <li><a href="./agent-workspace.html">Agent</a></li>
-          <li><a href="./sync-server.html">多端同步</a></li>
-          <li><a href="./widget-plugin-sdk.html">API</a></li>
-          <li><a href="./changelog.html">更新日志</a></li>
-          <li class="menu-mobile-only"><a href="https://github.com/hanliu660-gif/MoriTavern" target="_blank" rel="noopener">GitHub ↗</a></li>
-        </ul>
+      <a class="site-brand" href="../index.html"><svg viewBox="0 0 44 44" width="39" height="39" fill="none" aria-hidden="true">
+  <path d="M22 4C12 13 8 19 5 27l13-3L22 4Zm2 5-2 15 13 4L24 9Z" fill="currentColor"/>
+  <path d="M3 31c14-9 24 7 38-2C32 46 16 28 3 35zM32 2l1.4 4.6L38 8l-4.6 1.4L32 14l-1.4-4.6L26 8l4.6-1.4L32 2Z" fill="var(--gilt)"/>
+</svg><span>森屿酒馆</span></a>
+      <nav class="site-links" id="site-menu" aria-label="主导航">
+        <a href="../index.html">首页</a>
+        <a href="../downloads.html">下载中心</a>
+        <a href="../docs/index.html" aria-current="page">使用指南</a>
+        <a href="../docs/changelog.html">更新日志</a>
+        <a class="nav-small" href="../platforms.html">所有平台</a>
       </nav>
-
       <div class="site-tools">
-        <div class="palette-dots" role="group" aria-label="切换站点皮肤">
-          <button type="button" class="palette-dot active" data-set-palette="mori" title="森屿木屋" aria-label="森屿木屋皮肤" style="background:#c69638"></button>
-          <button type="button" class="palette-dot" data-set-palette="synth" title="实体合成器" aria-label="实体合成器皮肤" style="background:#ef5a08"></button>
-          <button type="button" class="palette-dot" data-set-palette="clay" title="重浮雕陶瓷" aria-label="重浮雕陶瓷皮肤" style="background:#24614b"></button>
-          <button type="button" class="palette-dot" data-set-palette="aqua" title="晨露晶透" aria-label="晨露晶透皮肤" style="background:#33b07f"></button>
-          <button type="button" class="palette-dot" data-set-palette="glass" title="深海液态玻璃" aria-label="深海液态玻璃皮肤" style="background:#38bdf8"></button>
-        </div>
-        <button type="button" class="t-pill" data-theme-toggle aria-pressed="false">🌙 黑夜</button>
-        <a class="t-pill nav-gh-desktop" href="https://github.com/hanliu660-gif/MoriTavern" target="_blank" rel="noopener">GitHub ↗</a>
+        <button class="scheme" type="button" data-theme-toggle aria-label="切换明暗主题"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.7 13.4A9 9 0 0 1 10.6 3.3a9 9 0 1 0 10.1 10.1Z"/><path d="M17.5 3v5M15 5.5h5"/></svg><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg></button>
+        <a class="git-link" href="https://github.com/hanliu660-gif/MoriTavern" aria-label="GitHub 项目" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .9a11.3 11.3 0 0 0-3.6 22c.6.1.8-.2.8-.5v-2.2c-3.2.7-3.9-1.3-3.9-1.3-.5-1.3-1.2-1.6-1.2-1.6-1-.7.1-.7.1-.7 1.1 0 1.7 1.2 1.7 1.2 1 1.8 2.8 1.3 3.4 1 .1-.7.4-1.2.7-1.5-2.5-.3-5.2-1.3-5.2-5.6 0-1.2.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2a11 11 0 0 1 5.8 0c2.2-1.5 3.2-1.2 3.2-1.2.6 1.6.2 2.8.1 3.1.7.8 1.2 1.9 1.2 3.1 0 4.3-2.7 5.3-5.2 5.6.4.4.8 1.1.8 2.2v2.9c0 .3.2.6.8.5A11.3 11.3 0 0 0 12 .9Z"/></svg><span>GitHub</span></a>
+        <button type="button" class="menu-toggle" aria-controls="site-menu" aria-expanded="false" aria-label="打开导航"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
       </div>
     </div>
   </header>
-
   <div class="docs-layout">
     <aside class="sidebar" aria-label="文档导航">
       <div class="search-box">
-        <input id="doc-search" class="search-input" type="search" placeholder="搜索文档与 API…" autocomplete="off" aria-label="搜索全部文档" />
+        <input id="doc-search" class="search-input" type="search" placeholder="搜索使用指南…" autocomplete="off" aria-label="搜索全部文档" />
         <span class="search-kbd" aria-hidden="true">/</span>
         <div id="search-results" class="search-results" role="region" aria-label="搜索结果"></div>
       </div>
-      <div class="nav-group"><div class="nav-group-title">指南</div><a class="nav-link" href="./index.html">森屿酒馆官方文档</a><a class="nav-link" href="./quickstart.html">30 秒极速上手</a><a class="nav-link" href="./prompt-inspector.html">请求透视镜与四协议直连</a><a class="nav-link active" href="./channels.html" aria-current="page">正式版与金丝雀渠道</a></div><div class="nav-group"><div class="nav-group-title">Agent 与架构</div><a class="nav-link" href="./agent-workspace.html">任务模式与 Agent 工作台</a><a class="nav-link" href="./sync-server.html">多端同步与自建 MoriSync</a><a class="nav-link" href="./architecture.html">系统架构与安全模型</a></div><div class="nav-group"><div class="nav-group-title">创作者与 API</div><a class="nav-link" href="./card-compat.html">写卡作者兼容规范</a><a class="nav-link" href="./theme-sdk.html">5 分钟制作森屿皮肤包</a><a class="nav-link" href="./widget-plugin-sdk.html">开放 API 与挂件/插件开发</a></div><div class="nav-group"><div class="nav-group-title">版本与更新</div><a class="nav-link" href="./changelog.html">版本更新日志</a></div>
+      <details id="guide-directory" open><summary>文档目录</summary><div class="nav-group"><div class="nav-group-title">开始使用</div><a class="nav-link" href="./index.html">森屿酒馆使用指南</a><a class="nav-link" href="./quickstart.html">从导卡到第一条回复</a><a class="nav-link" href="./reader.html">角色库、会话与剧情分支</a><a class="nav-link" href="./appearance.html">阅读主题与排版</a></div><div class="nav-group"><div class="nav-group-title">模型与创作</div><a class="nav-link" href="./prompt-inspector.html">模型与请求预览</a><a class="nav-link" href="./card-compat.html">互动卡、脚本与变量</a><a class="nav-link" href="./extensions.html">扩展管理与插件工作台</a></div><div class="nav-group"><div class="nav-group-title">资料与设备</div><a class="nav-link" href="./sync-server.html">备份与多端同步</a><a class="nav-link" href="./architecture.html">本机资料与服务连接</a></div><div class="nav-group"><div class="nav-group-title">版本与更新</div><a class="nav-link active" href="./channels.html" aria-current="page">下载与更新</a><a class="nav-link" href="./changelog.html">版本更新日志</a></div></details>
     </aside>
 
     <main class="article">
       <div class="article-toolbar">
-        <span class="article-sec-pill">指南</span>
+        <span class="article-sec-pill">版本与更新</span>
         <div class="md-actions">
-          <button type="button" id="copy-page-md" class="md-btn">📋 复制 Markdown</button>
-          <a class="md-btn" href="./raw/channels.md" target="_blank" rel="noopener">查看 .md 原文 ↗</a>
+          <button type="button" id="copy-page-md" class="md-btn">复制 Markdown</button>
+          <a class="md-btn" href="./raw/channels.md" target="_blank" rel="noopener">查看原文</a>
         </div>
       </div>
 
-      <h1 id="正式版（stable）与金丝雀（canary）渠道说明">正式版（Stable）与金丝雀（Canary）渠道说明</h1>
-<p>为了让日常养老玩家用得安心，同时给喜欢尝鲜与提前适配角色卡/插件的创作者提供快速通道，森屿酒馆在 <a href="../downloads.html">下载中心</a> 区分了 <strong>正式版（Stable）</strong> 与 <strong>金丝雀（Canary）</strong> 两个发布渠道。</p>
-<h2 id="一、两个渠道有什么区别？">一、两个渠道有什么区别？<a class="heading-anchor" href="#一、两个渠道有什么区别？" aria-label="链接到此节">#</a></h2>
-<div class="table-wrap" tabindex="0" role="region" aria-label="文档数据表格"><table><thead><tr><th>维度</th><th>正式版（Stable）</th><th>金丝雀（Canary / Pre-release）</th></tr></thead><tbody><tr><td><strong>定位</strong></td><td>面向全部日常玩家与长剧情用户，稳定优先</td><td>面向愿意提前体验主干新特性与架构改进的尝鲜玩家及创作者</td></tr><tr><td><strong>发版节奏</strong></td><td>通过全量门禁、自动化测试与实机验收后按语义化版本号发布（如 <code>v0.4.12</code>）</td><td>按主干重要里程碑滚动发布 Pre-release，更新频率更高</td></tr><tr><td><strong>应用内「检查更新」</strong></td><td>默认<strong>只检查正式版</strong>清单，绝不会把普通玩家静默推向测试版</td><td>需主动在官网 <a href="../downloads.html?channel=canary">下载中心</a> 或 GitHub Releases 手动获取</td></tr><tr><td><strong>数据兼容与回退</strong></td><td>支持从旧正式版无缝覆盖升级，SQLite 升级前自动触发 <code>DB-2</code> 本地备份</td><td>不保证跨大版本直接降回旧正式版；升级尝鲜前建议先手动导出备份</td></tr></tbody></table></div>
-<h2 id="二、切换金丝雀前的安全习惯">二、切换金丝雀前的安全习惯<a class="heading-anchor" href="#二、切换金丝雀前的安全习惯" aria-label="链接到此节">#</a></h2>
-<ol><li><strong>先导出一键零密钥备份</strong>：在应用内打开「设置 → 数据与记忆 → 抢救备份 / 综合导出」，保存一份完整备份（严格不含 API Key）。</li><li><strong>建议独立便携目录试用（Windows）</strong>：Windows 端本身是免安装便携版，你可以把金丝雀压缩包解压到单独的新文件夹里试跑，完全不影响主力正式版目录。</li><li><strong>遇到问题请附带版本号反馈</strong>：在 <a href="https://github.com/hanliu660-gif/MoriTavern/issues" target="_blank" rel="noopener">GitHub Issues</a> 反馈时，附带「关于」页里的构建版本与脱敏后的「请求透视镜」快照，能帮助本喵和作者最快定位。</li></ol>
-<h2 id="三、国内直链与-sha-256-核验">三、国内直链与 SHA-256 核验<a class="heading-anchor" href="#三、国内直链与-sha-256-核验" aria-label="链接到此节">#</a></h2>
-<p>森屿酒馆同时提供 <strong>Huyasi OTA（国内友好高速节点）</strong> 与 <strong>GitHub Releases</strong> 两个官方下载源，两处安装包字节级完全一致。</p>
-<p>在 Windows PowerShell 中可通过以下命令核对下载文件的 SHA-256 是否与官网展示一致：</p>
-<div class="code-wrap"><div class="code-bar"><span>powershell</span><button type="button" class="copy-code">复制</button></div><pre><code>Get-FileHash .\MoriTavern-v0.4.12-win64-portable.zip -Algorithm SHA256</code></pre></div>
-<p>在 macOS / Linux / Android Termux 中可使用：</p>
-<div class="code-wrap"><div class="code-bar"><span>bash</span><button type="button" class="copy-code">复制</button></div><pre><code>sha256sum MoriTavern-v0.4.12-android-arm64.apk</code></pre></div>
-<blockquote><p><strong>安全边界重申</strong>：森屿酒馆没有任何静默热更新或后台外联。只有在「设置 → 高级与关于」中手动点击「检查更新」时，才会向 <code>ota.huyasi.top</code> 发起一次只读 GET 请求读取最新版本号与校验值。</p></blockquote>
-<h2 id="四、各平台首次安装与校验提示">四、各平台首次安装与校验提示<a class="heading-anchor" href="#四、各平台首次安装与校验提示" aria-label="链接到此节">#</a></h2>
-<h3 id="windows（64-位便携版-zip）">Windows（64 位便携版 <code>.zip</code>）<a class="heading-anchor" href="#windows（64-位便携版-zip）" aria-label="链接到此节">#</a></h3>
-<ul><li><strong>SmartScreen 拦截放行</strong>：个人 MIT 开源项目未购买商业代码签名证书，首次双击 <code>MoriTavern.exe</code> 如弹出蓝色 SmartScreen 窗口，点击 <strong>「更多信息 → 仍要运行」</strong> 即可。</li><li><strong>完整性校验</strong>：在 PowerShell 中执行 <code>Get-FileHash .\MoriTavern-v0.4.12-win64-portable.zip -Algorithm SHA256</code>，核对输出结果与 <a href="../downloads.html">下载中心</a> 展示的 SHA-256 完全一致。</li></ul>
-<h3 id="macos（apple-silicon-arm64dmg-intel-x64dmg）">macOS（Apple Silicon <code>arm64.dmg</code> / Intel <code>x64.dmg</code>）<a class="heading-anchor" href="#macos（apple-silicon-arm64dmg-intel-x64dmg）" aria-label="链接到此节">#</a></h3>
-<p>社区版未购买 Apple 商业公证（Notarization），将 <code>MoriTavern.app</code> 拖入「应用程序」后首次打开若提示「已损坏，无法打开」或「无法验证开发者」，在「终端」执行以下一行命令清除隔离标记即可正常启动：</p>
-<div class="code-wrap"><div class="code-bar"><span>bash</span><button type="button" class="copy-code">复制</button></div><pre><code>xattr -cr /Applications/MoriTavern.app</code></pre></div>
-<h3 id="linux（appimage-deb-rpm）">Linux（<code>.AppImage</code> / <code>.deb</code> / <code>.rpm</code>）<a class="heading-anchor" href="#linux（appimage-deb-rpm）" aria-label="链接到此节">#</a></h3>
-<p>下载 <code>.AppImage</code> 通用便携包后，建议先核对 <code>sha256sum</code> 并赋予可执行权限再运行（Debian / Ubuntu 与 Fedora / RHEL 用户亦可直接选用对应 <code>.deb</code> / <code>.rpm</code> 原生包）：</p>
-<div class="code-wrap"><div class="code-bar"><span>bash</span><button type="button" class="copy-code">复制</button></div><pre><code>sha256sum MoriTavern-*-linux-x64.AppImage
-chmod +x MoriTavern-*-linux-x64.AppImage
-./MoriTavern-*-linux-x64.AppImage</code></pre></div>
-<h3 id="android（arm64-签名-apk）">Android（ARM64 签名 <code>.apk</code>）<a class="heading-anchor" href="#android（arm64-签名-apk）" aria-label="链接到此节">#</a></h3>
-<ul><li>首次打开建议授予 <strong>通知权限</strong>，并在系统电池设置中关闭对森屿酒馆的后台省电强杀，以便发完长文消息后直接息屏，等待原生系统推送回复通知。</li></ul>
-<h3 id="ios（beta-·-未签名侧载-ipa）">iOS（Beta · 未签名侧载 <code>.ipa</code>）<a class="heading-anchor" href="#ios（beta-·-未签名侧载-ipa）" aria-label="链接到此节">#</a></h3>
-<p>森屿酒馆 iOS 端采用 Tauri 2 Mobile + WKWebView 原生封装，Beta 构建流水线已就绪，通过 GitHub Releases 提供免费开源未签名 <code>MoriTavern-*-ios-arm64.ipa</code>（零 App Store 依赖、无内购与订阅，首次云端打包发布后将在 <a href="../downloads.html">下载中心</a> 自动展示直链）：</p>
-<ul><li><strong>AltStore / SideStore（免费个人 Apple ID 自签）</strong>：使用普通个人 Apple ID 即可自行签名侧载安装；其中普通免费签名有效期为 7 天，推荐使用 <strong>SideStore</strong> 在手机本地 Wi-Fi 下自动续签，无需每次连接电脑。</li><li><strong>TrollStore（巨魔永久签名）</strong>：符合系统版本的设备可直接通过 TrollStore 永久安装未签名 <code>.ipa</code>，免 7 天续签限制。</li><li><strong>Apple「文件」App 直接导入角色卡</strong>：安装后可通过系统 <strong>「文件」App</strong> 或应用内文件选择器直接导入 <code>.png</code> / <code>.json</code> 角色卡、世界书与备份包；数据格式与桌面 / Android 端完全互通，支持同 Wi-Fi 局域网配对及自建 MoriSync / WebDAV 端到端加密同步。</li></ul>
-<h3 id="鸿蒙-harmonyos-next（beta-·-未签名原生-hap）">鸿蒙 HarmonyOS NEXT（Beta · 未签名原生 <code>.hap</code>）<a class="heading-anchor" href="#鸿蒙-harmonyos-next（beta-·-未签名原生-hap）" aria-label="链接到此节">#</a></h3>
-<p>面向纯血鸿蒙（HarmonyOS NEXT / API 12+）的原生未签名 <code>MoriTavern-*-ohos-arm64-v8a.hap</code>（嵌入 Rust 本地内核与离线 SQLite 数据库，不依赖安卓兼容层），Beta 构建流水线已就绪：</p>
-<ul><li><strong>Auto-Installer / 小白调试助手自签安装</strong>：在手机「设置 → 系统 → 开发者选项」开启调试后，使用个人华为账号申请免费调试证书，配合 <strong>Auto-Installer</strong> 或 <strong>小白调试助手</strong> 对未签名 <code>.hap</code> 重新签名并安装到本机。</li><li><strong>多端数据互通</strong>：全部数据离线本地存储，可与 Windows / macOS / Linux / Android 通过局域网配对或自建 MoriSync / WebDAV 进行零知识端到端加密同步。</li><li><strong>HarmonyOS 4.x 兼容安卓设备</strong>：如果你的设备仍运行支持安装 APK 的 HarmonyOS 4.x，无需等待或自签 <code>.hap</code>，直接前往 <a href="../downloads.html">下载中心</a> 下载安装 <strong>Android 正式版 <code>.apk</code></strong> 即可。</li></ul>
+      <h1 id="下载与更新">下载与更新</h1>
+<blockquote><p>本站使用指南按当前开发源码编写。<a href="../downloads.html">下载中心</a>展示已发布的稳定版安装包。阅读开发文档时看到的新入口，未必已经出现在你手里的版本中。</p></blockquote>
+<h2 id="确认自己的版本">确认自己的版本<a class="heading-anchor" href="#确认自己的版本" aria-label="链接到此节">#</a></h2>
+<p>打开「设置 → 帮助与应用 → 关于」，查看应用和构建信息。回到「帮助与应用」，选择「检查更新」按需获取更新信息，再把版本号与<a href="./changelog.html">版本记录</a>对照。不同平台可能提供不同的版本。</p>
+<h2 id="选择安装包">选择安装包<a class="heading-anchor" href="#选择安装包" aria-label="链接到此节">#</a></h2>
+<ul><li><strong>正式版</strong>适合日常阅读和长期存档。下载中心会给出推荐包。需要选择其他架构或格式时，打开<a href="../platforms.html">其他平台版本</a>。</li><li>下载前先确认设备平台、处理器架构和文件格式。页面只显示安装说明时，请按说明核对是否已有对应文件。</li></ul>
+<h2 id="换版本前">换版本前<a class="heading-anchor" href="#换版本前" aria-label="链接到此节">#</a></h2>
+<p>先对照<a href="./sync-server.html">备份与多端同步</a>确认可用的备份与恢复方式。升级后资料结构可能发生变化。保留原资料副本，尤其在准备回退时。把两个程序解压在不同文件夹里，仍可能使用同一份资料。</p>
+<p>Windows 便携包请先完整解压，再从新目录打开 <code>MoriTavern.exe</code>。Android 更新前保留应用内资料，避免先卸载旧版。系统提示来源或安装风险时，先停下并核对下载来源和文件信息。</p>
+<h2 id="核对下载文件">核对下载文件<a class="heading-anchor" href="#核对下载文件" aria-label="链接到此节">#</a></h2>
+<blockquote><p>鸿蒙 v0.5.3 的两份同名 HAP 来自 Huyasi OTA 和 GitHub Releases。它们的应用字节码、原生库和配置内容有差异，具体原因尚未确认。请按来源分别核对，拿不准时先暂停安装。</p></blockquote>
+<p>下载页面提供 SHA-256 时，可将本机计算结果与页面上同一文件对应的值比较。下面以名为 <code>MoriTavern.zip</code> 的文件为例，执行前换成实际文件名。</p>
+<div class="code-wrap"><div class="code-bar"><span>powershell</span><button type="button" class="copy-code">复制</button></div><pre><code>Get-FileHash -LiteralPath '.\MoriTavern.zip' -Algorithm SHA256</code></pre></div>
+<p>Linux 上可以执行 <code>sha256sum MoriTavern.zip</code>。结果不一致时先不要运行该文件，重新确认版本、平台和下载记录。</p>
+<p>遇到问题，可在<a href="https://github.com/hanliu660-gif/MoriTavern/issues" target="_blank" rel="noopener">GitHub Issues</a>附上版本、平台和复现步骤。请移除个人数据和连接信息。</p>
 
       <div class="doc-meta-bar">
-        <span>最后更新于 2026-12-08 · MIT 开源文档</span>
-        <a href="https://github.com/hanliu660-gif/MoriTavern/blob/main/docs-site/content/channels.md" target="_blank" rel="noopener">在 GitHub 上编辑此页 ↗</a>
+        <span>最后更新于 2027-01-01 · <a href="license.txt">许可与上游声明（MITNC-1.0）</a></span>
+        <a href="https://github.com/hanliu660-gif/MoriTavern/issues" target="_blank" rel="noopener">反馈文档问题</a>
       </div>
-      <nav class="pager" aria-label="文档翻页"><a class="pager-card" href="./prompt-inspector.html"><small>← 上一篇</small><strong>请求透视镜与四协议直连</strong></a><a class="pager-card next" href="./agent-workspace.html"><small>下一篇 →</small><strong>任务模式与 Agent 工作台</strong></a></nav>
+      <nav class="pager" aria-label="文档翻页"><a class="pager-card" href="./architecture.html"><small>上一篇</small><strong>本机资料与服务连接</strong></a><a class="pager-card next" href="./changelog.html"><small>下一篇</small><strong>版本更新日志</strong></a></nav>
     </main>
 
     <aside class="toc" aria-label="本页目录">
       <div class="toc-title">本页目录</div>
-      <a class="toc-link lvl-2" href="#一、两个渠道有什么区别？" data-toc-target="一、两个渠道有什么区别？">一、两个渠道有什么区别？</a><a class="toc-link lvl-2" href="#二、切换金丝雀前的安全习惯" data-toc-target="二、切换金丝雀前的安全习惯">二、切换金丝雀前的安全习惯</a><a class="toc-link lvl-2" href="#三、国内直链与-sha-256-核验" data-toc-target="三、国内直链与-sha-256-核验">三、国内直链与 SHA-256 核验</a><a class="toc-link lvl-2" href="#四、各平台首次安装与校验提示" data-toc-target="四、各平台首次安装与校验提示">四、各平台首次安装与校验提示</a><a class="toc-link lvl-3" href="#windows（64-位便携版-zip）" data-toc-target="windows（64-位便携版-zip）">Windows（64 位便携版 .zip）</a><a class="toc-link lvl-3" href="#macos（apple-silicon-arm64dmg-intel-x64dmg）" data-toc-target="macos（apple-silicon-arm64dmg-intel-x64dmg）">macOS（Apple Silicon arm64.dmg / Intel x64.dmg）</a><a class="toc-link lvl-3" href="#linux（appimage-deb-rpm）" data-toc-target="linux（appimage-deb-rpm）">Linux（.AppImage / .deb / .rpm）</a><a class="toc-link lvl-3" href="#android（arm64-签名-apk）" data-toc-target="android（arm64-签名-apk）">Android（ARM64 签名 .apk）</a><a class="toc-link lvl-3" href="#ios（beta-·-未签名侧载-ipa）" data-toc-target="ios（beta-·-未签名侧载-ipa）">iOS（Beta · 未签名侧载 .ipa）</a><a class="toc-link lvl-3" href="#鸿蒙-harmonyos-next（beta-·-未签名原生-hap）" data-toc-target="鸿蒙-harmonyos-next（beta-·-未签名原生-hap）">鸿蒙 HarmonyOS NEXT（Beta · 未签名原生 .hap）</a>
+      <a class="toc-link lvl-2" href="#确认自己的版本" data-toc-target="确认自己的版本">确认自己的版本</a><a class="toc-link lvl-2" href="#选择安装包" data-toc-target="选择安装包">选择安装包</a><a class="toc-link lvl-2" href="#换版本前" data-toc-target="换版本前">换版本前</a><a class="toc-link lvl-2" href="#核对下载文件" data-toc-target="核对下载文件">核对下载文件</a>
     </aside>
   </div>
 
-  <script type="text/plain" id="raw-md"># 正式版（Stable）与金丝雀（Canary）渠道说明
+  <footer class="site-footer"><div><a href="../index.html" class="site-brand"><svg viewBox="0 0 44 44" width="39" height="39" fill="none" aria-hidden="true">
+  <path d="M22 4C12 13 8 19 5 27l13-3L22 4Zm2 5-2 15 13 4L24 9Z" fill="currentColor"/>
+  <path d="M3 31c14-9 24 7 38-2C32 46 16 28 3 35zM32 2l1.4 4.6L38 8l-4.6 1.4L32 14l-1.4-4.6L26 8l4.6-1.4L32 2Z" fill="var(--gilt)"/>
+</svg><span>森屿酒馆</span></a>
+    <nav aria-label="页脚"><a href="../docs/quickstart.html">快速开始</a><a href="../platforms.html">所有平台</a><a href="https://github.com/hanliu660-gif/MoriTavern/issues">问题反馈</a><a href="../docs/license.txt">许可协议</a></nav>
+    <p>© 千飞夏 · MoriTavern 基于 <a href="https://github.com/Sata1949/kedai">Kedai</a> 开发，森屿原创部分采用 MITNC-1.0 许可。</p>
+  </div></footer>
+  <script type="text/plain" id="raw-md"># 下载与更新
 
-为了让日常养老玩家用得安心，同时给喜欢尝鲜与提前适配角色卡/插件的创作者提供快速通道，森屿酒馆在 [下载中心](../downloads.html) 区分了 **正式版（Stable）** 与 **金丝雀（Canary）** 两个发布渠道。
+> 本站使用指南按当前开发源码编写。[下载中心](../../downloads.html)展示已发布的稳定版安装包。阅读开发文档时看到的新入口，未必已经出现在你手里的版本中。
 
-## 一、两个渠道有什么区别？
+## 确认自己的版本
 
-| 维度 | 正式版（Stable） | 金丝雀（Canary / Pre-release） |
-| --- | --- | --- |
-| **定位** | 面向全部日常玩家与长剧情用户，稳定优先 | 面向愿意提前体验主干新特性与架构改进的尝鲜玩家及创作者 |
-| **发版节奏** | 通过全量门禁、自动化测试与实机验收后按语义化版本号发布（如 `v0.4.12`） | 按主干重要里程碑滚动发布 Pre-release，更新频率更高 |
-| **应用内「检查更新」** | 默认**只检查正式版**清单，绝不会把普通玩家静默推向测试版 | 需主动在官网 [下载中心](../downloads.html?channel=canary) 或 GitHub Releases 手动获取 |
-| **数据兼容与回退** | 支持从旧正式版无缝覆盖升级，SQLite 升级前自动触发 `DB-2` 本地备份 | 不保证跨大版本直接降回旧正式版；升级尝鲜前建议先手动导出备份 |
+打开「设置 → 帮助与应用 → 关于」，查看应用和构建信息。回到「帮助与应用」，选择「检查更新」按需获取更新信息，再把版本号与[版本记录](./changelog.md)对照。不同平台可能提供不同的版本。
 
-## 二、切换金丝雀前的安全习惯
+## 选择安装包
 
-1. **先导出一键零密钥备份**：在应用内打开「设置 → 数据与记忆 → 抢救备份 / 综合导出」，保存一份完整备份（严格不含 API Key）。
-2. **建议独立便携目录试用（Windows）**：Windows 端本身是免安装便携版，你可以把金丝雀压缩包解压到单独的新文件夹里试跑，完全不影响主力正式版目录。
-3. **遇到问题请附带版本号反馈**：在 [GitHub Issues](https://github.com/hanliu660-gif/MoriTavern/issues) 反馈时，附带「关于」页里的构建版本与脱敏后的「请求透视镜」快照，能帮助本喵和作者最快定位。
+- **正式版**适合日常阅读和长期存档。下载中心会给出推荐包。需要选择其他架构或格式时，打开[其他平台版本](../../platforms.html)。
+- 下载前先确认设备平台、处理器架构和文件格式。页面只显示安装说明时，请按说明核对是否已有对应文件。
 
-## 三、国内直链与 SHA-256 核验
+## 换版本前
 
-森屿酒馆同时提供 **Huyasi OTA（国内友好高速节点）** 与 **GitHub Releases** 两个官方下载源，两处安装包字节级完全一致。
+先对照[备份与多端同步](./sync-server.md)确认可用的备份与恢复方式。升级后资料结构可能发生变化。保留原资料副本，尤其在准备回退时。把两个程序解压在不同文件夹里，仍可能使用同一份资料。
 
-在 Windows PowerShell 中可通过以下命令核对下载文件的 SHA-256 是否与官网展示一致：
+Windows 便携包请先完整解压，再从新目录打开 `MoriTavern.exe`。Android 更新前保留应用内资料，避免先卸载旧版。系统提示来源或安装风险时，先停下并核对下载来源和文件信息。
+
+## 核对下载文件
+
+> 鸿蒙 v0.5.3 的两份同名 HAP 来自 Huyasi OTA 和 GitHub Releases。它们的应用字节码、原生库和配置内容有差异，具体原因尚未确认。请按来源分别核对，拿不准时先暂停安装。
+
+下载页面提供 SHA-256 时，可将本机计算结果与页面上同一文件对应的值比较。下面以名为 `MoriTavern.zip` 的文件为例，执行前换成实际文件名。
 
 ```powershell
-Get-FileHash .\MoriTavern-v0.4.12-win64-portable.zip -Algorithm SHA256
+Get-FileHash -LiteralPath '.\MoriTavern.zip' -Algorithm SHA256
 ```
 
-在 macOS / Linux / Android Termux 中可使用：
+Linux 上可以执行 `sha256sum MoriTavern.zip`。结果不一致时先不要运行该文件，重新确认版本、平台和下载记录。
 
-```bash
-sha256sum MoriTavern-v0.4.12-android-arm64.apk
-```
-
-> **安全边界重申**：森屿酒馆没有任何静默热更新或后台外联。只有在「设置 → 高级与关于」中手动点击「检查更新」时，才会向 `ota.huyasi.top` 发起一次只读 GET 请求读取最新版本号与校验值。
-
-## 四、各平台首次安装与校验提示
-
-### Windows（64 位便携版 `.zip`）
-
-- **SmartScreen 拦截放行**：个人 MIT 开源项目未购买商业代码签名证书，首次双击 `MoriTavern.exe` 如弹出蓝色 SmartScreen 窗口，点击 **「更多信息 → 仍要运行」** 即可。
-- **完整性校验**：在 PowerShell 中执行 `Get-FileHash .\MoriTavern-v0.4.12-win64-portable.zip -Algorithm SHA256`，核对输出结果与 [下载中心](../downloads.html) 展示的 SHA-256 完全一致。
-
-### macOS（Apple Silicon `arm64.dmg` / Intel `x64.dmg`）
-
-社区版未购买 Apple 商业公证（Notarization），将 `MoriTavern.app` 拖入「应用程序」后首次打开若提示「已损坏，无法打开」或「无法验证开发者」，在「终端」执行以下一行命令清除隔离标记即可正常启动：
-
-```bash
-xattr -cr /Applications/MoriTavern.app
-```
-
-### Linux（`.AppImage` / `.deb` / `.rpm`）
-
-下载 `.AppImage` 通用便携包后，建议先核对 `sha256sum` 并赋予可执行权限再运行（Debian / Ubuntu 与 Fedora / RHEL 用户亦可直接选用对应 `.deb` / `.rpm` 原生包）：
-
-```bash
-sha256sum MoriTavern-*-linux-x64.AppImage
-chmod +x MoriTavern-*-linux-x64.AppImage
-./MoriTavern-*-linux-x64.AppImage
-```
-
-### Android（ARM64 签名 `.apk`）
-
-- 首次打开建议授予 **通知权限**，并在系统电池设置中关闭对森屿酒馆的后台省电强杀，以便发完长文消息后直接息屏，等待原生系统推送回复通知。
-
-### iOS（Beta · 未签名侧载 `.ipa`）
-
-森屿酒馆 iOS 端采用 Tauri 2 Mobile + WKWebView 原生封装，Beta 构建流水线已就绪，通过 GitHub Releases 提供免费开源未签名 `MoriTavern-*-ios-arm64.ipa`（零 App Store 依赖、无内购与订阅，首次云端打包发布后将在 [下载中心](../downloads.html) 自动展示直链）：
-
-- **AltStore / SideStore（免费个人 Apple ID 自签）**：使用普通个人 Apple ID 即可自行签名侧载安装；其中普通免费签名有效期为 7 天，推荐使用 **SideStore** 在手机本地 Wi-Fi 下自动续签，无需每次连接电脑。
-- **TrollStore（巨魔永久签名）**：符合系统版本的设备可直接通过 TrollStore 永久安装未签名 `.ipa`，免 7 天续签限制。
-- **Apple「文件」App 直接导入角色卡**：安装后可通过系统 **「文件」App** 或应用内文件选择器直接导入 `.png` / `.json` 角色卡、世界书与备份包；数据格式与桌面 / Android 端完全互通，支持同 Wi-Fi 局域网配对及自建 MoriSync / WebDAV 端到端加密同步。
-
-### 鸿蒙 HarmonyOS NEXT（Beta · 未签名原生 `.hap`）
-
-面向纯血鸿蒙（HarmonyOS NEXT / API 12+）的原生未签名 `MoriTavern-*-ohos-arm64-v8a.hap`（嵌入 Rust 本地内核与离线 SQLite 数据库，不依赖安卓兼容层），Beta 构建流水线已就绪：
-
-- **Auto-Installer / 小白调试助手自签安装**：在手机「设置 → 系统 → 开发者选项」开启调试后，使用个人华为账号申请免费调试证书，配合 **Auto-Installer** 或 **小白调试助手** 对未签名 `.hap` 重新签名并安装到本机。
-- **多端数据互通**：全部数据离线本地存储，可与 Windows / macOS / Linux / Android 通过局域网配对或自建 MoriSync / WebDAV 进行零知识端到端加密同步。
-- **HarmonyOS 4.x 兼容安卓设备**：如果你的设备仍运行支持安装 APK 的 HarmonyOS 4.x，无需等待或自签 `.hap`，直接前往 [下载中心](../downloads.html) 下载安装 **Android 正式版 `.apk`** 即可。
+遇到问题，可在[GitHub Issues](https://github.com/hanliu660-gif/MoriTavern/issues)附上版本、平台和复现步骤。请移除个人数据和连接信息。
 </script>
   <script src="../assets/site-pages.js"></script>
   <script src="../assets/site-shell.js"></script>

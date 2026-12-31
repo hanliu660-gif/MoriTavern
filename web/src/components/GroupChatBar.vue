@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Phase 4.1：群聊成员点将条（仅当前会话为群聊时渲染，单人会话零可见、零占位）。
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useAppStore } from '../store';
 import {
@@ -13,12 +13,18 @@ import {
 import { showToast } from '../composables/useFeedback';
 
 const store = useAppStore();
-const { currentSessionId, generating } = storeToRefs(store);
+const { currentSessionId, chatRevision, chatUnavailable, generating } = storeToRefs(store);
 
 const group = ref<GroupChatConfig | null>(null);
 const members = ref<GroupMemberView[]>([]);
+const writing = ref(false);
+const blocked = computed(() => writing.value || chatUnavailable.value || generating.value ||
+  !group.value || group.value.session_id !== currentSessionId.value);
+let request = 0;
 
 async function loadGroup(): Promise<void> {
+  const seq = ++request;
+  writing.value = false;
   const sid = currentSessionId.value;
   if (!sid) {
     group.value = null;
@@ -27,19 +33,25 @@ async function loadGroup(): Promise<void> {
   }
   try {
     const res = await getSessionGroupChat(sid);
+    if (seq !== request || currentSessionId.value !== sid) return;
+    if (res.group && res.group.session_id !== sid) throw new Error('群聊会话不一致');
     group.value = res.group;
     members.value = res.members;
   } catch {
+    if (seq !== request || currentSessionId.value !== sid) return;
     group.value = null;
     members.value = [];
   }
 }
 
 async function onPickNext(member: GroupMemberView): Promise<void> {
-  if (!group.value || member.muted) return;
+  if (!group.value || member.muted || blocked.value) return;
+  const seq = ++request;
+  writing.value = true;
   const nextId = group.value.next_speaker_id === member.id ? null : member.id;
   try {
     const res = await setGroupNextSpeaker(group.value.session_id, nextId);
+    if (seq !== request || res.group.session_id !== currentSessionId.value) return;
     group.value = res.group;
     members.value = res.members;
     showToast(
@@ -53,12 +65,17 @@ async function onPickNext(member: GroupMemberView): Promise<void> {
       'info',
     );
   } catch (e: unknown) {
+    if (seq !== request) return;
     showToast(`点将失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+  } finally {
+    if (seq === request) writing.value = false;
   }
 }
 
 async function onToggleMute(member: GroupMemberView): Promise<void> {
-  if (!group.value || generating.value) return;
+  if (!group.value || blocked.value) return;
+  const seq = ++request;
+  writing.value = true;
   const mutedSet = new Set(group.value.muted_ids);
   if (mutedSet.has(member.id)) mutedSet.delete(member.id);
   else mutedSet.add(member.id);
@@ -75,6 +92,7 @@ async function onToggleMute(member: GroupMemberView): Promise<void> {
       next_speaker_id: nextSpeaker,
       muted_ids: nextMuted,
     });
+    if (seq !== request || res.group.session_id !== currentSessionId.value) return;
     group.value = res.group;
     members.value = res.members;
     showToast(
@@ -84,14 +102,18 @@ async function onToggleMute(member: GroupMemberView): Promise<void> {
       'info',
     );
   } catch (e: unknown) {
+    if (seq !== request) return;
     showToast(`切换状态失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+  } finally {
+    if (seq === request) writing.value = false;
   }
 }
 
 async function onTriggerReply(): Promise<void> {
-  if (!group.value || generating.value) return;
+  if (blocked.value) return;
+  const revision = chatRevision.value;
   await store.triggerGroupReply();
-  await loadGroup();
+  if (chatRevision.value === revision) await loadGroup();
 }
 
 function onGroupUpdated(ev: Event): void {
@@ -101,7 +123,10 @@ function onGroupUpdated(ev: Event): void {
   }
 }
 
-watch(currentSessionId, () => {
+watch([currentSessionId, chatRevision], () => {
+  group.value = null;
+  members.value = [];
+  writing.value = false;
   void loadGroup();
 }, { immediate: true });
 
@@ -115,6 +140,7 @@ onMounted(() => {
   window.addEventListener('kedai:group-chat-updated', onGroupUpdated);
 });
 onBeforeUnmount(() => {
+  ++request;
   window.removeEventListener('kedai:group-chat-updated', onGroupUpdated);
 });
 </script>
@@ -143,7 +169,7 @@ onBeforeUnmount(() => {
             last: !group.next_speaker_id && group.last_speaker_id === m.id,
             muted: m.muted,
           }"
-          :disabled="m.muted || generating"
+          :disabled="m.muted || blocked"
           :title="m.muted ? `${m.chara_name}（仅背景设定）` : group.strategy === 'ensemble' ? `点击临时聚光「${m.chara_name}」下一轮主演` : `点击点将「${m.chara_name}」下一位发言`"
           @click="onPickNext(m)"
         >
@@ -157,7 +183,7 @@ onBeforeUnmount(() => {
           type="button"
           class="kd-gbar-role"
           :class="{ muted: m.muted }"
-          :disabled="generating"
+          :disabled="blocked"
           :title="m.muted ? '当前仅作背景设定，点击恢复在场发言' : '点击切换为仅背景设定（不抢话）'"
           @click.stop="onToggleMute(m)"
         >{{ m.muted ? '背景' : '在场' }}</button>
@@ -166,7 +192,7 @@ onBeforeUnmount(() => {
     <button
       type="button"
       class="sv-btn primary sv-btn-sm kd-gbar-act"
-      :disabled="generating"
+      :disabled="blocked"
       title="不发用户消息，直接让指定或下一位群成员接话续演"
       @click="onTriggerReply"
     >▶ 接话</button>

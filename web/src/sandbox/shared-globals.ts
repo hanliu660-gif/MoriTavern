@@ -1,3 +1,4 @@
+import { libraryScopedKey } from '../libraryScope';
 // shared-globals.ts — 跨 realm 卡级共享全局快照桥(JSON 子集)
 //
 // 背景:沙箱「每脚本一个不透明源 iframe」下,卡级脚本挂在 window 上的纯数据全局
@@ -60,7 +61,7 @@ export function sanitizeSharedGlobals(input: unknown): Record<string, unknown> {
 const store = new Map<string, Record<string, unknown>>();
 const subscribers = new Map<string, Set<(globals: Record<string, unknown>) => void>>();
 
-const storageKey = (characterId: string): string => `kedai.card-shared.${characterId}`;
+const storageKey = (characterId: string): string => libraryScopedKey(`kedai.card-shared.${characterId}`);
 
 /** 读角色共享全局快照(无则惰性从 localStorage 水合;跨会话重开仍可读) */
 export function getCardSharedGlobals(characterId: string): Record<string, unknown> {

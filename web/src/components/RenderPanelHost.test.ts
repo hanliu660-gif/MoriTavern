@@ -1,6 +1,9 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
+import { h, nextTick } from 'vue';
+import { isDark } from '../theme';
+import { buildPassivePanel } from '../render';
 import RenderPanelHost from './RenderPanelHost.vue';
 import { getCachedPanelHeight, RENDER_PANEL_CHANNEL, resetPanelHeightCache } from '../renderPanel';
 
@@ -137,4 +140,48 @@ describe('RenderPanelHost 画布宿主', () => {
       resetPanelHeightCache();
     }
   });
+});
+
+it('静态预览展开状态与源码切换同步，重复切换不进入脚本运行页', async () => {
+  const text = '<html><body>海浪<script>void 0</script></body></html>';
+  const wrapper = mount(RenderPanelHost, { slots: { default: () => h('section', { innerHTML: buildPassivePanel(text, 'sea') }) } });
+  try {
+    const button = wrapper.get('.sv-render-panel-toggle');
+    const frame = wrapper.get<HTMLIFrameElement>('[data-kd-static-body]');
+    expect(button.attributes('aria-expanded')).toBe('true');
+    expect(frame.attributes('sandbox')).toBe('');
+    expect(frame.attributes('srcdoc')).toContain('prefers-color-scheme');
+    await button.trigger('click');
+    expect(button.attributes('aria-expanded')).toBe('false');
+    expect(button.attributes('title')).toContain('预览');
+    expect(frame.element.style.display).toBe('none');
+    expect(wrapper.get('pre').text()).toBe(text);
+    await button.trigger('click');
+    expect(button.attributes('aria-expanded')).toBe('true');
+    expect(frame.element.style.display).toBe('');
+    expect(wrapper.find('pre').exists()).toBe(false);
+    expect(wrapper.find('[data-kd-render-frame]').exists()).toBe(false);
+  } finally { wrapper.unmount(); }
+});
+
+it('切换明暗和重新挂载缓存静态页时跟随当前主题，不重载执行页或放宽沙箱', async () => {
+  const before = isDark.value;
+  isDark.value = false;
+  const oldHtml = buildPassivePanel('<html><body>夜航<script>void 0</script></body></html>', 'night');
+  isDark.value = true;
+  const wrapper = mount(RenderPanelHost, { slots: { default: () => h('section', { innerHTML: oldHtml }) } });
+  try {
+    const frame = wrapper.get<HTMLIFrameElement>('[data-kd-static-body]');
+    expect(frame.attributes('srcdoc')).toContain('data-kd-static-tone="dark"');
+    isDark.value = false;
+    await nextTick();
+    expect(frame.attributes('srcdoc')).toContain('data-kd-static-tone="light"');
+    expect(frame.attributes('srcdoc')).toContain('夜航');
+    expect(frame.attributes('sandbox')).toBe('');
+    expect(frame.attributes('srcdoc')).toContain("default-src 'none'");
+    expect(wrapper.find('[data-kd-render-frame]').exists()).toBe(false);
+  } finally {
+    wrapper.unmount();
+    isDark.value = before;
+  }
 });

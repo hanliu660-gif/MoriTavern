@@ -4,14 +4,12 @@
 // 故 .css 一律走 node:fs 读取,`.vue` 用 `?raw`。
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import settingsHubSource from '../components/SettingsHub.vue?raw';
+import readerSectionSource from '../components/reader/ReaderSection.vue?raw';
 import memoryPanelSource from '../components/MemoryPanel.vue?raw';
 import skeletonBlockSource from '../components/SkeletonBlock.vue?raw';
 import splashScreenSource from '../components/SplashScreen.vue?raw';
-import chatRecordsSource from '../components/ChatRecords.vue?raw';
+import hubSessionsSource from '../components/character-hub/CharacterStatsTab.vue?raw';
 import chatWindowSource from '../components/ChatWindow.vue?raw';
-import taskHistorySource from '../components/sidebar/TaskHistoryList.vue?raw';
-import taskExecutionSource from '../components/task/TaskExecutionPanel.vue?raw';
 import appSource from '../App.vue?raw';
 
 /** 读取相对本测试文件的源码文本(readFileSync 直接接受 file: URL)。 */
@@ -22,7 +20,7 @@ const baseCss = readText('base.css');
 const shellCss = readText('shell.css');
 const panelsCss = readText('panels.css');
 const contentCss = readText('content.css');
-const taskCss = readText('task.css');
+const diagnosticsCss = readText('diagnostics.css');
 const mobileCss = readText('mobile.css');
 
 /** 行级过滤:含关键词但不含 var() 引用(用于「无裸值」类断言)。 */
@@ -34,49 +32,40 @@ const linesWithBare = (text: string, keyword: string): string[] =>
 describe('UIP-9 动效词汇源码契约', () => {
   it('UIP-9a:入场动画唯一来源是 content.css 的 @keyframes sv-list-in,旧三条已清除', () => {
     expect(contentCss).toContain('@keyframes sv-list-in');
-    for (const css of [taskCss, shellCss, panelsCss, baseCss, mobileCss]) {
+    for (const css of [diagnosticsCss, shellCss, panelsCss, baseCss, mobileCss]) {
       expect(css).not.toContain('@keyframes sv-list-in');
       expect(css).not.toContain('@keyframes sv-msg-in');
       expect(css).not.toContain('@keyframes hub-sub-in');
       expect(css).not.toContain('@keyframes memory-row-in');
     }
-    expect(settingsHubSource).not.toContain('@keyframes hub-sub-in');
+    expect(readerSectionSource).not.toContain('@keyframes hub-sub-in');
     expect(memoryPanelSource).not.toContain('@keyframes memory-row-in');
   });
 
-  it('UIP-9a:六类消费者都改挂唯一 sv-list-in(最新消息/回执条/面板 tab/任务列表/设置二级项/记忆行)', () => {
+  it('UIP-9a:六类消费者都改挂唯一 sv-list-in(最新消息/回执条/面板 tab/生成时间线/设置二级项/记忆行)', () => {
     // 仅最新楼层(.sv-msg-enter)播入场动画，消除虚拟滚动高速滑动时的老消息重播闪烁
     expect(shellCss).toMatch(/\.sv-msg\.sv-msg-enter \{[^}]*animation: sv-list-in /);
     expect(panelsCss).toMatch(/\.sv-feedback \{[^}]*animation: sv-list-in /);
     expect(panelsCss).toMatch(
       /\.sv-agent-tab,\s*\n\.sv-calltrace-tab \{[^}]*animation: sv-list-in /,
     );
-    expect(taskCss).toMatch(/\.sv-task-step \{ animation: sv-list-in /);
-    expect(taskCss).toMatch(/\.sv-timeline-item \{ animation: sv-list-in /);
-    // SettingsHub 改由滑动指示条承接导航切换，不再重复定义旧 hub-sub-in
-    expect(settingsHubSource).toContain('useSlidingIndicator');
+    expect(diagnosticsCss).toMatch(/\.sv-timeline-item \{ animation: sv-list-in /);
+    expect(readerSectionSource).toContain("turn.value = 'step-next'");
+    expect(readerSectionSource).toContain("turn.value = 'step-prev'");
     expect(memoryPanelSource).toContain('animation: sv-list-in var(--dur-normal) var(--ease-out) backwards;');
   });
 
-  it('UIP-9b:scale 脉冲共用 sv-pulse-scale(时间线/状态点闪点/空态呼吸),旧名 sv-tl-pulse 已无', () => {
-    expect(taskCss).toContain('@keyframes sv-pulse-scale');
-    expect(taskCss).not.toContain('sv-tl-pulse');
-    expect(taskCss).toMatch(/\.sv-dot-flash \{ animation: sv-pulse-scale /);
+  it('UIP-9b:scale 脉冲共用 sv-pulse-scale(时间线/空态呼吸),旧名 sv-tl-pulse 已无', () => {
+    expect(diagnosticsCss).toContain('@keyframes sv-pulse-scale');
+    expect(diagnosticsCss).not.toContain('sv-tl-pulse');
     expect(shellCss).toMatch(/\.sv-empty-geo \.sq\.deep \{[^}]*animation: sv-pulse-scale /);
-  });
-
-  it('UIP-9b:状态点挂闪点类与 :key(状态变更时节点重建重播)', () => {
-    expect(taskHistorySource).toContain('sv-dot-flash');
-    expect(taskHistorySource).toContain(':key="t.status"');
-    expect(taskExecutionSource).toContain('sv-dot-flash');
-    expect(taskExecutionSource).toContain(':key="st.status"');
   });
 
   it('UIP-9c:--transition-* 兼容别名已删除且全仓无引用,--ease-in-out 已建', () => {
     expect(tokensCss).toContain('--ease-in-out: ease-in-out;');
     // 断言的是「定义已删」——注释里提到旧别名名不算引用
     expect(tokensCss).not.toMatch(/^\s*--transition-(fast|normal):/m);
-    for (const text of [tokensCss, baseCss, shellCss, panelsCss, contentCss, taskCss, mobileCss, settingsHubSource, memoryPanelSource, appSource]) {
+    for (const text of [tokensCss, baseCss, shellCss, panelsCss, contentCss, diagnosticsCss, mobileCss, readerSectionSource, memoryPanelSource, appSource]) {
       expect(text).not.toContain('var(--transition-');
     }
     // 全局域不得再有裸 ease-in-out(tokens.css 的定义行除外)
@@ -85,7 +74,7 @@ describe('UIP-9 动效词汇源码契约', () => {
       ['shell.css', shellCss],
       ['panels.css', panelsCss],
       ['content.css', contentCss],
-      ['task.css', taskCss],
+      ['diagnostics.css', diagnosticsCss],
       ['mobile.css', mobileCss],
     ] as const) {
       expect(linesWithBare(css, 'ease-in-out'), `${name} 残留裸 ease-in-out`).toEqual([]);
@@ -98,14 +87,13 @@ describe('UIP-9 动效词汇源码契约', () => {
     );
   });
 
-  it('UIP-9e:移动端抽屉遮罩经 sv-fade 过渡 + 方向模式切换与浮层 sv-pop 统一收口', () => {
-    expect(appSource).toMatch(/<Transition name="sv-fade">[\s\S]*sv-drawer-backdrop/);
-    expect(contentCss).toContain('.sv-mode-forward-enter-from');
-    expect(contentCss).toContain('.sv-mode-back-enter-from');
+  it('阅读器抽屉与弹窗复用过渡，主入口没有退役的顶层模式切换', () => {
+    const reader = readText('../components/reader/Volume.vue');
+    expect(reader).toContain('<Transition name="reader-drawer"');
+    expect(reader).toContain('<Transition name="sv-modal"');
     expect(contentCss).toContain('.sv-pop-enter-active');
-    expect(appSource).toContain('sv-mode-forward');
-    expect(appSource).toContain('sv-mode-back');
     expect(appSource).toContain('name="sv-pop"');
+    expect(appSource).not.toMatch(/sv-mode-forward|sv-mode-back/);
   });
 
   it('UIP-13:骨架脉冲唯一名与令牌化,且不引渐变(构成主义约束)', () => {
@@ -118,7 +106,7 @@ describe('UIP-9 动效词汇源码契约', () => {
   });
 
   it('UIP-14:splash 逐字延迟令牌化(JS 只传序号)+ 分区标题稳定渲染', () => {
-    expect(settingsHubSource).toContain('sv-hub-content-title');
+    expect(readerSectionSource).toContain('<h2><Icon :name="item.icon" />{{ item.label }}</h2>');
     // 启动逐字:全仓最后一处 JS 裸时长收编——JS 侧只传 --i,延迟由 scoped CSS 令牌 calc 求值
     expect(splashScreenSource).toContain("'--i': i");
     expect(splashScreenSource).not.toContain('animationDelay');
@@ -137,11 +125,11 @@ describe('UIP-9 动效词汇源码契约', () => {
     expect(contentCss).toMatch(/\.sv-list-enter-active,\s*\n\.sv-list-leave-active \{/);
     expect(contentCss).toMatch(/\.sv-list-move \{[^}]*transition: transform var\(--dur-normal\) var\(--ease-out\);/);
     expect(memoryPanelSource).toContain('name="sv-list"');
-    expect(chatRecordsSource).toContain('name="sv-list"');
+    expect(hubSessionsSource).toContain('name="sv-list"');
     // 列表有内容时静默刷新(骨架只在无内容时占位),否则刷新会卸载 TransitionGroup 丢了退场
-    expect(chatRecordsSource).toMatch(/v-if="loading && sessions\.length === 0"/);
+    expect(hubSessionsSource).toContain('(loading || busy) && !sessions.length');
     // 退场行钉位:flex 容器里 absolute 静态位置会跑到顶端,须在 before-leave 里量取 offset 钉住
-    for (const src of [memoryPanelSource, chatRecordsSource]) {
+    for (const src of [memoryPanelSource, hubSessionsSource]) {
       expect(src).toContain('@before-leave="pinLeavingRow"');
       expect(src).toContain("e.style.position = 'absolute'");
     }
@@ -169,4 +157,16 @@ describe('UIP-9 动效词汇源码契约', () => {
       /\.sv-input:focus, \.sv-select:focus \{[^}]*box-shadow: var\(--shadow-pink-strong\);[^}]*\}/,
     );
   });
+});
+
+it('遮罩只淡入淡出，位移交给面板；独立选择器和会话列表也有各自的落点', () => {
+  const rules = [...contentCss.matchAll(/([^{}]+)\{([^{}]+)\}/g)];
+  const masks = rules.filter(([, selector]) => /\.sv-sheet-(?:enter-from|leave-to)\s*$/.test(selector));
+  expect(masks).toHaveLength(1);
+  expect(masks[0][2]).not.toContain('transform');
+  expect(contentCss).toContain('.sv-sess-sheet');
+  expect(contentCss).toMatch(/@media \(prefers-reduced-motion: reduce\) \{[\s\S]*transition-property: none/);
+  expect(contentCss).toContain('.sv-mp-sheet');
+  expect(contentCss).toContain('.sv-gs-sheet');
+  expect(readText('../components/reader/Volume.vue')).toContain("'reader-inline' : 'sv-sheet'");
 });

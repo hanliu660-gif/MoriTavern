@@ -10,7 +10,7 @@
 import type { MvuVariables } from './mvu/variables';
 import { collectInitVars, deepMerge } from './mvu/initvar';
 import { expandDisplayMacros } from './render';
-import { setMvuHostContext, flushJqReady } from './mvu/host';
+import { getActiveVariables, setMvuHostContext, flushJqReady } from './mvu/host';
 import { executeSandboxedCharacterScript, readCardGlobals, type SandboxCleanup } from './characterScriptSandbox';
 import type { TavernRuntimeHub } from './composables/useTavernRuntimeHub';
 import type { SandboxExecutionContext } from './sandbox/protocol';
@@ -64,6 +64,7 @@ export type CharacterScriptExecutor = (
   code: string,
   context: {
     container: HTMLElement;
+    signal?: AbortSignal;
     variables: MvuVariables;
     characterId?: string;
     globals?: Record<string, unknown>;
@@ -78,17 +79,72 @@ interface ActiveExecution {
   containers: HTMLElement[];
 }
 
+interface ScriptScope {
+  root: HTMLElement;
+  messageId: number;
+  key: string;
+  controller: AbortController;
+  disposers: SandboxCleanup[];
+  starting?: MvuVariables;
+}
+
+function runCleanup(dispose: SandboxCleanup) {
+  try { dispose(); } catch { /* 一条脚本退出失败不能阻塞其他脚本或授权撤回。 */ }
+}
+
 export class ScriptRunner {
   private initVarCacheKey = '';
   private initVarCache: MvuVariables | null = null;
-  /** 已成功执行的渲染容器;WeakSet 不阻止 Vue 卸载后的 DOM 被回收。 */
-  private readonly executedContainers = new WeakSet<HTMLElement>();
-  /** 每个渲染容器关联的长期沙箱清理器,供事件回调在初始执行结束后继续工作。 */
-  private readonly cleanups = new Map<HTMLElement, SandboxCleanup[]>();
+  // 从启动前登记到容器销毁，保留同一容器一次执行的约束。不能等所有脚本都启动后才登记。
+  private readonly scopes = new Map<HTMLElement, ScriptScope>();
+  private readonly observers = new Map<HTMLElement, MutationObserver>();
   /** 同一消息渲染实例的执行中任务,用于合并并发/重复调度。 */
   private readonly inFlight = new Map<string, ActiveExecution>();
 
   constructor(private readonly execute: CharacterScriptExecutor = executeSandboxedCharacterScript) {}
+
+  // Vue 卸载整行时走 releaseMessage。编辑、切版本和深度变化也可能仅替换 v-html 内部容器。
+  private watchContainers(root: HTMLElement) {
+    if (this.observers.has(root)) return;
+    const Observer = root.ownerDocument?.defaultView?.MutationObserver;
+    if (!Observer) return;
+    const observer = new Observer(records => {
+      if (!records.some(record => record.removedNodes.length)) return;
+      for (const [container, scope] of this.scopes) {
+        if (scope.root === root && !root.contains(container)) this.releaseScope(container, scope);
+      }
+    });
+    observer.observe(root, { childList: true, subtree: true });
+    this.observers.set(root, observer);
+  }
+
+  private clearStartup(scope: ScriptScope) {
+    if (scope.starting && getActiveVariables() === scope.starting) setMvuHostContext(null);
+    scope.starting = undefined;
+  }
+
+  private releaseScope(container: HTMLElement, scope: ScriptScope): number {
+    if (this.scopes.get(container) !== scope) return 0;
+    this.scopes.delete(container);
+    if (this.inFlight.get(scope.key)?.containers.includes(container)) this.inFlight.delete(scope.key);
+    this.clearStartup(scope);
+    const disposers = scope.disposers.splice(0);
+    for (const dispose of disposers) runCleanup(dispose);
+    scope.controller.abort();
+    const root = scope.root;
+    if (this.observers.has(root) && !Array.from(this.scopes.values()).some(item => item.root === root)) {
+      this.observers.get(root)?.disconnect();
+      this.observers.delete(root);
+    }
+    return disposers.length;
+  }
+
+  /** 只释放即将卸载的楼层，不影响其他楼与角色常驻沙箱。 */
+  releaseMessage(messageId: number) {
+    for (const [container, scope] of this.scopes) {
+      if (scope.messageId === messageId) this.releaseScope(container, scope);
+    }
+  }
 
   /** [InitVar] 解析结果缓存:key = 角色 id + 条目内容指纹;角色切换/条目变化时自动失效 */
   private cachedInitVars(ctx: ScriptRunContext): MvuVariables {
@@ -152,30 +208,45 @@ export class ScriptRunner {
       for (let index = 0; index < blocks.length; index += 1) {
         const block = blocks[index];
         const container = containers[index];
-        if (this.executedContainers.has(container)) continue;
-        const blockCleanups: SandboxCleanup[] = [];
+        const live = () => ctx.isAuthorized(ctx.characterId, ctx.scriptHash) &&
+          (typeof root.contains !== 'function' || root.contains(container));
+        if (!live()) return;
+        const previous = this.scopes.get(container);
+        if (previous?.key === executionKey) continue;
+        if (previous) this.releaseScope(container, previous);
+        const scope: ScriptScope = {
+          root, messageId: msgId, key: executionKey, controller: new AbortController(), disposers: [], starting: vars,
+        };
+        const { signal } = scope.controller;
+        this.scopes.set(container, scope);
+        this.watchContainers(root);
         setMvuHostContext({ container, variables: vars });
+        let completed = false;
         try {
           for (const code of block.scripts) {
             const result = await this.execute(code, {
-              container,
+              container, signal,
               variables: deepCopy(vars),
               characterId: ctx.characterId,
               globals,
               rpcExtensions: ctx.rpcExtensions,
               ...(ctx.runtimeHub ? { runtimeHub: ctx.runtimeHub } : {}),
             });
-            if (typeof result === 'function') blockCleanups.push(result as SandboxCleanup);
+            if (typeof result === 'function') {
+              if (signal.aborted) runCleanup(result as SandboxCleanup);
+              else scope.disposers.push(result as SandboxCleanup);
+            }
+            if (signal.aborted || !live()) return;
           }
-          // 保留宿主自身 ready 队列兼容,角色卡代码只通过 iframe RPC 修改白名单 DOM。
           await flushJqReady();
-          if (blockCleanups.length > 0) this.cleanups.set(container, blockCleanups);
-          this.executedContainers.add(container);
+          if (signal.aborted || !live()) return;
+          completed = true;
         } catch (error) {
-          for (const dispose of blockCleanups) dispose();
+          if (signal.aborted) return;
           throw error;
         } finally {
-          setMvuHostContext(null);
+          this.clearStartup(scope);
+          if (!completed) this.releaseScope(container, scope);
         }
       }
     })();
@@ -190,13 +261,8 @@ export class ScriptRunner {
   /** 释放长期沙箱及其宿主 DOM 事件监听器;组件卸载或会话切换时调用。 */
   cleanup(): number {
     let count = 0;
-    for (const disposers of this.cleanups.values()) {
-      for (const dispose of disposers) {
-        dispose();
-        count += 1;
-      }
-    }
-    this.cleanups.clear();
+    for (const [container, scope] of this.scopes) count += this.releaseScope(container, scope);
+    this.inFlight.clear();
     return count;
   }
 }

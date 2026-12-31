@@ -1,213 +1,84 @@
 <script setup lang="ts">
-// 设置区：关于与教程（聚焦新手引导与场景速查手册；版本检查与 OTA 更新已独立至「版本与更新」）
-import { useAppStore } from '../../store';
-import type { SettingsNavRequest } from '../../onboarding';
-import { ABOUT_SECTIONS, STEP_COPY, aboutSectionLines, type AboutSectionCopy } from '../../utils/tutorialCopy';
+import { onMounted, ref } from 'vue';
+import { health } from '../../api/health';
+import { emitOpenExternal } from '../../composables/useExternalLinks';
+import { formatBuildInfoText } from './settingsRoutes';
+import Logo from '../reader/Logo.vue';
 
-const store = useAppStore();
+withDefaults(defineProps<{ show?: boolean }>(), { show: true });
+const build = ref('');
+const unavailable = ref(false);
+const license = ref('');
+const licenseFailed = ref(false);
 
-const props = withDefaults(
-  defineProps<{
-    show?: boolean;
-  }>(),
-  {
-    show: true,
-  },
-);
-
-const TASK_ONLY_SECTIONS = new Set(['agent', 'flow', 'mcp', 'exec', 'coding', 'literary', 'vision']);
-const ROLEPLAY_ONLY_SECTIONS = new Set(['prompt', 'userPersona', 'imageGen', 'tts']);
-const ROLEPLAY_ONLY_PANELS = new Set(['worldbooks', 'memory', 'records', 'scripts', 'quickReplies', 'imageGallery', 'groupChat', 'phoneSim']);
-
-function jumpNav(nav?: SettingsNavRequest): void {
-  if (!nav) return;
-  if (nav.kind === 'panel') {
-    if (ROLEPLAY_ONLY_PANELS.has(nav.panel) && store.appMode !== 'roleplay') {
-      store.setAppMode('roleplay');
-    }
-    store.openSettingsPanel(nav.panel);
-  } else {
-    if (TASK_ONLY_SECTIONS.has(nav.section) && store.appMode !== 'task') {
-      store.setAppMode('task');
-    } else if (ROLEPLAY_ONLY_SECTIONS.has(nav.section) && store.appMode !== 'roleplay') {
-      store.setAppMode('roleplay');
-    }
-    store.openSettingsAt(nav.section);
-  }
+async function readVersion() {
+  unavailable.value = false;
+  try { build.value = formatBuildInfoText(await health()); }
+  catch { unavailable.value = true; }
+  if (!build.value) unavailable.value = true;
+}
+onMounted(readVersion);
+async function loadLicense() {
+  if (license.value) return;
+  licenseFailed.value = false;
+  try { license.value = (await import('./projectLicense')).projectLicense; }
+  catch { licenseFailed.value = true; }
 }
 
-function jumpTo(section: AboutSectionCopy): void {
-  jumpNav(section.nav);
-}
-
-function shortBtnLabel(navLabel?: string): string {
-  if (!navLabel) return '前往';
-  const parts = navLabel.split('·');
-  return parts[parts.length - 1].trim() || navLabel;
-}
-
-function openOnboarding(): void {
-  window.dispatchEvent(new CustomEvent('kedai:settings-navigate', { detail: { close: true } }));
-  store.onboardingOpen = true;
-}
 </script>
 
 <template>
-  <div v-show="props.show" class="sv-field">
-    <div class="sv-field-label"><span class="sv-supreme blue" /> 新手引导与速查手册</div>
-
-    <div class="sv-data-row about-block">
-      <div class="info">
-        <b>新手引导</b>
-        <span>角色扮演（5 步）与任务工作台（4 步）两套精简引导，随时可重新打开。</span>
+  <article v-show="show" class="about">
+    <header>
+      <Logo />
+      <h3>森屿酒馆</h3>
+      <span>MoriTavern</span>
+    </header>
+    <dl>
+      <div>
+        <dt>当前版本</dt>
+        <dd v-if="unavailable">暂时无法读取 <button class="sv-btn ghost" @click="readVersion">重试</button></dd>
+        <dd v-else>{{ build || '正在读取…' }}</dd>
       </div>
-      <div class="about-head-btns">
-        <button
-          type="button"
-          class="sv-btn primary sv-btn-sm shrink-0 whitespace-nowrap"
-          @click="openOnboarding"
-        >
-          打开新手引导
-        </button>
-        <button
-          type="button"
-          class="sv-btn ghost sv-btn-sm shrink-0 whitespace-nowrap"
-          @click="store.openSettingsAt('updates')"
-        >
-          检查更新 →
-        </button>
-      </div>
-    </div>
-
-    <div class="sv-field-label sub">场景速查手册</div>
-
-    <template v-for="section in ABOUT_SECTIONS" :key="section.heading">
-      <!-- 分步直达卡片（如「快速上手」5 步：每步独立编号 + 独立直达按钮，告别整块长文） -->
-      <div v-if="section.stepCards" class="sv-data-row about-block about-steps-card">
-        <div class="info">
-          <b>{{ section.heading }}</b>
-          <div class="about-step-list">
-            <div v-for="(stepId, idx) in section.steps" :key="stepId" class="about-step-row">
-              <span class="about-step-num">{{ idx + 1 }}</span>
-              <div class="about-step-body">
-                <div class="about-step-title">{{ STEP_COPY[stepId].title }}</div>
-                <span v-for="(line, li) in STEP_COPY[stepId].lines" :key="li" class="ob-fact">{{ line }}</span>
-              </div>
-              <button
-                v-if="STEP_COPY[stepId].nav"
-                type="button"
-                class="sv-btn ghost sv-btn-sm shrink-0 whitespace-nowrap"
-                @click="jumpNav(STEP_COPY[stepId].nav)"
-              >
-                {{ shortBtnLabel(STEP_COPY[stepId].navLabel) }} →
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- 常规场景速查卡 -->
-      <div v-else class="sv-data-row about-block">
-        <div class="info">
-          <b>{{ section.heading }}</b>
-          <span v-for="(line, i) in aboutSectionLines(section)" :key="i" class="ob-fact">{{ line }}</span>
-        </div>
-        <button
-          v-if="section.nav"
-          type="button"
-          class="sv-btn ghost sv-btn-sm shrink-0 whitespace-nowrap"
-          @click="jumpTo(section)"
-        >
-          {{ section.navLabel || '直达' }} →
-        </button>
-      </div>
-    </template>
-  </div>
+      <div><dt>作者</dt><dd>千飞夏</dd></div>
+      <div><dt>致谢</dt><dd>基于十七凌云的 Sata1949/kedai 开发</dd></div>
+      <div><dt>项目主页</dt><dd><button class="repo" @click="emitOpenExternal('https://github.com/hanliu660-gif/MoriTavern')">GitHub · MoriTavern ↗</button></dd></div>
+    </dl>
+    <details class="upd-license" @toggle="($event.target as HTMLDetailsElement).open && loadLicense()">
+      <summary>软件许可 · MITNC-1.0（MIT + NO CLAUDE）</summary>
+      <p>森屿自有部分适用 MITNC-1.0。上游 Kedai 保留 MIT 许可，第三方内容沿用各自的许可。</p>
+      <pre v-if="license" tabindex="0" aria-label="软件许可全文及上游声明">{{ license }}</pre>
+      <button v-else-if="licenseFailed" type="button" class="sv-btn ghost" @click="loadLicense">重新读取本机许可</button>
+      <span v-else role="status">正在读取本机许可…</span>
+    </details>
+  </article>
 </template>
 
 <style scoped>
-.about-block {
-  align-items: flex-start;
-  gap: var(--space-3);
-}
-.about-block .info {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1-5);
-  line-height: 1.55;
+.about { max-width:620px; margin:auto; line-height:1.65; font-size:14px }
+header { padding:24px 0; text-align:center; color:var(--sv-ink-dim) }
+.emblem { display:inline-block; --logoLight:var(--sv-pink); color:var(--sv-pink-deep); width:68px; height:68px }
+h3 { font:700 26px/1.4 var(--scene-book,serif); margin:14px 0 3px; letter-spacing:.1em; color:var(--sv-ink) }
+dl > div { display:grid; grid-template-columns:5em 1fr; gap:12px; padding:15px 0; border-bottom:1px solid var(--sv-line) }
+dt { color:var(--sv-ink-dim) }
+dd { margin:0; user-select:text }
+.repo { color:var(--sv-pink-deep); font:inherit; text-align:left; padding:0; border:none; background:none; cursor:pointer }
+.upd-license {
+  margin-top: 10px;
+  font-size: 13px;
+  line-height: 1.6;
   min-width: 0;
-  flex: 1;
 }
-.about-block .info b {
-  margin-bottom: calc(var(--space-1) / 2);
+.upd-license summary {
+  cursor: pointer;
 }
-.about-head-btns {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-1-5);
-  flex: none;
+.upd-license pre {
+  max-height: 40vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  user-select: text;
 }
-.about-step-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  margin-top: var(--space-1);
-}
-.about-step-row {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-2-5);
-  padding-top: var(--space-2);
-  border-top: var(--bw-thin) solid var(--sv-line);
-}
-.about-step-row:first-child {
-  padding-top: 0;
-  border-top: 0;
-}
-.about-step-num {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  margin-top: 1px;
-  border-radius: 999px;
-  background: var(--sv-pink-light);
-  color: var(--sv-pink-deep);
-  font-size: 11px;
-  font-weight: 800;
-}
-.about-step-body {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-  flex: 1;
-}
-.about-step-title {
-  font-size: var(--text-sm);
-  font-weight: 700;
-  color: var(--sv-ink);
-}
-@media (max-width: 767px) {
-  .about-block {
-    flex-direction: column;
-    align-items: stretch;
-  }
-  .about-head-btns {
-    width: 100%;
-  }
-  .about-step-row {
-    flex-wrap: wrap;
-  }
-  .about-step-body {
-    flex: 1 1 calc(100% - 36px);
-  }
-  .about-step-row > .sv-btn {
-    margin-left: calc(var(--space-5) + var(--space-2-5));
-    align-self: flex-start;
-  }
-}
+summary { padding-block:12px; font-weight:600 }
 </style>

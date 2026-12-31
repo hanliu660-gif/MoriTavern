@@ -1,9 +1,12 @@
 <script setup lang="ts">
+import ScriptPanelIcon from './ScriptPanelIcon.vue';
 // 卡级/全局脚本按钮栏（C9 + Route B）：展示角色卡 tavern_helper 静态/动态按钮，
 // 以及带独立控制面板的全局/预设酒馆脚本入口按钮；两者皆空时自动隐藏不占位。
 import { computed } from 'vue';
-import { openScriptPanel, type ScriptPanelTarget } from '../composables/useGlobalTavernScripts';
-import { triggerCardScriptButton, useCardScriptButtons } from '../utils/cardScriptButtons';
+import type { ScriptPanelTarget } from '../composables/useGlobalTavernScripts';
+import { useCardScriptButtons } from '../utils/cardScriptButtons';
+import { safeModeActive } from '../composables/useSafeMode';
+import { activateScriptShortcut, availableShortcuts } from '../composables/scriptShortcuts';
 import { useQuickBar } from '../utils/quickBar';
 
 const props = withDefaults(
@@ -19,38 +22,26 @@ const props = withDefaults(
 
 const buttons = useCardScriptButtons();
 const qb = useQuickBar();
-const visibleCardButtons = computed(() =>
-  props.showCardButtons && !(qb.config.value.enabled && qb.config.value.includeCardScripts)
-    ? buttons.value
-    : [],
-);
-const showStandalone = computed(
-  () => visibleCardButtons.value.length > 0 || props.panelScripts.length > 0,
+const entries = computed(() =>
+  qb.config.value.enabled && qb.config.value.includeCardScripts
+    ? []
+    : availableShortcuts(props.panelScripts, buttons.value, props.showCardButtons, safeModeActive.value),
 );
 </script>
 
 <template>
-  <div v-if="showStandalone" class="kd-script-buttons" role="toolbar" aria-label="酒馆脚本工具栏">
+  <div v-if="entries.length" class="kd-script-buttons" role="toolbar" aria-label="酒馆脚本工具栏">
     <span class="kd-script-buttons-label">脚本</span>
     <button
-      v-for="panel in props.panelScripts"
-      :key="`panel:${panel.id}`"
+      v-for="entry in entries"
+      :key="entry.key"
       type="button"
       class="sv-btn ghost sv-btn-sm kd-script-btn"
-      :title="`打开「${panel.name}」独立控制面板`"
-      @click="openScriptPanel(panel)"
+      :title="entry.title"
+      @click="activateScriptShortcut(entry, () => entries.includes(entry))"
     >
-      面板 · {{ panel.name }}
-    </button>
-    <button
-      v-for="btn in visibleCardButtons"
-      :key="btn.name"
-      type="button"
-      class="sv-btn ghost sv-btn-sm kd-script-btn"
-      :title="btn.scriptName ? `${btn.scriptName} · ${btn.name}` : btn.name"
-      @click="triggerCardScriptButton(btn.name)"
-    >
-      {{ btn.name }}
+      <ScriptPanelIcon :icon="entry.panel?.icon" />
+      {{ entry.label }}
     </button>
   </div>
 </template>

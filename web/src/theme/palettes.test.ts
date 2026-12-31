@@ -1,7 +1,7 @@
 // 配色方案契约(2026-11-03;2026-11-07 改为「数据是唯一真相源 + CSS 生成物同步断言」)。
 //
 // 两层断言:
-// 1. 数据层(web/src/theme/palettes.ts):每套配色必须给足 17 个令牌(明/暗档按 darkOnly 规则),
+// 1. 数据层(web/src/theme/palettes.ts):每套配色必须给足 22 个令牌(明/暗档按 darkOnly 规则),
 //    对比度达标(正文 ≥ 7:1、次要文字 ≥ 4.5:1、重块 ≥ 4.5:1),纯黑配色不得出现亮块/纯白;
 // 2. 生成物层(web/src/styles/palettes.css):由 tools/generate-tokens.mjs 从数据生成,
 //    这里逐键逐值比对,确保 CSS 没被手改(门禁 web: tokens-sync 的 --check 是同一约束的粗粒度版)。
@@ -10,7 +10,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import {
-  DEFAULT_PALETTE_ID,
+  PALETTE_LEGACY_ALIASES,
   PALETTES,
   PALETTE_EXTRA_TOKEN_KEYS,
   PALETTE_TOKEN_KEYS,
@@ -72,8 +72,6 @@ function ratio(fg: string, bg: string): number {
   return (hi + 0.05) / (lo + 0.05);
 }
 
-const nonDefault = PALETTES.filter((p) => p.id !== DEFAULT_PALETTE_ID);
-
 const lightSelector = (id: string): string => `:root[data-palette='${id}']:not([data-theme='dark'])`;
 const darkSelector = (id: string): string => `:root[data-theme='dark'][data-palette='${id}']`;
 
@@ -85,25 +83,23 @@ function modesOf(palette: PaletteDefinition): Mode[] {
 /** 从数据里取某档令牌;数据缺档直接抛错(测试消息里能一眼看出哪套哪档)。 */
 function tokensOf(palette: PaletteDefinition, mode: Mode): TokenRecord {
   const tokens = palette.tokens;
-  if (!tokens) throw new Error(`配色 ${palette.id} 没有 tokens(只有 default 允许省略)`);
+  if (!tokens) throw new Error(`配色 ${palette.id} 没有 tokens`);
   const record = mode === 'light' ? tokens.light : tokens.dark;
   if (!record) throw new Error(`配色 ${palette.id} 缺 ${mode} 档令牌`);
   return record as TokenRecord;
 }
 
 describe('配色数据(palettes.ts = 唯一真相源)', () => {
-  it('默认配色走基底,其余每套必须自带 tokens', () => {
+  it('只提供四套插画主题，每套都具备材质和配色', () => {
+    expect(PALETTES.map(p => p.id)).toEqual(['dusk', 'lagoon', 'lodge', 'celadon-matte']);
     for (const p of PALETTES) {
-      if (p.id === DEFAULT_PALETTE_ID) {
-        expect(p.tokens, 'default 应走 tokens.css 构成主义基底,不应自带令牌').toBeUndefined();
-      } else {
-        expect(p.tokens, `配色 ${p.id} 缺少 tokens`).toBeDefined();
-      }
+      expect(p.artwork).toBeTruthy();
+      expect(p.tokens).toBeDefined();
     }
   });
 
-  it('每套配色的明暗档都覆盖全部 17 个令牌(darkOnly 只给深色)', () => {
-    for (const p of nonDefault) {
+  it('每套配色的明暗档都覆盖全部 22 个令牌(darkOnly 只给深色)', () => {
+    for (const p of PALETTES) {
       for (const mode of modesOf(p)) {
         const record = tokensOf(p, mode);
         for (const key of PALETTE_TOKEN_KEYS) {
@@ -116,7 +112,7 @@ describe('配色数据(palettes.ts = 唯一真相源)', () => {
   });
 
   it('额外压暗令牌(若有)只给深色档且键均在白名单内', () => {
-    for (const p of nonDefault) {
+    for (const p of PALETTES) {
       const extras = p.tokens?.darkExtras;
       if (!extras) continue;
       for (const [key, value] of Object.entries(extras)) {
@@ -127,7 +123,7 @@ describe('配色数据(palettes.ts = 唯一真相源)', () => {
   });
 
   it('对比度达标:正文 ≥ 7:1、次要文字 ≥ 4.5:1、重块 ≥ 4.5:1、方案 D 强调与用户气泡全部达标', () => {
-    for (const p of nonDefault) {
+    for (const p of PALETTES) {
       for (const mode of modesOf(p)) {
         const t = tokensOf(p, mode);
         expect(ratio(t['--sv-ink'], t['--sv-paper']), `${p.id}/${mode} 正文对画布`).toBeGreaterThanOrEqual(7);
@@ -142,18 +138,18 @@ describe('配色数据(palettes.ts = 唯一真相源)', () => {
     }
   });
 
-  it('保留经典深海液态玻璃(glass)深色档的星辉蓝黑基底与高对比', () => {
-    const glass = PALETTES.find((p) => p.id === 'glass');
-    expect(glass, '缺少保留世界观 glass').toBeDefined();
-    const dark = tokensOf(glass as PaletteDefinition, 'dark');
-    expect(dark['--sv-paper']).toBe('#0b1120');
-    expect(dark['--sv-pink-deep']).toBe('#38bdf8');
+  it('深海液态玻璃只用新版夜间海蓝和水光色', () => {
+    const lagoon = PALETTES.find(p => p.id === 'lagoon');
+    expect(lagoon).toBeDefined();
+    const dark = tokensOf(lagoon as PaletteDefinition, 'dark');
+    expect(dark['--sv-paper']).toBe('#0a192d');
+    expect(dark['--sv-pink-deep']).toBe('#89e3ff');
   });
 });
 
 describe('生成物 palettes.css(不得手改)', () => {
   it('每套配色都有对应明暗段(darkOnly 只要求深色段,且不得偷写浅色段)', () => {
-    for (const p of nonDefault) {
+    for (const p of PALETTES) {
       const dark = blockBody(css, darkSelector(p.id));
       for (const token of PALETTE_TOKEN_KEYS) {
         expect(decl(dark, token), `${p.id} 深色缺 ${token}`).not.toBeNull();
@@ -171,7 +167,7 @@ describe('生成物 palettes.css(不得手改)', () => {
   });
 
   it('CSS 逐键逐值与 palettes.ts 一致(生成物被手改就会在这里红)', () => {
-    for (const p of nonDefault) {
+    for (const p of PALETTES) {
       for (const mode of modesOf(p)) {
         const body = blockBody(css, mode === 'light' ? lightSelector(p.id) : darkSelector(p.id));
         const record = tokensOf(p, mode);
@@ -201,7 +197,11 @@ describe('生成物 palettes.css(不得手改)', () => {
       .split(',')
       .map((s) => s.trim().replace(/^'|'$/g, ''))
       .filter(Boolean);
-    expect(ids.sort()).toEqual(nonDefault.map((p) => p.id).sort());
+    const aliases = bootJs.match(/var LEGACY_MAP = \{([^}]+)\}/)?.[1] ?? '';
+    const entries = [...aliases.matchAll(/(\w+): '([\w-]+)'/g)].map(([, key, id]) => [key, id]);
+    expect(Object.fromEntries(entries)).toEqual(PALETTE_LEGACY_ALIASES);
+    for (const [, id] of entries) expect(ids).toContain(id);
+    expect(ids.sort()).toEqual(PALETTES.map((p) => p.id).sort());
   });
 });
 

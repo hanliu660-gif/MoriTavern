@@ -57,7 +57,7 @@ export function sniffStChatJsonl(text: string, fileName: string): StStandaloneAs
     .filter(Boolean);
   if (lines.length === 0) return null;
   // 多行 JSONL 或显式 .jsonl 后缀
-  const looksMultiJsonl = lines.length >= 2 || fileName.toLowerCase().endsWith('.jsonl');
+  const looksMultiJsonl = lines.length >= 2 || /\.(?:jsonl|ndjson)$/i.test(fileName);
   if (!looksMultiJsonl) return null;
   try {
     const first = JSON.parse(lines[0]) as unknown;
@@ -125,8 +125,8 @@ export function sniffStJsonAsset(data: unknown, fileName: string): StStandaloneA
         label,
         content,
         enabled: raw.enabled !== undefined ? Boolean(raw.enabled) : !raw.isHidden && !raw.disabled,
-        position: 0,
-        sort_order: idx,
+        position: typeof raw.position === 'number' && Number.isInteger(raw.position) && raw.position >= 0 && raw.position <= 4 ? raw.position : 0,
+        sort_order: idx + 1,
       });
     });
     if (items.length > 0) {

@@ -27,7 +27,6 @@ const status: DataLocationStatus = {
   root: null,
   data_dir: 'C:\\old\\data',
   images_dir: 'C:\\old\\data\\images',
-  task_records_dir: 'C:\\old\\task_scratch',
   imports_dir: 'C:\\old\\data\\imports',
   default_drive: 'D',
   drives: [{ letter: 'C' }, { letter: 'D' }],
@@ -77,29 +76,29 @@ describe('DataLocationGate(老用户强制弹窗)', () => {
     expect(wrapper.find('[role="dialog"]').exists()).toBe(false);
   });
 
-  it('Android:默认路径 → 调 API 时发送 root(不是盘符)', async () => {
+  it.each([
+    { ...status, managed: false },
+    { ...status, drives: [], default_drive: null },
+  ])('没有可选位置或位置已固定时不会挡住桌面', async (snapshot) => {
+    vi.mocked(api.getDataLocation).mockResolvedValue(snapshot);
+    const wrapper = mount(DataLocationGate);
+    await flushPromises();
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false);
+    expect(api.selectDataLocation).not.toHaveBeenCalled();
+    expect(restartApp).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it('Android 私有库由原生启动引导处理，过期的 pending 不能调出路径输入', async () => {
     vi.mocked(api.getDataLocation).mockResolvedValue({
-      ...status,
-      platform: 'android',
-      suggested_root: '/storage/emulated/0/Download/Kedai-Data',
-      needs_permission: false,
-      drives: [],
-      default_drive: null,
-    });
-    vi.mocked(api.selectDataLocation).mockResolvedValue({
-      root: '/storage/emulated/0/Download/Kedai-Data',
-      migrated: true,
-      restart_required: true,
+      ...status, platform: 'android', pending: true, drives: [], default_drive: null,
     });
     const wrapper = mount(DataLocationGate);
     await flushPromises();
-    const apply = wrapper.findAll('button').find((b) => b.text().includes('使用该位置'));
-    await apply?.trigger('click');
-    await flushPromises();
-    expect(api.selectDataLocation).toHaveBeenCalledWith({
-      root: '/storage/emulated/0/Download/Kedai-Data',
-    });
-    expect(restartApp).toHaveBeenCalledTimes(1);
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false);
+    expect(api.selectDataLocation).not.toHaveBeenCalled();
+    expect(restartApp).not.toHaveBeenCalled();
+    wrapper.unmount();
   });
 
   it('选择盘符 → 调 API → 请求重启', async () => {

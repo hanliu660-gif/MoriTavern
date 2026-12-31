@@ -20,87 +20,9 @@ fn test_params() -> GenerationParams {
         tool_choice: crate::models::types::ToolChoice::Auto,
         connection_id: None,
         parallel_tool_calls: None,
-        step_budget: None,
-        semantic_guard: None,
         response_format: None,
-        focused_action: false,
         reasoning_effort: None,
     }
-}
-
-#[test]
-fn focused_action_effort_is_limited_to_confirmed_routes() {
-    use crate::models::types::ToolChoice;
-    let commandcode = "https://api.commandcode.ai/provider/v1";
-    let flash = "deepseek/deepseek-v4.1-flash";
-    let mut params = test_params();
-    params.focused_action = true;
-    params.tools.push(ToolDefinition {
-        name: "fs_write".into(),
-        description: "写入切片".into(),
-        parameters: json!({"type":"object"}),
-    });
-    for (url, model, style, expected) in [
-        (commandcode, flash, ApiStyle::ChatCompletions, Some("low")),
-        (
-            "https://api.deepseek.com/v1",
-            "deepseek-flash",
-            ApiStyle::ChatCompletions,
-            Some("low"),
-        ),
-        (
-            "https://other.example/v1",
-            flash,
-            ApiStyle::ChatCompletions,
-            None,
-        ),
-        (commandcode, "other/model", ApiStyle::ChatCompletions, None),
-        (commandcode, flash, ApiStyle::Responses, Some("none")),
-        ("https://other.example/v1", flash, ApiStyle::Responses, None),
-    ] {
-        let c = OpenAiCompatibleConnector::new_with_style(url, "", model, style);
-        let body = c.build_request_body(&[], &params);
-        let actual = if style == ApiStyle::Responses {
-            assert!(body.get("reasoning_effort").is_none());
-            body["reasoning"]["effort"].as_str()
-        } else {
-            assert!(body.get("reasoning").is_none());
-            body["reasoning_effort"].as_str()
-        };
-        assert_eq!(actual, expected);
-    }
-    let c = OpenAiCompatibleConnector::new(commandcode, "", flash);
-    let responses =
-        OpenAiCompatibleConnector::new_with_style(commandcode, "", flash, ApiStyle::Responses);
-    assert_eq!(
-        c.build_request_body(&[], &params)["max_tokens"],
-        params.max_tokens
-    );
-    params.tool_choice = ToolChoice::Function("fs_write".into());
-    assert!(c
-        .build_request_body(&[], &params)
-        .get("reasoning_effort")
-        .is_none());
-    assert!(responses
-        .build_request_body(&[], &params)
-        .get("reasoning")
-        .is_none());
-    params.tool_choice = ToolChoice::Auto;
-    params.focused_action = false;
-    assert!(c
-        .build_request_body(&[], &params)
-        .get("reasoning_effort")
-        .is_none());
-    params.focused_action = true;
-    params.tools.clear();
-    assert!(c
-        .build_request_body(&[], &params)
-        .get("reasoning_effort")
-        .is_none());
-    assert!(responses
-        .build_request_body(&[], &params)
-        .get("reasoning")
-        .is_none());
 }
 
 async fn slow_sse_server(delay: Duration) -> String {
@@ -983,4 +905,55 @@ async fn client_sends_default_user_agent() {
             .contains("\r\nuser-agent: mori-server/"),
         "请求必须携带默认 User-Agent,实际请求头:\n{raw}"
     );
+}
+
+#[test]
+fn tavern_effort_respects_explicit_choice_without_tool_based_overrides() {
+    let mut params = test_params();
+    params.tools.push(ToolDefinition {
+        name: "calculator".into(),
+        description: String::new(),
+        parameters: serde_json::json!({}),
+    });
+    let c = OpenAiCompatibleConnector::new("https://example.invalid/v1", "", "m");
+    assert_eq!(c.reasoning_effort(&params), None);
+    params.reasoning_effort = Some("high".into());
+    assert_eq!(c.reasoning_effort(&params), Some("high"));
+    params.reasoning_effort = Some("none".into());
+    assert_eq!(c.reasoning_effort(&params), None);
+}
+
+#[tokio::test]
+async fn a_confirmed_request_never_repeats_a_post() {
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+    for status in [307, 308, 429, 503] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let count = Arc::new(AtomicUsize::new(0));
+        let calls = count.clone();
+        let server = tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut request = [0; 4096];
+                let _ = socket.read(&mut request).await;
+                let call = calls.fetch_add(1, Ordering::SeqCst);
+                let code = if call == 0 { status } else { 400 };
+                let reply = format!("HTTP/1.1 {code} unavailable\r\nConnection: close\r\nRetry-After: 0\r\nLocation: /other\r\nContent-Length: 2\r\n\r\n{{}}");
+                socket.write_all(reply.as_bytes()).await.unwrap();
+            }
+        });
+        let original = OpenAiCompatibleConnector::new(&format!("http://{addr}"), "", "local");
+        let connector = original.clone().into_single_request().unwrap();
+        let (_cancel, stop) = watch::channel(false);
+        let result = connector
+            .generate(&[LlmMessage::plain("user", "test")], test_params(), stop)
+            .await;
+        server.abort();
+        assert!(result.is_err());
+        assert_eq!(count.load(Ordering::SeqCst), 1, "status={status}");
+        assert!(!original.single_request);
+        assert!(connector.with_model("test").single_request);
+    }
 }

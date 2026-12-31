@@ -111,14 +111,10 @@ pub(in crate::agents::engine) fn step_params_for(
         p.parallel_tool_calls = None;
         return p;
     }
-    // 工作区工具族(fs_*)随工作区绑定下发,聊天侧没有工作区上下文 → 先在源头剔除:
-    // 空名单等价于「全量定义」,不剔除就会让角色扮演的步骤看到 5 个注定报错的工具。
-    let all_defs = crate::tools::tool_sets::exclude_task_context(
-        crate::tools::tool_sets::exclude_workspace(registry.list_definitions()),
-    );
+    let all_defs = registry.list_definitions();
     p.tools = match &step.tools {
         None => Vec::new(),
-        Some(list) if list.is_empty() => all_defs,
+        Some(list) if list.is_empty() => crate::tools::tool_sets::exclude_meta(all_defs),
         Some(list) => all_defs
             .into_iter()
             .filter(|t| list.iter().any(|n| n == &t.name))
@@ -221,10 +217,7 @@ mod tests {
             tool_choice: crate::models::types::ToolChoice::Auto,
             connection_id: None,
             parallel_tool_calls: None,
-            step_budget: None,
-            semantic_guard: None,
             response_format: None,
-            focused_action: false,
             reasoning_effort: None,
         };
         let step = PlanStep {
@@ -259,10 +252,7 @@ mod tests {
             tool_choice: crate::models::types::ToolChoice::Auto,
             connection_id: None,
             parallel_tool_calls: None,
-            step_budget: None,
-            semantic_guard: None,
             response_format: None,
-            focused_action: false,
             reasoning_effort: None,
         };
 

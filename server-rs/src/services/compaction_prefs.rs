@@ -22,6 +22,9 @@ pub struct CompactionPrefs {
     /// 副模型名称覆盖（空串表示沿用所选连接的默认模型）
     #[serde(default)]
     pub model_override: String,
+    /// 副模型独立上下文窗口，0 表示沿用主窗口。
+    #[serde(default)]
+    pub context_window: u32,
     /// 自定义小总结提示词（空串表示使用内置默认提示词）
     #[serde(default)]
     pub custom_prompt: String,
@@ -52,6 +55,7 @@ impl Default for CompactionPrefs {
         Self {
             connection_id: String::new(),
             model_override: String::new(),
+            context_window: 0,
             custom_prompt: String::new(),
             consolidate_prompt: String::new(),
             disable_rp_snip: true,
@@ -63,14 +67,31 @@ impl Default for CompactionPrefs {
 
 impl CompactionPrefs {
     pub fn load(data_dir: &Path) -> Self {
-        let path = data_dir.join(COMPACTION_PREFS_FILE);
-        match std::fs::read_to_string(&path) {
-            Ok(text) => serde_json::from_str::<Self>(&text).unwrap_or_default(),
-            Err(_) => Self::default(),
+        Self::try_load(data_dir).unwrap_or_default()
+    }
+
+    pub(crate) fn try_load(data_dir: &Path) -> Result<Self, String> {
+        match std::fs::read_to_string(data_dir.join(COMPACTION_PREFS_FILE)) {
+            Ok(raw) => {
+                let prefs: Self = serde_json::from_str(&raw)
+                    .map_err(|_| "压缩配置损坏，请重新保存配置".to_string())?;
+                prefs.check_window()?;
+                Ok(prefs)
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(_) => Err("无法读取压缩配置，请检查文件权限".into()),
         }
     }
 
+    pub(crate) fn check_window(&self) -> Result<(), String> {
+        if self.context_window != 0 && !(4096..=2_097_152).contains(&self.context_window) {
+            return Err("压缩窗口应为 4096 到 2097152，填 0 沿用主窗口".into());
+        }
+        Ok(())
+    }
+
     pub fn save(&self, data_dir: &Path) -> Result<(), String> {
+        self.check_window()?;
         let mut clean = self.clone();
         clean.connection_id = clean.connection_id.trim().to_string();
         clean.model_override = clean.model_override.trim().to_string();
@@ -102,9 +123,36 @@ pub fn count_summary_segments(summary: &str) -> usize {
         .count()
 }
 
+/// 摘要和旧文回查都不得把隐藏或私密消息当成公开剧情。
+pub(crate) fn is_public_history(extra: &serde_json::Value) -> bool {
+    if extra.is_null() {
+        return true;
+    }
+    let Some(fields) = extra.as_object() else {
+        return false;
+    };
+    let restricted = ["hidden", "is_hidden", "private", "is_private", "whisper_to"]
+        .iter()
+        .any(|key| fields.get(*key).is_some_and(|v| !v.is_null() && v != false));
+    !restricted
+        && fields
+            .get("visibility")
+            .is_none_or(|v| v.is_null() || v == false || v == "public")
+}
+
 /// 清洗送入摘要模型的单条消息正文：剥离思考链、折叠块、生图标记与内联样式/脚本，
 /// 避免把无关的 HTML 卡片与 CoT 噪音烧掉总结 Token 或带偏摘要。
 pub fn clean_message_for_compaction(raw: &str) -> String {
+    let cleaned = filtered_message(raw);
+    if cleaned.is_empty() {
+        raw.trim().to_string()
+    } else {
+        cleaned
+    }
+}
+
+/// 摘要专用。全部被过滤时也不能把原文重新送给副模型。
+pub(crate) fn filtered_message(raw: &str) -> String {
     static RE_BLOCKS: OnceLock<Vec<Regex>> = OnceLock::new();
     let regexes = RE_BLOCKS.get_or_init(|| {
         vec![
@@ -137,12 +185,7 @@ pub fn clean_message_for_compaction(raw: &str) -> String {
     static RE_BLANKS: OnceLock<Regex> = OnceLock::new();
     let re_blanks = RE_BLANKS
         .get_or_init(|| Regex::new(r"\n{3,}").unwrap_or_else(|_| unreachable!("static regex")));
-    let cleaned = re_blanks.replace_all(out.trim(), "\n\n").trim().to_string();
-    if cleaned.is_empty() {
-        raw.trim().to_string()
-    } else {
-        cleaned
-    }
+    re_blanks.replace_all(out.trim(), "\n\n").trim().to_string()
 }
 
 #[cfg(test)]

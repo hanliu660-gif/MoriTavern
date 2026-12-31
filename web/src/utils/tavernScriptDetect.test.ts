@@ -1,3 +1,4 @@
+import vm from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import {
   analyzeTavernScriptCapabilities,
@@ -57,5 +58,70 @@ describe('tavernScriptDetect', () => {
     expect(doc).toContain('<title>测试&lt;面板&gt;</title>');
     expect(doc).toContain('console.log("<\\/script>");');
     expect(doc).toContain('window.__kdParentProxy = window');
+  });
+});
+
+
+describe('脚本面板的模块加载', () => {
+  async function runPanel(source: string) {
+    const doc = buildScriptPanelDocument({ name: '测试面板', shortcut: true, content: source });
+    const messages: Array<{ type: string; kind?: string; message?: string }> = [];
+    const mounted: unknown[] = [];
+    const win: Record<string, unknown> = {
+      __kdPost: (m: typeof messages[number]) => messages.push(m),
+      __kdImportShim: (name: string) => name === 'zod' ? { z: 42 } : undefined,
+      addEventListener() {},
+      setTimeout: (fn: () => void, ms: number) => {
+        if (ms === 0) { mounted.push(win.ready); fn(); }
+        return 1;
+      },
+      document: { getElementById: () => null, addEventListener() {} },
+      MutationObserver: class {},
+    };
+    win.window = win;
+    const ctx = vm.createContext(win);
+    for (const script of doc.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
+      await new vm.Script(script[1]).runInContext(ctx);
+    }
+    return { messages, mounted, win, doc };
+  }
+
+  it('离线模块绑定和顶层异步初始化完成后，才报告按钮已挂载', async () => {
+    const { mounted, messages } = await runPanel(
+      "import { z as value } from 'zod'; export const x = await Promise.resolve(value); window.ready=x;",
+    );
+    expect(mounted).toEqual([42]);
+    expect(messages.map(m => m.type)).toEqual(['panel-mounted']);
+  });
+
+  it.each([
+    "import 'https://example.invalid/MagVarUpdate/main.js';",
+    "import { z } from 'zod';import { x } from './unsupported.js';",
+    "import {\n x\n} from 'unknown-lib';",
+  ])('不支持的模块不请求外链、不执行残余代码，也不报告挂载成功（%#）', async source => {
+    const { win, messages, doc } = await runPanel(source + '\nwindow.ready=true;');
+    expect(win.ready).toBeUndefined();
+    expect(doc).not.toContain('example.invalid');
+    expect(messages).toEqual([{ type: 'kd-error', kind: 'panel-module', message: expect.any(String) }]);
+  });
+
+  it('模块初始化失败时只回传固定提示，不带脚本内容', async () => {
+    const { messages } = await runPanel("export const p=await Promise.reject(new Error('作者内部信息'));");
+    expect(messages).toEqual([{ type: 'kd-error', kind: 'panel-module', message: expect.any(String) }]);
+    expect(messages[0].message).not.toContain('作者内部信息');
+  });
+
+  it('面板脚本可按当前脚本维护按钮，追加时去重，替换不串到别的脚本', async () => {
+    const { win } = await runPanel(`
+      replaceScriptButtons([{name: '甲'}]);
+      appendInexistentScriptButtons([{name: '甲'}, {name: '乙', visible: false}]);
+      window.ready = [getScriptButtons(), getScriptButtons('other')];`);
+    expect(win.ready).toEqual([[{name: '甲', visible: true}, {name: '乙', visible: false}], []]);
+  });
+
+  it('经典脚本保留全局绑定、包含 import 的注释和文本', async () => {
+    const { win, mounted } = await runPanel("/* import 'ignored'; */ var classic = 7; window.ready = 'import hello';");
+    expect(win.classic).toBe(7);
+    expect(mounted).toEqual(['import hello']);
   });
 });

@@ -121,8 +121,10 @@ export function createTavernFrameRpc(opts: UseResourceFramesOptions) {
     // 调试痕迹:资源页 RPC 调用记录(桥入口先记一条,便于确认调用是否到达宿主)
     logTavernCall({ method: m.method, callId: m.callId, phase: 'received' });
     const win = entry.frame.contentWindow;
-    if (!win || !m.callId) return;
+    const isCurrent = entry.isCurrent ?? (() => true);
+    if (!win || !m.callId || !isCurrent()) return;
     const reply = (ok: boolean, value?: unknown, error?: string): void => {
+      if (!isCurrent()) return;
       if (!ok && error) {
         reportFrameTelemetry({ kind: 'tavern-call-error', method: m.method ?? 'unknown', message: error.slice(0, 300), ok: false });
       }
@@ -143,6 +145,12 @@ export function createTavernFrameRpc(opts: UseResourceFramesOptions) {
     // 读出来初始化界面(露出日记卡:`getChatMessages(getCurrentMessageId())[0].data.stat_data`)。
     // kedai 的 MVU 变量是会话级一份,这里把当前快照挂到每条消息的 data 上,与
     // TavernHelper.generate 的变量语义一致;不含世界书/正文改写,纯只读。
+    if (m.method === 'preset-switches') {
+      const request = Array.isArray(m.args) ? m.args[0] : null;
+      const ok = await opts.onPresetSwitches?.(entry, request).catch(() => false);
+      reply(true, { ok: ok === true });
+      return;
+    }
     if (m.method === 'getChatMessages') {
       reply(true, readChatMessages(m.args));
       return;
@@ -197,38 +205,47 @@ export function createTavernFrameRpc(opts: UseResourceFramesOptions) {
       const patches = Array.isArray(rawArgs) ? rawArgs : (rawArgs ? [rawArgs] : []);
       const list = opts.messages?.value ?? [];
       const greetings = characterGreetingsOf(opts.currentCharacter.value);
-      for (const raw of patches) {
-        if (!raw || typeof raw !== 'object') continue;
-        const p = raw as { message_id?: unknown; id?: unknown; swipe_id?: unknown; message?: unknown; content?: unknown };
-        const rawMid = p.message_id !== undefined && p.message_id !== null ? p.message_id : p.id;
-        const midNum = rawMid === undefined || rawMid === null ? 0 : (typeof rawMid === 'number' ? rawMid : Number(rawMid));
-        // 优先处理开场路线切换（swipe_id 0-based，社区多路线开场卡核心接口）
-        const parsedSwipe = (p.swipe_id !== undefined && p.swipe_id !== null) ? Number(p.swipe_id) : NaN;
-        if (Number.isInteger(parsedSwipe) && parsedSwipe >= 0 && (midNum === 0 || list.length <= 1)) {
-          if (opts.onSwitchGreeting) {
-            const clamped = greetings.length > 0 ? Math.min(parsedSwipe, greetings.length - 1) : parsedSwipe;
-            await opts.onSwitchGreeting(clamped);
+      try {
+        for (const raw of patches) {
+          if (!isCurrent()) return;
+          if (!raw || typeof raw !== 'object') continue;
+          const p = raw as { message_id?: unknown; id?: unknown; swipe_id?: unknown; message?: unknown; content?: unknown };
+          const rawMid = p.message_id !== undefined && p.message_id !== null ? p.message_id : p.id;
+          const midNum = rawMid === undefined || rawMid === null ? 0 : (typeof rawMid === 'number' ? rawMid : Number(rawMid));
+          // 优先处理开场路线切换（swipe_id 0-based，社区多路线开场卡核心接口）
+          const parsedSwipe = (p.swipe_id !== undefined && p.swipe_id !== null) ? Number(p.swipe_id) : NaN;
+          if (Number.isInteger(parsedSwipe) && parsedSwipe >= 0 && (midNum === 0 || list.length <= 1)) {
+            if (opts.onSwitchGreeting) {
+              const clamped = greetings.length > 0 ? Math.min(parsedSwipe, greetings.length - 1) : parsedSwipe;
+              await opts.onSwitchGreeting(clamped);
+            } else {
+              reply(false, undefined, '当前界面不支持切换开场白');
+              return;
+            }
+            continue;
           }
-          continue;
-        }
-        const nextText = typeof p.message === 'string' ? p.message : (typeof p.content === 'string' ? p.content : null);
-        if (nextText !== null) {
-          if (midNum === 0 && opts.onSwitchGreeting && greetings.length > 0) {
-            const matchedGreetingIdx = greetings.findIndex((g) => g === nextText);
-            if (matchedGreetingIdx >= 0) {
-              await opts.onSwitchGreeting(matchedGreetingIdx);
-              continue;
+          const nextText = typeof p.message === 'string' ? p.message : (typeof p.content === 'string' ? p.content : null);
+          if (nextText !== null) {
+            if (midNum === 0 && opts.onSwitchGreeting && greetings.length > 0) {
+              const matchedGreetingIdx = greetings.findIndex((g) => g === nextText);
+              if (matchedGreetingIdx >= 0) {
+                await opts.onSwitchGreeting(matchedGreetingIdx);
+                continue;
+              }
+            }
+            if (opts.onUpdateMessage) {
+              const target = Number.isInteger(midNum) && midNum >= 0 && midNum < list.length
+                ? list[midNum]
+                : list.find((item) => item.id === rawMid);
+              if (target && typeof target.id === 'number') {
+                await opts.onUpdateMessage(target.id, nextText);
+              }
             }
           }
-          if (opts.onUpdateMessage) {
-            const target = Number.isInteger(midNum) && midNum >= 0 && midNum < list.length
-              ? list[midNum]
-              : list.find((item) => item.id === rawMid);
-            if (target && typeof target.id === 'number') {
-              await opts.onUpdateMessage(target.id, nextText);
-            }
-          }
         }
+      } catch (error) {
+        reply(false, undefined, error instanceof Error ? error.message : '更新消息失败');
+        return;
       }
       reply(true, null);
       return;
@@ -261,6 +278,7 @@ export function createTavernFrameRpc(opts: UseResourceFramesOptions) {
           return { ...e, enabled: hit.enabled };
         });
         if (changed) {
+          if (!isCurrent()) return;
           await saveCharacterWorldEntries(cid, next);
           broadcastCardEvent('worldinfo_updated', String((m.args as { name?: unknown } | undefined)?.name ?? ''), { entries: next });
         }
@@ -274,6 +292,7 @@ export function createTavernFrameRpc(opts: UseResourceFramesOptions) {
       const command = typeof m.args === 'string' ? m.args.trim() : '';
       const executeTavernSlash = cachedExecuteTavernSlash ?? (await preloadTavernSlashBridge());
       const res = await executeTavernSlash(command, {
+        isCurrent,
         getSessionId: () => opts.sessionId?.value ?? null,
         getMessages: () => opts.messages?.value ?? [],
         getGreetings: () => characterGreetingsOf(opts.currentCharacter.value),
@@ -289,7 +308,7 @@ export function createTavernFrameRpc(opts: UseResourceFramesOptions) {
           if (opts.runtimeHub) opts.runtimeHub.broadcastLifecycleEvent(name, ...args);
           else broadcastCardEvent(name, ...args);
         },
-        onVariablesChanged: (vars) => opts.runtimeHub?.applySlashVarUpdates(vars),
+        beginVariableUpdate: opts.runtimeHub?.beginSlashVarUpdate,
       });
       if (!res.ok) {
         reply(false, undefined, res.error ?? 'Slash 指令执行失败');
@@ -343,6 +362,7 @@ export function createTavernFrameRpc(opts: UseResourceFramesOptions) {
               (arr[1] && typeof arr[1] === 'object' ? arr[1] : {}) as TavernPresetSnapshot,
               opts.runtimeHub,
               opts.onPresetChanged,
+              opts.currentCharacterId.value,
             ),
           );
         } else if (m.method === 'preset-load' || m.method === 'loadPreset') {

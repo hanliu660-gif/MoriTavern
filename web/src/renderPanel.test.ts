@@ -8,7 +8,7 @@ import {
   replaceFrontendPreBlocks,
   rewriteViewportHeightUnits,
 } from './renderPanel';
-import { renderAssistantMessageHtml } from './composables/useMessageItemRender';
+import { renderAssistantMessageHtml, renderReasoningDisplay, renderUserMessageHtml } from './composables/useMessageItemRender';
 import type { UiMessage } from './sseReducer';
 
 describe('isRenderCodeBlock', () => {
@@ -151,4 +151,58 @@ describe('Phase 4 (P1-6): 裸 <body> 骨架补齐与多 <pre> 前端面板交错
     const direct = replaceFrontendPreBlocks('<p>前</p><pre><code>&lt;body&gt;hi&lt;/body&gt;</code></pre><p>后</p>', (c, i) => `[P${i}:${c}]`);
     expect(direct).toBe('<p>前</p>[P0:<body>hi</body>]<p>后</p>');
   });
+});
+
+describe('前端卡 HTML 与执行脚本分别确认', () => {
+  const doc = '<html><body><p>手写笔记</p><script>void 0</script></body></html>';
+  const fence = '```html\n' + doc + '\n```';
+  function render(text: string, renderHtml: boolean, scriptAuthorized: boolean) {
+    return renderAssistantMessageHtml({
+      m: { id: 76, role: 'assistant', content: text, extra: {}, streaming: false },
+      text, scopeId: 'm76', depth: 0, scripts: [], renderHtml, scriptAuthorized,
+      charName: '书香', userName: '旅人',
+    });
+  }
+
+  it.each([doc, fence, '开头\n\n' + fence + '\n\n结尾'])('未授权时只可静态阅读，关闭 HTML 仍可查看源码 %s', text => {
+    const html = render(text, true, false);
+    expect(html).toContain('手写笔记');
+    expect(html).toContain('data-kd-static-body');
+    expect(html).toContain('sandbox=""');
+    expect(html).toContain('default-src');
+    expect(html).not.toContain('allow-scripts');
+    expect(html).not.toContain('/render-frame.html');
+    expect(html).not.toContain('data-kd-inline-frame');
+    for (const allowed of [false, true]) {
+      const plain = render(text, false, allowed);
+      expect(plain).not.toContain('<iframe');
+      expect(plain).toContain('手写笔记');
+    }
+  });
+
+  it('授权后独立整页恢复互动桥，混排保留面板，撤销后下一帧恢复静态', () => {
+    expect(render(doc, true, true)).toContain('data-kd-inline-frame');
+    expect(render('开头\n\n' + fence, true, true)).toContain('data-kd-render-frame');
+    expect(render(doc, true, false)).not.toContain('allow-scripts');
+  });
+});
+
+it('当前消息渲染器对助手、用户和思考过程的整页脚本替换均使用无权限预览', () => {
+  const content = '这里是<Diary/>';
+  const common = {
+    text: content, renderHtml:true, depth:0, scriptAuthorized:false, charName:'角色', userName:'我',
+    scripts: [{
+      id:'diary', script_name:'日记', find_regex:'<Diary/>', enabled:true, markdown_only:true, placement:[1,2,6],
+      replace_string:'<html><body>日记<script>void 0</script></body></html>',
+    }],
+  };
+  const assistant = renderAssistantMessageHtml({ ...common, scopeId:'a',
+    m:{ id:1, role:'assistant', content, extra:{} } });
+  const user = renderUserMessageHtml({ ...common, m:{ id:2, role:'user', content, extra:{} } });
+  const reasoning = renderReasoningDisplay({ ...common, scopeId:'r' });
+  for (const html of [assistant, user, reasoning.html]) {
+    expect(html).toContain('data-kd-static-body');
+    expect(html).toContain('日记');
+    expect(html).not.toContain('allow-scripts');
+  }
 });

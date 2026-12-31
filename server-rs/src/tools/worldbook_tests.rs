@@ -50,9 +50,6 @@ fn ctx() -> ToolContext {
     ToolContext {
         session_id: "sessW".into(),
         character_id: CHAR.into(),
-        agent_depth: 0,
-        scope: None,
-        budget: None,
     }
 }
 

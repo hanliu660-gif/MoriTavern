@@ -16,13 +16,15 @@ export interface StartStreamOptions {
 
 export interface ChatMessageOpsDeps {
   currentSessionId: Ref<string | null>;
+  chatRevision?: Ref<number>;
+  chatUnavailable?: Ref<boolean>;
   messages: Ref<UiMessage[]>;
   generating: Ref<boolean>;
   mvuVariables: Ref<MvuVars>;
   initVarEntries: Ref<Record<string, string>>;
   isTimelineLocked: () => boolean;
   setTimelineLocked: (locked: boolean) => void;
-  loadHistory: (sessionId: string) => Promise<void>;
+  loadHistory: (sessionId: string, strict?: boolean) => Promise<void>;
   loadSessions: (characterId: string) => Promise<void>;
   switchSession: (id: string) => Promise<void>;
   updateContextTokens: (msgs: Array<{ role: string; content: string }>) => Promise<void>;
@@ -33,6 +35,8 @@ export interface ChatMessageOpsDeps {
 export function createChatMessageOps(deps: ChatMessageOpsDeps) {
   const {
     currentSessionId,
+    chatRevision,
+    chatUnavailable,
     messages,
     generating,
     mvuVariables,
@@ -47,52 +51,62 @@ export function createChatMessageOps(deps: ChatMessageOpsDeps) {
     startStream,
   } = deps;
 
-  /**
-   * 重发指定 user 消息:可同时替换为 newText,丢弃该消息之后的所有历史并重新生成。
-   * 不再把用户消息重复插入数据库,仅更新内容并截断后续。
-   */
+  function active(sid: string, revision?: number) {
+    return currentSessionId.value === sid && chatRevision?.value === revision && !chatUnavailable?.value;
+  }
+
+  /** 中间楼层在新分支重发。原线不改写，末尾重试也不调用截断接口。 */
   async function resendMessage(id: number, newText?: string): Promise<void> {
-    const sid = currentSessionId.value;
-    if (!sid || generating.value || isTimelineLocked()) return;
+    let sid = currentSessionId.value;
+    if (!sid || generating.value || isTimelineLocked() || id <= 0) return;
+    if (newText !== undefined && !newText.trim()) throw new Error('重发内容不能为空');
+    let revision = chatRevision?.value;
     setTimelineLocked(true);
     try {
-      await loadHistory(sid);
-      if (currentSessionId.value !== sid) return;
-      const msg = messages.value.find((m) => m.id === id);
-      if (!msg) {
-        console.warn('重发目标消息不存在(刷新历史后仍未找到),已中止');
-        return;
-      }
-      const anchorId = msg.id;
-      if (anchorId <= 0) {
-        console.warn('重发目标消息尚未落库,请稍后重试');
-        return;
-      }
-
-      if (newText !== undefined && newText !== null && newText.trim() !== '') {
-        const updated = await api.updateMessage(sid, anchorId, newText);
-        if (currentSessionId.value !== sid) return;
-        const idx = messages.value.findIndex((m) => m.id === anchorId);
-        if (idx >= 0) {
-          messages.value[idx].content = updated.content;
-          messages.value[idx].extra = updated.extra;
-          delete messages.value[idx].content_display;
+      await loadHistory(sid, true);
+      if (!active(sid, revision)) return;
+      const index = messages.value.findIndex((m) => m.id === id && m.role === 'user');
+      if (index < 0) throw new Error('原消息已变化，请刷新后重试');
+      let anchor = messages.value[index];
+      if (index < messages.value.length - 1) {
+        const cid = currentCharacterIdValue();
+        if (!cid) throw new Error('无法确定当前角色，未重发');
+        const fork = await api.forkSession(sid, { upto_message_id: id });
+        if (currentCharacterIdValue() !== cid || !active(sid, revision)) return;
+        await loadSessions(cid);
+        if (currentCharacterIdValue() !== cid || !active(sid, revision)) return;
+        if (fork.session.id === sid || fork.session.character_id !== cid) throw new Error('分支信息无效');
+        sid = fork.session.id;
+        // 切入新分支会同步更换选择并重置旧锁。只为本次切换接续写锁。
+        const switching = switchSession(sid);
+        revision = chatRevision?.value;
+        setTimelineLocked(true);
+        await switching;
+        if (currentCharacterIdValue() !== cid || !active(sid, revision)) return;
+        const tail = messages.value.at(-1);
+        if (!tail || tail.role !== 'user' || tail.id <= 0 || tail.id === id
+            || !('session_id' in tail) || tail.session_id !== sid || messages.value.length !== fork.message_count) {
+          throw new Error('分支消息未正确加载，已停止重发，原会话仍保留');
         }
+        anchor = tail;
       }
-
-      const idx = messages.value.findIndex((m) => m.id === anchorId);
-      if (idx < 0) return;
-      const text = messages.value[idx].content;
-      if (!text.trim()) return;
-
-      await api.truncateMessages(sid, anchorId);
-      if (currentSessionId.value !== sid) return;
-      const kept = messages.value.slice(0, idx + 1);
-      if (!(await rollbackMvuToMessages(sid, kept, '重发'))) return;
-      messages.value = kept;
+      const anchorId = anchor.id;
+      if (newText !== undefined) {
+        const updated = await api.updateMessage(sid, anchorId, newText);
+        if (!active(sid, revision)) return;
+        const current = messages.value.at(-1);
+        if (!current || current.id !== anchorId) throw new Error('消息已变化，请刷新后重试');
+        current.content = updated.content;
+        current.extra = updated.extra;
+        delete current.content_display;
+      }
+      const text = messages.value.at(-1)?.content;
+      if (!text?.trim()) return;
+      if (!(await rollbackMvuToMessages(sid, messages.value, '重发'))) return;
+      if (!active(sid, revision)) return;
       await startStream(text, { resendMessageId: anchorId });
     } finally {
-      setTimelineLocked(false);
+      if (revision === chatRevision?.value) setTimelineLocked(false);
     }
   }
 
@@ -103,10 +117,11 @@ export function createChatMessageOps(deps: ChatMessageOpsDeps) {
   async function regenerateMessage(id: number): Promise<void> {
     const sid = currentSessionId.value;
     if (!sid || generating.value || isTimelineLocked()) return;
+    const revision = chatRevision?.value;
     setTimelineLocked(true);
     try {
       await loadHistory(sid);
-      if (currentSessionId.value !== sid) return;
+      if (!active(sid, revision)) return;
       const idx = messages.value.findIndex((m) => m.id === id);
       if (idx < 0) {
         console.warn('重生成目标消息不存在(刷新历史后仍未找到),已中止');
@@ -117,11 +132,7 @@ export function createChatMessageOps(deps: ChatMessageOpsDeps) {
         console.warn('重生成目标消息尚未落库或不是 assistant 消息,已中止');
         return;
       }
-      if (idx !== messages.value.length - 1) {
-        await api.truncateMessages(sid, id);
-        if (currentSessionId.value !== sid) return;
-        messages.value = messages.value.slice(0, idx + 1);
-      }
+      // 先核对前置输入。开场白没有可重放的请求，不能截断后文。
       let userText = '';
       for (let i = idx - 1; i >= 0; i--) {
         const m = messages.value[i];
@@ -134,8 +145,13 @@ export function createChatMessageOps(deps: ChatMessageOpsDeps) {
         console.warn('重生成目标消息前没有可用的用户消息,已中止');
         return;
       }
+      if (idx !== messages.value.length - 1) {
+        await api.truncateMessages(sid, id);
+        if (!active(sid, revision)) return;
+        messages.value = messages.value.slice(0, idx + 1);
+      }
       const kept = messages.value.slice(0, idx);
-      if (!(await rollbackMvuToMessages(sid, kept, '重生成'))) return;
+      if (!(await rollbackMvuToMessages(sid, kept, '重生成')) || !active(sid, revision)) return;
       const prevMsg = { ...msg, extra: { ...msg.extra }, streaming: false };
       const nextExtra: Record<string, unknown> = { ...msg.extra };
       delete nextExtra.truncated;
@@ -144,14 +160,14 @@ export function createChatMessageOps(deps: ChatMessageOpsDeps) {
       delete nextExtra.thinking;
       messages.value[idx] = { id: msg.id, role: msg.role, content: '', reasoning: '', extra: nextExtra, streaming: true };
       const outcome = await startStream(userText, { regenerateAssistantId: id });
-      if (!outcome.accepted && currentSessionId.value === sid) {
+      if (!outcome.accepted && active(sid, revision)) {
         const curIdx = messages.value.findIndex((m) => m.id === id);
         if (curIdx >= 0 && !messages.value[curIdx].content.trim()) {
           messages.value[curIdx] = prevMsg;
         }
       }
     } finally {
-      setTimelineLocked(false);
+      if (revision === chatRevision?.value) setTimelineLocked(false);
     }
   }
 
@@ -162,10 +178,11 @@ export function createChatMessageOps(deps: ChatMessageOpsDeps) {
   async function continueMessage(id: number): Promise<void> {
     const sid = currentSessionId.value;
     if (!sid || generating.value || isTimelineLocked()) return;
+    const revision = chatRevision?.value;
     setTimelineLocked(true);
     try {
       await loadHistory(sid);
-      if (currentSessionId.value !== sid) return;
+      if (!active(sid, revision)) return;
       const idx = messages.value.findIndex((m) => m.id === id);
       if (idx < 0 || idx !== messages.value.length - 1) return;
       const msg = messages.value[idx];
@@ -184,7 +201,7 @@ export function createChatMessageOps(deps: ChatMessageOpsDeps) {
       };
       await startStream('', { continueAssistantId: id });
     } finally {
-      setTimelineLocked(false);
+      if (revision === chatRevision?.value) setTimelineLocked(false);
     }
   }
 
@@ -196,18 +213,21 @@ export function createChatMessageOps(deps: ChatMessageOpsDeps) {
     const sid = currentSessionId.value;
     const cid = currentCharacterIdValue();
     if (!sid || !cid || generating.value || isTimelineLocked()) return null;
+    const revision = chatRevision?.value;
     setTimelineLocked(true);
     try {
       const res = await api.forkSession(sid, {
         ...(uptoMessageId !== undefined ? { upto_message_id: uptoMessageId } : {}),
         ...(title?.trim() ? { title: title.trim() } : {}),
       });
-      if (currentCharacterIdValue() !== cid) return res.session;
+      if (currentCharacterIdValue() !== cid || !active(sid, revision)) return res.session;
+      if (!res.session.id || res.session.id === sid || res.session.character_id !== cid) throw new Error('分支信息无效');
       await loadSessions(cid);
+      if (currentCharacterIdValue() !== cid || !active(sid, revision)) return res.session;
       await switchSession(res.session.id);
       return res.session;
     } finally {
-      setTimelineLocked(false);
+      if (revision === chatRevision?.value) setTimelineLocked(false);
     }
   }
 
@@ -215,10 +235,11 @@ export function createChatMessageOps(deps: ChatMessageOpsDeps) {
   async function swipeMessage(id: number, swipeId: number): Promise<void> {
     const sid = currentSessionId.value;
     if (!sid || generating.value || isTimelineLocked()) return;
+    const revision = chatRevision?.value;
     setTimelineLocked(true);
     try {
       const res = await api.swipeMessage(sid, id, swipeId);
-      if (currentSessionId.value !== sid) return;
+      if (!active(sid, revision)) return;
       const idx = messages.value.findIndex((m) => m.id === id);
       if (idx >= 0) {
         const m = messages.value[idx];
@@ -235,7 +256,7 @@ export function createChatMessageOps(deps: ChatMessageOpsDeps) {
     } catch (e) {
       console.warn('切换 swipe 版本失败', e);
     } finally {
-      setTimelineLocked(false);
+      if (revision === chatRevision?.value) setTimelineLocked(false);
     }
   }
 

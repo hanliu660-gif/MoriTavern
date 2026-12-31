@@ -1,25 +1,23 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <!--
-      Android 12+ 标准首屏开屏主题（Theme.SplashScreen）：
-      冷启动即以「森屿木屋」暖羊皮纸底 + Mori 图标稳住画面，待 WebView 绘制首帧后无缝淡出。
-    -->
-    <style name="Theme.MoriTavern.Starting" parent="Theme.SplashScreen">
-        <item name="windowSplashScreenBackground">@color/kedai_paper</item>
-        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+    <!-- 首次运行还没有应用配色记录时，采用默认暮海并跟随系统。 -->
+    <style name="Theme.MoriTavern.Starting" parent="MoriLaunchDuskSystem" />
+    <style name="MoriLaunchBase" parent="Theme.SplashScreen">
+        <!-- 系统在应用启动时播放书页起势。时长只描述动效，阅读页就绪就退出。 -->
+        <item name="android:windowSplashScreenBehavior" tools:targetApi="33">icon_preferred</item>
+        <item name="windowSplashScreenAnimationDuration">1120</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/mori_book_entry</item>
         <item name="postSplashScreenTheme">@style/Theme.kedai_desktop</item>
     </style>
 
-    <!--
-      MoriTavern 浅色沉浸主题（真 Edge-to-Edge，透明系统栏 + 深色图标，冷启动直出暖羊皮纸底）。
-    -->
     <style name="Theme.kedai_desktop" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="android:windowIsTranslucent">false</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:enforceStatusBarContrast" tools:targetApi="29">false</item>
         <item name="android:enforceNavigationBarContrast" tools:targetApi="29">false</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar" tools:targetApi="27">true</item>
-        <item name="android:windowBackground">@color/kedai_paper</item>
+        <item name="android:windowBackground">@color/mori_dusk_light</item>
         <item name="colorPrimary">@color/colorPrimary</item>
         <item name="colorPrimaryDark">@color/colorPrimaryDark</item>
         <item name="colorAccent">@color/colorAccent</item>

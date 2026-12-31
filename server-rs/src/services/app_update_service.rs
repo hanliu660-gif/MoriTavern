@@ -738,6 +738,14 @@ pub fn apply_staged_update() -> Result<ApplyUpdateResponse, String> {
 /// Windows 经典原地热替换：将正在运行的 `current_exe` 改名为 `MoriTavern.old.exe` 让位，
 /// 再把 `staged_exe` 移入 `current_exe`。若第二步失败会自动回滚改回原名。
 pub fn replace_running_exe(current_exe: &Path, staged_exe: &Path) -> Result<(), String> {
+    // 下载完成后文件也可能被清理。确认可用后才允许改动主程序及旧版副本。
+    if staged_exe == current_exe
+        || !staged_exe
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_file() && m.len() > 0)
+    {
+        return Err("新版程序暂存文件不可用，请重新下载。当前程序和旧版副本已保留。".into());
+    }
     let dir = current_exe
         .parent()
         .ok_or_else(|| "无法确定程序目录".to_string())?;
@@ -752,7 +760,12 @@ pub fn replace_running_exe(current_exe: &Path, staged_exe: &Path) -> Result<(), 
     std::fs::rename(current_exe, &backup)
         .map_err(|e| format!("无法让位当前可执行文件（请关闭其它占用的进程后重试）: {e}"))?;
     if let Err(e) = std::fs::rename(staged_exe, current_exe) {
-        let _ = std::fs::rename(&backup, current_exe);
+        if std::fs::rename(&backup, current_exe).is_err() {
+            return Err(format!(
+                "替换新版程序失败，原程序未能自动复位。请从保留的副本恢复：{}",
+                backup.display()
+            ));
+        }
         return Err(format!("替换新版可执行文件失败（已回滚）: {e}"));
     }
     Ok(())
@@ -838,6 +851,18 @@ mod tests {
             check_self_update_capability(UpdatePlatform::Windows, Some(fake_exe.as_path()));
         assert!(ok3, "unexpected note: {note3:?}");
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn data_guard_missing_windows_stage_keeps_last_fallback() {
+        let tmp = crate::utils::test_support::TempDataDir::new("windows-stage");
+        let live = tmp.join("MoriTavern.exe");
+        let saved = tmp.join("MoriTavern.old.exe");
+        std::fs::write(&live, b"current").unwrap();
+        std::fs::write(&saved, b"previous").unwrap();
+        assert!(replace_running_exe(&live, &tmp.join("missing.exe")).is_err());
+        assert_eq!(std::fs::read(live).unwrap(), b"current");
+        assert_eq!(std::fs::read(saved).unwrap(), b"previous");
     }
 
     #[test]

@@ -3,11 +3,12 @@ FROM rust:1-slim-bookworm AS builder
 WORKDIR /src
 RUN apt-get update && apt-get install -y --no-install-recommends pkg-config && rm -rf /var/lib/apt/lists/*
 
-COPY Cargo.toml Cargo.lock ./
+COPY Cargo.toml Cargo.lock LICENSE ./
 COPY src ./src
 RUN cargo build --release --locked
 
 FROM debian:bookworm-slim
+COPY LICENSE /usr/share/doc/mori-sync-server/LICENSE
 
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && rm -rf /var/lib/apt/lists/*
 COPY --from=builder /src/target/release/mori-sync-server /usr/local/bin/mori-sync-server

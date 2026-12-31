@@ -327,3 +327,68 @@ fn contract_op_roundtrip_preserves_dot_keys_and_copy_test_ops() {
         }
     );
 }
+
+#[tokio::test]
+async fn patch_message_variables_replaces_supplied_fields_and_keeps_mvu_metadata() {
+    let _guard = test_lock().await;
+    let (app, state) = app_with_state();
+    let cid = upload_card(
+        app,
+        json!({
+            "spec": "chara_card_v2", "spec_version": "2.0",
+            "data": { "name": "变量快照测试", "description": "测试" }
+        }),
+    )
+    .await;
+    let (_, sess) = send_json(
+        app,
+        "POST",
+        "/api/chat/sessions",
+        json!({ "character_id": cid }),
+    )
+    .await;
+    let sid = sess["id"].as_str().unwrap();
+    let message = state
+        .sessions
+        .add_message(
+            sid,
+            "assistant",
+            "测试",
+            json!({
+                "swipe_id": 1,
+                "mvu": {
+                    "stat_data": {"removed": 1}, "display_data": {"removed": "old"},
+                    "schema": {"old": true}, "author_extension": {"custom": 7}
+                }
+            }),
+        )
+        .unwrap();
+    let path = format!(
+        "/api/chat/messages/{}/variables?session_id={sid}",
+        message.id
+    );
+    let fields = json!({
+        "stat_data": {"hp": 6}, "display_data": {"hp": "8->6"},
+        "delta_data": {"hp": -2}, "schema": {"type": "object"},
+        "initialized_lorebooks": {"card": [1]}
+    });
+    let (status, saved) = send_json(app, "PATCH", &path, fields.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    let mut expected = fields;
+    expected["author_extension"] = json!({"custom": 7});
+    assert_eq!(saved["extra"]["mvu"], expected);
+    assert_eq!(saved["extra"]["swipe_id"], 1);
+
+    let (status, _) = send_json(app, "PATCH", &path, json!({"stat_data": {}})).await;
+    assert_eq!(status, StatusCode::OK);
+    expected["stat_data"] = json!({});
+    let stored = state.sessions.get_message(sid, message.id).unwrap();
+    assert_eq!(stored.extra["mvu"], expected);
+
+    // 通用 extra 合并仍是浅合并，其他调用可以明确替换整个 mvu。
+    let replaced = state
+        .sessions
+        .merge_message_extra(sid, message.id, json!({"mvu": {"stat_data": {}}}))
+        .unwrap();
+    assert_eq!(replaced.extra["mvu"], json!({"stat_data": {}}));
+}

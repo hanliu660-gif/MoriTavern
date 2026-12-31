@@ -1,117 +1,102 @@
-// 安全模式（连续启动崩溃自动触发 / 手动触发）+ 一键整库抢救备份：
-// 防止某张异常重前端角色卡的 HTML/JS 死循环导致启动即白屏卡死；安全模式下强制临时关闭全部 HTML/JS 渲染，
-// 且不改写用户原有偏好，随时可一键导出整库备份（不含 API 密钥）或退出安全模式恢复正常。
+// 安全模式暂停角色卡 HTML、脚本和酒馆插件，原有渲染偏好保持不变。
 import { ref } from 'vue';
-import { request } from '../api/client';
-import { saveExportFile } from '../exportFile';
-import { showToast } from './useFeedback';
-import { reportExportSuccess } from './useExportFeedback';
 
-const SAFE_MODE_KEY = 'kedai.safeMode';
-const BOOT_PENDING_KEY = 'kedai.bootPendingTs';
-const BOOT_STREAK_KEY = 'kedai.bootCrashStreak';
-const CRASH_STREAK_THRESHOLD = 3;
-const STABLE_BOOT_MS = 5000;
+const MANUAL = 'kedai.safeMode';
+const ATTEMPT = 'kedai.bootAttempt.v2';
+const MAX_AGE = 5 * 60 * 1000;
+const THRESHOLD = 3;
 
-export const safeModeActive = ref<boolean>(false);
-export const rescueBusy = ref<boolean>(false);
+export const safeModeActive = ref(false);
+export const safeModeReason = ref<'manual' | 'interrupted' | 'link'>('manual');
+let initialized = false;
+let pending: string | null = null;
+let cleanup: (() => void) | undefined;
 
-let bootInitDone = false;
-let stableTimer: ReturnType<typeof setTimeout> | null = null;
-
-function readStorage(key: string): string | null {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
+function read(key: string): string | null {
+  try { return localStorage.getItem(key); } catch { return null; }
 }
 
-function writeStorage(key: string, value: string | null): void {
+function write(key: string, value: string | null) {
   try {
     if (value === null) localStorage.removeItem(key);
-    else localStorage.setItem(key, value);
-  } catch {
-    // 忽略存储不可用
-  }
+    else localStorage.setItem(key,value);
+  } catch { /* 存储不可用时，仍允许手动进入与退出。 */ }
 }
 
-/** 启动期崩溃检测：若连续 3 次启动均未存活超过 5 秒，自动激活安全模式兜底 */
+function interruptions(now: number) {
+  try {
+    const last = JSON.parse(read(ATTEMPT) || 'null');
+    if (last && Number.isSafeInteger(last.at) && last.at <= now && now - last.at < MAX_AGE &&
+      Number.isInteger(last.count) && last.count >= 0 && last.count < THRESHOLD) return last.count + 1;
+  } catch { /* 不把残缺的标记算成崩溃。 */ }
+  return 0;
+}
+
+// 首屏已绘制、用户正常离开或切后台均结束这次检查。旧窗口不能清掉新窗口的记录。
+export function finishSafeBoot() {
+  cleanup?.();
+  cleanup = undefined;
+  if (pending !== null && read(ATTEMPT) === pending) write(ATTEMPT,null);
+  pending = null;
+}
+
 export function initSafeModeGuard(): boolean {
-  if (bootInitDone) return safeModeActive.value;
-  bootInitDone = true;
-
-  const urlSafe =
-    typeof window !== 'undefined' &&
-    new URLSearchParams(window.location.search).get('safe') === '1';
-  const manualSafe = readStorage(SAFE_MODE_KEY) === '1';
-
-  let streak = Number(readStorage(BOOT_STREAK_KEY) || '0') || 0;
-  const pendingTs = Number(readStorage(BOOT_PENDING_KEY) || '0') || 0;
+  if (initialized) return safeModeActive.value;
+  initialized = true;
+  const fromLink = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('safe') === '1';
+  const manual = read(MANUAL) === '1';
   const now = Date.now();
-  // 上一次启动未完成稳定计时（且距今在 5 分钟内），视为异常退出/卡死强杀
-  if (pendingTs > 0 && now - pendingTs < 5 * 60 * 1000) {
-    streak += 1;
-  } else {
-    streak = 0;
-  }
-  writeStorage(BOOT_STREAK_KEY, String(streak));
-  writeStorage(BOOT_PENDING_KEY, String(now));
-
-  if (urlSafe || manualSafe || streak >= CRASH_STREAK_THRESHOLD) {
+  const count = interruptions(now);
+  // 旧版五秒计时把快速重开也算作异常，不继承它的计数。
+  for (const old of ['kedai.bootPendingTs','kedai.bootCrashStreak']) if (read(old) !== null) write(old,null);
+  if (manual || fromLink || count >= THRESHOLD) {
+    safeModeReason.value = manual ? 'manual' : fromLink ? 'link' : 'interrupted';
     safeModeActive.value = true;
+    write(ATTEMPT,null);
+    return true;
   }
-
-  if (stableTimer) clearTimeout(stableTimer);
-  stableTimer = setTimeout(() => {
-    writeStorage(BOOT_PENDING_KEY, null);
-    writeStorage(BOOT_STREAK_KEY, '0');
-  }, STABLE_BOOT_MS);
-
-  return safeModeActive.value;
+  if (typeof document === 'undefined' || document.hidden) return false;
+  pending = JSON.stringify({ at:now,count });
+  write(ATTEMPT,pending);
+  const hidden = () => { if (document.hidden) finishSafeBoot(); };
+  window.addEventListener('pagehide',finishSafeBoot);
+  document.addEventListener('visibilitychange',hidden);
+  // 慢请求不能无限挂着检查。主线程真的卡住时该定时器也无法执行。
+  const timer = setTimeout(finishSafeBoot,15000);
+  cleanup = () => {
+    clearTimeout(timer);
+    window.removeEventListener('pagehide',finishSafeBoot);
+    document.removeEventListener('visibilitychange',hidden);
+  };
+  return false;
 }
 
 export function enterSafeMode(): void {
-  writeStorage(SAFE_MODE_KEY, '1');
+  finishSafeBoot();
+  write(MANUAL,'1');
+  safeModeReason.value = 'manual';
   safeModeActive.value = true;
-  showToast('已进入安全模式：临时关闭全部角色卡 HTML/JS 渲染', 'info');
 }
 
 export function exitSafeMode(): void {
-  writeStorage(SAFE_MODE_KEY, null);
-  writeStorage(BOOT_PENDING_KEY, null);
-  writeStorage(BOOT_STREAK_KEY, '0');
+  finishSafeBoot();
+  write(MANUAL,null);
+  write(ATTEMPT,null);
+  if (typeof window !== 'undefined') {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('safe') === '1') {
+      url.searchParams.delete('safe');
+      try { window.history.replaceState(window.history.state,'',url); } catch { /* 只影响当前地址。 */ }
+    }
+  }
   safeModeActive.value = false;
-  showToast('已退出安全模式，恢复正常渲染', 'success');
 }
 
 export function resetSafeModeForTest(): void {
-  bootInitDone = false;
-  if (stableTimer) {
-    clearTimeout(stableTimer);
-    stableTimer = null;
-  }
+  cleanup?.();
+  cleanup = undefined;
+  pending = null;
+  initialized = false;
   safeModeActive.value = false;
-  rescueBusy.value = false;
-}
-
-/** 一键整库抢救备份（不含 API 密钥） */
-export async function exportRescueBackup(): Promise<boolean> {
-  if (rescueBusy.value) return false;
-  rescueBusy.value = true;
-  try {
-    const data = await request<Record<string, unknown>>('/export/rescue-bundle');
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-    const fileName = `moritavern-rescue-${stamp}.json`;
-    const res = await saveExportFile(fileName, JSON.stringify(data, null, 2));
-    if (res.saved) {
-      reportExportSuccess(res, '已导出整库抢救备份');
-    }
-    return res.saved;
-  } catch (e: unknown) {
-    showToast(`抢救备份导出失败：${e instanceof Error ? e.message : String(e)}`, 'error');
-    return false;
-  } finally {
-    rescueBusy.value = false;
-  }
+  safeModeReason.value = 'manual';
 }

@@ -25,6 +25,86 @@ describe('useTavernRuntimeHub 统一三运行时宿主中枢', () => {
     localStorage.clear();
   });
 
+
+  it('首次只读快照仅补回缺失变量，不覆盖脚本和插件已在本机维护的值', () => {
+    const hub = useTavernRuntimeHub({ sessionId: ref('s'), currentCharacterId: ref('c') });
+    hubs.push(hub);
+    const frame = { win: makeMockWin().win, nonce: 'initial', channel: 'kedai-render-panel-v1' };
+    hub.registerFrame({ ...frame, kind: 'render-frame' });
+    hub.handleFrameMessage({ type: 'vars-sync', scope: 'chat', variables: { note: '本机' } }, frame);
+    const onlyLocal = { variables_changed: false, session_vars: { note: '旧值' } };
+    hub.beginSlashVarUpdate()(onlyLocal);
+    hub.handleFrameMessage({ type: 'vars-sync', scope: 'chat', variables: {} }, frame);
+    hub.beginSlashVarUpdate()(onlyLocal);
+    expect(hub.buildSnapshot().variables.chat).toEqual({});
+    hub.handleFrameMessage({ type: 'vars-sync', scope: 'chat', variables: { note: '本机' } }, frame);
+    const receipt = { variables_changed: false, session_vars: { note: '旧值', day: '潮汐' } };
+    hub.beginSlashVarUpdate()(receipt);
+    expect(hub.buildSnapshot().variables.chat).toEqual({ note:'本机', day:'潮汐' });
+    hub.handleFrameMessage({ type:'vars-sync', scope: 'chat', variables: {note:'本机'} }, frame);
+    hub.beginSlashVarUpdate()(receipt);
+    expect(hub.buildSnapshot().variables.chat).toEqual({note:'本机'});
+  });
+
+  it('变量完整回执删除已清除的字段，保留卡片和扩展独立写入的变量', () => {
+    const hub = useTavernRuntimeHub({ sessionId: ref('s'), currentCharacterId: ref('c') });
+    hubs.push(hub);
+    const frame = { win: makeMockWin().win, nonce: 'manual', channel: 'kedai-render-panel-v1' };
+    hub.registerFrame({ ...frame, kind: 'render-frame' });
+    for (const scope of ['chat', 'global', 'script', 'extension']) {
+      hub.handleFrameMessage({ type: 'vars-sync', scope, variables: { local: '卡片' } }, frame);
+    }
+    hub.applySlashVarUpdates({ session_vars: { a: 1 }, global_vars: { b: 2 } });
+    expect(hub.buildSnapshot().variables.chat).toEqual({ local: '卡片', a: 1 });
+    hub.applySlashVarUpdates({ session_vars: {}, global_vars: {} });
+    expect(hub.buildSnapshot().variables).toMatchObject({
+      chat: { local: '卡片' }, global: { local: '卡片' },
+      script: { 'kedai-script': { local: '卡片' } }, extension: { default: { local: '卡片' } },
+    });
+    expect(hub.buildSnapshot().variables.chat).not.toHaveProperty('a');
+    expect(hub.buildSnapshot().variables.global).not.toHaveProperty('b');
+  });
+
+  it('分支读取等待中卡片的新修改和其他窗口的全局更新不会被迟到回执覆盖', () => {
+    const hub = useTavernRuntimeHub({ sessionId: ref('s'), currentCharacterId: ref('c') });
+    hubs.push(hub);
+    hub.applySlashVarUpdates({ session_vars: { n: 1, old: 1 }, global_vars: { n: 1 } });
+    const receive = hub.beginSlashVarUpdate();
+    const frame = { win: makeMockWin().win, nonce: 'concurrent', channel: 'kedai-render-panel-v1' };
+    hub.registerFrame({ ...frame, kind: 'render-frame' });
+    hub.handleFrameMessage({ type: 'vars-sync', scope: 'chat', variables: { n: 7, old: 1, extra: '新' } }, frame);
+    localStorage.setItem('kedai.card-globals.c', JSON.stringify({ n: 9, own: 3 }));
+    receive({ session_vars: { n: 2, added: true }, global_vars: { n: 2, added: true } });
+    expect(hub.buildSnapshot().variables.chat).toEqual({ n: 7, extra: '新', added: true });
+    expect(hub.buildSnapshot().variables.global).toEqual({ n: 9, own: 3, added: true });
+    expect(JSON.parse(localStorage.getItem('kedai.card-globals.c') || '{}')).toEqual({ n: 9, own: 3, added: true });
+  });
+
+  it('后发先回、同角色切会话又切回、切卡再返回及卸载均丢弃旧回执', () => {
+    const sessionId = ref('s');
+    const currentCharacterId = ref('a');
+    const hub = useTavernRuntimeHub({ sessionId, currentCharacterId });
+    hubs.push(hub);
+    const old = hub.beginSlashVarUpdate();
+    const recent = hub.beginSlashVarUpdate();
+    recent({ session_vars: { name: '新' } });
+    old({ session_vars: { name: '旧' } });
+    expect(hub.buildSnapshot().variables.chat).toEqual({ name: '新' });
+    const stale = hub.beginSlashVarUpdate();
+    sessionId.value = 's2';
+    sessionId.value = 's';
+    stale({ session_vars: { stale: 1 } });
+    expect(hub.buildSnapshot().variables.chat).toEqual({});
+    const prior = hub.beginSlashVarUpdate();
+    currentCharacterId.value = 'b';
+    currentCharacterId.value = 'a';
+    prior({ global_vars: { stale: 2 } });
+    expect(hub.buildSnapshot().variables.global).toEqual({});
+    const ended = hub.beginSlashVarUpdate();
+    hub.dispose();
+    ended({ global_vars: { stale: 3 } });
+    expect(localStorage.getItem('kedai.card-globals.a')).toBeNull();
+  });
   it('跨 iframe 广播 cross-event（不回声给发送方），并支持 global-init 广播与新帧继承', () => {
     const hub = useTavernRuntimeHub();
     hubs.push(hub);
@@ -200,4 +280,14 @@ describe('useTavernRuntimeHub 统一三运行时宿主中枢', () => {
     await nextTick();
     expect(hub.buildSnapshot().sharedGlobals).toEqual({});
   });
+});
+
+it('换预设后运行时清除旧脚本覆盖和旧图标', () => {
+  const doc = (name: string) => ({ name, prompts: [], prompt_order: [], sampling: {}, raw_extra: { extensions: { icon: name } } });
+  const activePreset = ref(doc('甲'));
+  const hub = useTavernRuntimeHub({ activePreset });
+  hub.upsertPreset('in_use', { name: '甲', settings: {}, prompts: [], extensions: { icon: '覆盖' } });
+  activePreset.value = doc('乙');
+  expect(hub.buildSnapshot().presets?.in_use.extensions?.icon).toBe('乙');
+  hub.dispose();
 });

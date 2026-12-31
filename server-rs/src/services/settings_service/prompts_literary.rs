@@ -1,7 +1,15 @@
 // 角色扮演 / 文学能力包提示词常量（POV-1 文件大小治理：自 settings_service/params.rs 迁入）。
-// 纯代码搬移，文本逐字节不变；params.rs 以 pub use 保持外部路径不变。
-// 边界：只放文本常量与纯查找函数；设置合并（for_mode / from_config）与反思提示词仍在 params.rs。
-use super::params::default_task_agent_prompt;
+use serde::{Deserialize, Serialize};
+
+/// 采纳推荐档**之前**的压缩三项快照(LIT-7):只在用户显式选档时拍摄一次,选回「不改变」时
+/// 按它恢复到**写入前原值**——与「恢复默认值」是两回事(有测试锁,两者必须区分)。
+/// 档间切换**不重拍**:快照始终是「采纳前」的状态。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LiteraryRecommendSnapshot {
+    pub compaction_mode: String,
+    pub compaction_threshold: f32,
+    pub compaction_keep_recent: u32,
+}
 
 /// 角色扮演 Agent 系统提示词的内置默认（v4 现代工作室导演基线，2026-12-12）：
 /// - 精简英文文学工作室/导演调度框架，输出自然流畅的简体中文小说正文；
@@ -205,32 +213,6 @@ pub fn default_literary_roleplay_agent_prompt() -> String {
         "{}\n\n{}",
         default_roleplay_agent_prompt(),
         LITERARY_RP_ENHANCEMENT
-    )
-}
-
-/// 文学能力包的「文学写作任务增补」段(任务侧;LIT-2,Q5=(a):任务侧单独一份文学变体,
-/// 不逐字复用角色扮演文本)。约束同任务向默认词:含「任务执行智能体」字样、不得含
-/// `{{char}}` 等角色扮演宏(测试锁);不写 `{{...}}` 占位符。
-pub const LITERARY_TASK_ENHANCEMENT: &str = "\
-【文学写作任务增补】
-执行文学创作类任务(续写 / 润色 / 改写 / 人物声音校准等)时,在上述通用标准之外,以下纪律同样生效:
-1. 视角与人称锚定:动笔前先确定人称与叙述距离,全文保持一致;时态与叙事时间线不得漂移。
-2. 反 AI 腔(禁用清单):\"不禁\"\"不由得\"\"心中一颤\"式套语;三项排比连用;先否后肯句式(\"不是……而是……\");结尾强行升华;\"仿佛 / 似乎\"式空比喻;把情绪直接命名。正例锚定:用具体动作、物件、身体反应与对话承载情绪,让读者自己读出来。
-3. 展示而非陈述:关键情绪与关系变化落到可观察的行为与对话上,不替读者下结论。
-4. 句式与节奏:长短句交错,段落长度参差;对话与描写按需配比,相邻段落起句避免雷同。
-5. 防复读:不得复述已有正文或与之雷同的开头、结尾与比喻。
-6. 一致性与事实不回退:已确立的事实、称呼、设定与上文数值不得回退或矛盾;人物声音前后一致。
-7. 收束与钩子:段落 / 章节结尾要有推动力(悬念、新信息、关系变化),不写无信息量的收尾句。
-8. 篇幅纪律:按目标篇幅执行;宁可把一个场景写扎实,不要罗列多个空洞场景。";
-
-/// 任务侧文学变体(Q5=(a)):通用任务缺省词 + [`LITERARY_TASK_ENHANCEMENT`]。
-/// 只在任务的**缺省值**路径生效(用户自定义值逐字优先);与编码包同开时以编码模板优先
-/// (见 `for_mode` 的优先级注释)。
-pub fn default_literary_task_agent_prompt() -> String {
-    format!(
-        "{}\n\n{}",
-        default_task_agent_prompt(),
-        LITERARY_TASK_ENHANCEMENT
     )
 }
 

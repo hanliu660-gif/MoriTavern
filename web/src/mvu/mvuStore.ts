@@ -1,8 +1,11 @@
 // mvu 状态纯函数:消息级快照回放、深度合并、真实 delta_data 计算与 UpdateVariable 命令应用(store 层调用)
 import {
   applyCommands,
+  applyUpdate,
   computeDeltaData,
   emptyVariables,
+  pathGet,
+  pathGetSegments,
   type ApplyCommandOptions,
   type MvuVariables,
 } from './variables';
@@ -15,21 +18,22 @@ import type { MvuSnapshot } from '../api';
 export type { MvuVariables };
 export type MvuVars = MvuVariables;
 
+// 消息可能是 Vue 响应式对象。只复制要交给新状态的分支，并将数组内的对象一同隔离。
+function copyValue<T>(value: T): T {
+  if (Array.isArray(value)) return value.map(copyValue) as T;
+  if (!isPlainObject(value)) return value;
+  return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, copyValue(child)])) as T;
+}
+
 /** 深度合并(对象递归,数组/标量覆盖) */
 export function deepMergeVars(target: Record<string, unknown>, patch: Record<string, unknown>): void {
   for (const [k, v] of Object.entries(patch)) {
+    if (k === '__proto__') continue;
     const tv = target[k];
-    if (
-      typeof v === 'object' &&
-      v !== null &&
-      !Array.isArray(v) &&
-      typeof tv === 'object' &&
-      tv !== null &&
-      !Array.isArray(tv)
-    ) {
-      deepMergeVars(tv as Record<string, unknown>, v as Record<string, unknown>);
+    if (isPlainObject(v) && isPlainObject(tv)) {
+      deepMergeVars(tv, v);
     } else {
-      target[k] = v;
+      target[k] = copyValue(v);
     }
   }
 }
@@ -62,7 +66,8 @@ export function replayMvuVariables(
       continue;
     }
     snapshotSeen = true;
-    const beforeStat = JSON.parse(JSON.stringify(vars.stat_data)) as Record<string, unknown>;
+    const delta = isPlainObject(snap.delta_data) ? snap.delta_data : undefined;
+    const beforeStat = delta ? undefined : copyValue(vars.stat_data);
     deepMergeVars(vars.stat_data, snap.stat_data);
     deepMergeVars(vars.display_data, snap.display_data ?? snap.stat_data);
     if (snap.schema && typeof snap.schema === 'object' && !Array.isArray(snap.schema) && snap.schema.type === 'object') {
@@ -85,11 +90,11 @@ export function replayMvuVariables(
         ...snap.initialized_lorebooks,
       };
     }
-    vars.delta_data =
-      snap.delta_data && typeof snap.delta_data === 'object' && !Array.isArray(snap.delta_data)
-        ? (JSON.parse(JSON.stringify(snap.delta_data)) as Record<string, unknown>)
-        : computeDeltaData(beforeStat, vars.stat_data, vars.display_data);
+    vars.delta_data = delta ? copyValue(delta) : computeDeltaData(beforeStat, vars.stat_data, vars.display_data);
   }
+  // 合并结构和世界书时会保留原模板及条目引用，只需在返回前隔离一次。
+  vars.schema = copyValue(vars.schema);
+  vars.initialized_lorebooks = copyValue(vars.initialized_lorebooks);
   return vars;
 }
 
@@ -171,7 +176,7 @@ export function applyMvuCommands(
   current: MvuVariables,
   commands: UpdateCommand[],
   initvarRaw?: string,
-  opts?: ApplyCommandOptions,
+  opts?: ApplyCommandOptions & { requireComplete?: boolean },
 ): MvuVariables {
   const vars: MvuVariables = {
     stat_data: JSON.parse(JSON.stringify(current.stat_data ?? {})) as Record<string, unknown>,
@@ -188,7 +193,18 @@ export function applyMvuCommands(
   if (initvarRaw && Object.keys(vars.stat_data).length === 0) {
     applyInitVarContent(vars, initvarRaw);
   }
-  applyCommands(vars, commands, opts);
+  if (opts?.requireComplete) {
+    // 手动重演会覆盖已保存的进度。任一操作失败时舍弃本次副本，避免返回部分结果。
+    for (const cmd of commands) {
+      if (cmd.op === 'delta') {
+        const value = cmd.segments?.length ? pathGetSegments(vars.stat_data, cmd.segments) : pathGet(vars.stat_data, cmd.path);
+        if (value === undefined) throw new Error('缺少增减指令需要的起始变量，请改用更早的快照。');
+      }
+      if (!applyUpdate(vars, cmd, opts)) throw new Error('有变量指令无法应用，已保留原进度。');
+    }
+  } else {
+    applyCommands(vars, commands, opts);
+  }
   enforceMvuSchemasOnVars(vars, current);
   vars.delta_data = computeDeltaData(beforeStat, vars.stat_data, vars.display_data);
   return vars;

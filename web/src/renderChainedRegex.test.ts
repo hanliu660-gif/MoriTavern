@@ -404,3 +404,85 @@ describe('foldFallbackThinkTags: 思维链兜底折叠与预设正则优先', ()
     expect(html.match(/ag-prose/g)?.length).toBe(1);
   });
 });
+
+describe('助手消息的回顾与思考折叠', () => {
+  const recap = '<game>\n【剧情背景分析】\n- **背景**：清晨\n- **设定**：有雾\n</game>';
+  const story = '<game>\n船离岸。\n<options>甲\n乙\n丙</options>\n<summary>渡口场记</summary>\n<comment>留言</comment>\n</game>';
+  const think = '<think_nya>静默笔记</think_nya>';
+  const page: RegexScript = {
+    id: 'fold', script_name: '思考折叠', placement: [2], enabled: true, markdown_only: true,
+    find_regex: '/<think_nya>([\\s\\S]*?)<\\/think_nya>/g',
+    replace_string: '<html><body><div hidden>$1</div><script>void 0</script></body></html>',
+  };
+  function show(text: string, overrides: Partial<Parameters<typeof renderAssistantMessageHtml>[0]> = {}) {
+    return renderAssistantMessageHtml({
+      m: { id: 88, role: 'assistant', content: text, extra: {} },
+      text, depth: 0, scopeId: 'm88', scripts: [], renderHtml: true, charName: '', userName: '',
+      ...overrides,
+    });
+  }
+
+  it.each([
+    { mode: '纯文本', renderHtml: false },
+    { mode: '旧楼层', renderHtml: true, deferHeavyHtml: true, scriptAuthorized: true },
+    { mode: '未授权的脚本折叠卡', renderHtml: true, scriptAuthorized: false },
+  ])('$mode 仍可展开思考，正文与场记在折叠块外', (options) => {
+    const html = show(think + '\n' + story, { scripts: [page], ...options });
+    expect(html).toMatch(/<details class="sv-think-fold">[\s\S]*静默笔记[\s\S]*<\/details>[\s\S]*船离岸。[\s\S]*渡口场记/);
+    expect(html).not.toMatch(/&lt;think_nya|<iframe|<script/);
+  });
+
+  it.each([false, true])('只折叠完整的双 game 分析清单，HTML 开关 %s', (renderHtml) => {
+    const html = show(think + '\n' + recap + '\n' + story, { renderHtml });
+    expect(html).toMatch(/<details[^>]+sv-recap-fold[^>]*><summary>剧情回顾<\/summary>[\s\S]*剧情背景分析[\s\S]*有雾[\s\S]*<\/details>[\s\S]*船离岸。[\s\S]*渡口场记/);
+    expect(html.match(/静默笔记/g)).toHaveLength(1);
+    expect(html.match(/有雾/g)).toHaveLength(1);
+    expect(html.match(/船离岸/g)).toHaveLength(1);
+  });
+
+  it('授权时保留预设思考页和面板数据', () => {
+    resetInlineCards();
+    const panel = {
+      ...page, id: 'panel', find_regex: '/(<options>[\\s\\S]*?<\\/comment>)/g',
+      replace_string: '<html><body><template>$1</template><script>void 0</script></body></html>',
+    };
+    const html = show(think + '\n' + recap + '\n' + story, { scripts: [page, panel], scriptAuthorized: true });
+    expect(html).toMatch(/sv-inline-card[\s\S]*sv-recap-fold[\s\S]*船离岸。[\s\S]*sv-inline-card/);
+    expect(inlineCardPayload(inlineCardNonce('msg-88-0'))?.html).toContain('静默笔记');
+    expect(inlineCardPayload(inlineCardNonce('msg-88-1'))?.html).toContain('<summary>渡口场记</summary>');
+    expect(html).not.toContain('KDAI_PH');
+  });
+
+  it('轻量模式不启用模型 HTML，围栏中的示例保持原样', () => {
+    const src = '<think_nya><img src="x">想法</think_nya>\n<em>原文</em>\n\n~~~\n示例\n~~~';
+    const html = show(src, { renderHtml: false });
+    expect(html).toContain('sv-think-fold');
+    expect(html).not.toMatch(/<img|<em>/);
+    expect(html).toContain('&lt;em&gt;');
+    expect(show('\x60\x60\x60text\n' + think + '\n\x60\x60\x60', { renderHtml: false })).not.toContain('sv-think-fold');
+  });
+
+  it('同一条消息的前后思考、回顾和场记保持原顺序', () => {
+    const text = think + recap + story.replace('船离岸。', '船离岸。<think>另一条笔记</think>');
+    expect(show(text, { renderHtml: false })).toMatch(/静默笔记[\s\S]*剧情背景分析[\s\S]*船离岸[\s\S]*另一条笔记[\s\S]*渡口场记/);
+  });
+
+  it('缺失思考闭标签时在 game 开头止损', () => {
+    expect(show('<think_nya>分析中\n' + story)).toMatch(/未闭合[\s\S]*<\/details>[\s\S]*船离岸/);
+  });
+
+  it('单段、普通双段、未完成、引用、包含界面或自定义替换都不误折', () => {
+    for (const text of [
+      recap, recap + story.slice(0, -7), '<game>剧情回顾与设定分析是书名</game>' + story,
+      recap.replace('剧情背景分析', '船上物品') + story,
+      recap.replace('有雾', '<summary>设定</summary>') + story,
+      '对方引用了\n' + recap + story, '\x60\x60\x60\n' + recap + story + '\n\x60\x60\x60',
+      recap + story + story, recap + '<game>第二段故事</game>',
+    ]) expect(show(text)).not.toContain('sv-recap-fold');
+    const scripted = show(recap + story, {
+      scripts: [{ ...page, find_regex: '/<game>([\\s\\S]*?)<\\/game>/g', replace_string: '<section>$1</section>' }],
+    });
+    expect(scripted).not.toContain('sv-recap-fold');
+    expect(scripted).toContain('有雾');
+  });
+});

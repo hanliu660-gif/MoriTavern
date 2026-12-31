@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest';
-import { mount } from '@vue/test-utils';
+import { flushPromises, mount } from '@vue/test-utils';
 import ModelPicker from './ModelPicker.vue';
 
 describe('ModelPicker', () => {
@@ -84,4 +84,29 @@ describe('ModelPicker', () => {
     expect(wrapper.emitted('select')).toEqual([['']]);
     expect(wrapper.emitted('update:modelValue')).toEqual([['']]);
   });
+});
+
+it('移动端模型弹层循环焦点，回车不误选，返回键关闭后恢复到触发器', async () => {
+  const picker = mount(ModelPicker, {
+    props: { modelValue: 'a', models: ['a', 'b'], narrow: true },
+    attachTo: document.body,
+  });
+  try {
+    const trigger = picker.get('.sv-mp-trigger');
+    (trigger.element as HTMLElement).focus();
+    await trigger.trigger('click');
+    await flushPromises();
+    const close = document.querySelector<HTMLButtonElement>('.sv-mp-sheet-close')!;
+    expect(document.activeElement).toBe(close);
+    close.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    expect(picker.emitted('select')).toBeUndefined();
+    close.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
+    expect(document.activeElement?.textContent?.trim()).toBe('b');
+    window.dispatchEvent(new CustomEvent('kedai:back', { cancelable: true }));
+    await flushPromises();
+    expect(document.querySelector('.sv-mp-sheet')).toBeNull();
+    expect(document.activeElement).toBe(trigger.element);
+  } finally {
+    picker.unmount();
+  }
 });

@@ -24,7 +24,7 @@
       "name": "中层 · 干",
       "alias": "Orchestration(骨干层)",
       "criterion": "业务编排与协议翻译:依赖 L1 契约完成业务流程,自身不被 L1 感知。",
-      "discipline": "不得绕过 L1 契约直接改数据层语义;协议翻译集中在本层;禁止 use crate::tools / mcp / plugins / scripts(青层能力需经显式接缝注入)。",
+      "discipline": "通过 L1 契约访问数据层。脚本能力经显式接缝注入。",
       "guardRules": [
         "C",
         "J"
@@ -34,7 +34,7 @@
       "name": "青层 · 活",
       "alias": "Frontier(探索层)",
       "criterion": "新能力、实验与隔离执行:失败必须被隔离(沙箱/开关/注册表),不得反向定义 L1/L2 的语义。",
-      "discipline": "新能力默认隔离;成熟后按晋升通道升级;禁止 use crate::services(core 能力应由宿主经接口注入,参照 TaskBackend 先例)。",
+      "discipline": "隔离扩展运行环境，宿主能力经接口注入。",
       "guardRules": [
         "H",
         "J"
@@ -78,13 +78,17 @@
     },
     "agents": {
       "generation": "L2",
-      "responsibility": "Agent 引擎编排:run 流程、消息构建、工具循环、planner/reflector/状态机",
-      "notes": "engine/mod.rs 依赖 9 个 services,同时 services/task_engine 反向依赖 agents::engine——L2 内部双向,见 registeredEdges"
+      "responsibility": "聊天生成、流式传输、上下文和酒馆工具循环",
+      "notes": "不调度通用工作流程。"
+    },
+    "mori_plugin": {
+      "generation": "L2",
+      "responsibility": "酒馆插件的限额离线包、隔离运行、授权状态与私有数据"
     },
     "services": {
       "generation": "L2",
-      "responsibility": "业务服务:角色/会话/世界书/注入/设置/密钥/任务引擎/undo",
-      "notes": "含子域 exec/(命令审计)。task_engine 已对 task_service 断环(规则 C);但整体仍与 agents、tools 双向"
+      "responsibility": "业务服务:角色/会话/世界书/注入/设置/密钥/undo",
+      "notes": "维护消息、资料、记忆与用户偏好的数据操作。"
     },
     "api": {
       "generation": "L2",
@@ -103,18 +107,8 @@
     },
     "tools": {
       "generation": "L2",
-      "responsibility": "工具系统:注册表、内置工具集(读取/写入/搜索/agent 域)、授权裁决与命令分级",
-      "notes": "**2026-09-14 归属修正:L3 → L2(名义 L3、实测 L2)**。依据三结合代际判定程序(docs/契约-架构与数据.md §2.2):① P3 隔离性不满足——本目录内无沙箱、无设置开关、无实验隔离,仅有 ToolRegistry 注册表,而注册表是 L2 骨干设施而非 L3 的失败隔离手段;② P5 复用度命中——被 agents/services/api 共 32 处复用,是**核心必需设施**而非可隔离的探索能力(它若失败整个应用不可用,与 L3『失败必须被隔离』的语义相反)。故原登记的 5 条 tools 相关 debt 属**归属画错**,不是需要偿还的债——已全部删除。真正的 L3 隔离能力在同批相邻模块:scripts/(rquickjs 沙箱)、mcp/(默认关)、plugins/(受控求值器)、services/exec/(默认关)。"
-    },
-    "mcp": {
-      "generation": "L3",
-      "responsibility": "MCP stdio 客户端:JSON-RPC 2.0 托管子进程,工具以 mcp_{server}_{tool} 前缀注册",
-      "notes": "默认关;仅启动时装配。反向依赖 services,见 registeredEdges"
-    },
-    "plugins": {
-      "generation": "L3",
-      "responsibility": "工具插件加载器:data/plugins/tools/*.json 定义的受控指令脚本工具",
-      "notes": "2026-09-14 补登记:此前未列入任何代际清单"
+      "responsibility": "酒馆内置工具声明、会话边界和写入确认。",
+      "notes": "聊天循环根据每次授权传递当前会话上下文。"
     },
     "scripts": {
       "generation": "L3",
@@ -139,6 +133,10 @@
     "main.rs": {
       "generation": "entry",
       "responsibility": "bin 入口"
+    },
+    "startup_tests.rs": {
+      "generation": "entry",
+      "responsibility": "本机服务端口分配、资料库就绪和启动中断测试"
     },
     "config_tests.rs": {
       "generation": "entry",
@@ -179,6 +177,10 @@
       "generation": "L2",
       "responsibility": "组合式编排逻辑(可复用业务流程)"
     },
+    "extensions": {
+      "generation": "L3",
+      "responsibility": "Mori Plugin API v1 宿主、事件和受控声明式界面"
+    },
     "components": {
       "generation": "L3",
       "responsibility": "UI 组件(展示层;不承载业务规则)"
@@ -191,10 +193,6 @@
       "generation": "L2",
       "responsibility": "声明式主题注册表与内置主题(令牌/类名/字体/CSS 注入;window.KedaiUI v1;不暴露 DOM 写入口)",
       "notes": "2026-10-17 UIQ-4 补登记:main.ts(entry)与设置页(L3)消费,不依赖 components/stores;按状态编排层归 L2"
-    },
-    "sdk": {
-      "generation": "L2",
-      "responsibility": "公开宿主 SDK 门面(window.MoriTavern v1):聚合主题、Toast、扩展 API 与事件订阅,供第三方扩展与皮肤安全调用"
     }
   },
   "frontendEntryFiles": {
@@ -258,17 +256,13 @@
       "generation": "L1",
       "responsibility": "SSE 事件→状态变更纯函数(与后端 SseEvent 线格式一一对应)"
     },
-    "taskResult.ts": {
-      "generation": "L1",
-      "responsibility": "任务 result 拆段契约(与 task_engine team/plan 输出标记对锁)"
-    },
-    "taskStatus.ts": {
-      "generation": "L1",
-      "responsibility": "三类任务状态映射与配色(与后端状态枚举对锁)"
-    },
     "contextStats.ts": {
       "generation": "L1",
       "responsibility": "上下文健康度与推荐设置纯函数"
+    },
+    "desktopClose.ts": {
+      "generation": "L1",
+      "responsibility": "协调窗口关闭、工作台草稿与退出确认"
     },
     "devTools.ts": {
       "generation": "L1",
@@ -284,7 +278,7 @@
     },
     "onboarding.ts": {
       "generation": "L1",
-      "responsibility": "首启引导(新手教程)机制层:默认模式偏好与引导完成标记的存储、启动模式解析、教程步骤表纯函数(注入式 StorageLike,纯 node 可测);SettingsSectionKey 的单一来源(避免 L2 反向依赖 L3 的 SettingsHub)"
+      "responsibility": "酒馆教程步骤、完成标记及阅读器设置跳转键。"
     },
     "renderHtmlPreference.ts": {
       "generation": "L1",
@@ -321,10 +315,6 @@
     "asyncModal.ts": {
       "generation": "L2",
       "responsibility": "弹窗懒加载包装(失败重试 + uiPrefs.modalLoadError 上报)"
-    },
-    "asyncMain.ts": {
-      "generation": "entry",
-      "responsibility": "主区懒加载装配(loadingComponent = MainLoadingSkeleton;UIVIS-3/UI-C2 消除首屏切模式的空白窗)"
     },
     "globalErrorHandlers.ts": {
       "generation": "L2",
@@ -365,6 +355,10 @@
     "scriptRunner.ts": {
       "generation": "L3",
       "responsibility": "消息脚本受控执行器(授权硬门 + 容器级变量上下文)"
+    },
+    "libraryScope.ts": {
+      "generation": "L1",
+      "responsibility": "启动时取得资料库标识，使当前文档中的脚本授权、草稿与偏好按库隔离。"
     }
   },
   "dependencyRules": {
@@ -407,20 +401,6 @@
       "class": "wiring",
       "reason": "TavernHelper.triggerSlash 兼容桥需要 slash 注册表。属兼容桥的显式接线,语义上是「外部协议 → 内部命令」的翻译,登记为可接受的装配依赖。",
       "remediation": "如需彻底解耦,可改为由宿主注册 slash 执行回调"
-    },
-    {
-      "from": "api",
-      "to": "mcp",
-      "class": "wiring",
-      "reason": "app_state 持有 MCP 客户端句柄以支持启动装配与关闭。属组合根装配。",
-      "remediation": "无(装配点)"
-    },
-    {
-      "from": "api",
-      "to": "plugins",
-      "class": "wiring",
-      "reason": "插件管理 API 路由直接暴露插件解析器(列出/重载/导入),注册动作由本层执行。属 HTTP 面暴露青层能力 + 组合根装配。",
-      "remediation": "无(暴露面)"
     }
   ],
   "frontendRegisteredEdges": []

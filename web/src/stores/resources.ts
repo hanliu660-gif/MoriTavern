@@ -1,4 +1,4 @@
-// 资源型数据 store:世界书 / 快速回复 / 音频播放器 / 技能库 的加载与 CRUD。
+// 资源型数据 store:世界书 / 快速回复 / 音频播放器 的加载与 CRUD。
 // 从 store.ts 按领域拆分;均为独立资源,不引用其他 store。
 // 各弹窗开关(worldBooksOpen 等)在 uiPrefs store。
 import { defineStore } from 'pinia';
@@ -13,7 +13,6 @@ export const useResourcesStore = defineStore('app.resources', () => {
   const worldBooksError = ref<string | null>(null);
   const quickReplies = ref<api.QuickReplyRecord[]>([]);
   const audio = ref<api.AudioState | null>(null);
-  const skills = ref<api.SkillRecord[]>([]);
 
   // ===== 世界书 =====
   async function loadWorldBooks(): Promise<void> {
@@ -47,10 +46,19 @@ export const useResourcesStore = defineStore('app.resources', () => {
   }
 
   // ===== 快速回复(阶段四 4b) =====
-  async function loadQuickReplies(): Promise<void> {
+  let quickRequest = 0;
+  function applyQuickReplies(rows: api.QuickReplyRecord[]) {
+    quickRequest++;
+    quickReplies.value = rows.map(d => ({ ...d })).sort((a, b) => a.sort_order - b.sort_order);
+  }
+  async function loadQuickReplies(strict = false): Promise<void> {
+    const request = ++quickRequest;
     try {
-      quickReplies.value = await api.listQuickReplies(true);
+      const rows = await api.listQuickReplies(true);
+      // 服务端按名称分组供模板使用，聊天和编辑器按用户保存的顺序显示。
+      if (request === quickRequest) applyQuickReplies(rows);
     } catch (e) {
+      if (strict) throw e;
       console.error('加载快速回复失败', e);
     }
   }
@@ -90,61 +98,19 @@ export const useResourcesStore = defineStore('app.resources', () => {
     }
   }
 
-  // ===== 技能库 =====
-  async function loadSkills(): Promise<void> {
-    try {
-      skills.value = await api.listSkills();
-    } catch (e) {
-      console.error('加载技能失败', e);
-    }
-  }
-
-  /** 从 JSON 文件导入技能(支持单对象 / 数组 / {skills:[...]} 包壳) */
-  async function importSkillsFile(file: File): Promise<number> {
-    const text = await file.text();
-    const parsed: unknown = JSON.parse(text);
-    let items: api.SkillImportItem[];
-    if (Array.isArray(parsed)) {
-      items = parsed as api.SkillImportItem[];
-    } else if (parsed && typeof parsed === 'object' && Array.isArray((parsed as { skills?: unknown }).skills)) {
-      items = (parsed as { skills: api.SkillImportItem[] }).skills;
-    } else {
-      items = [parsed as api.SkillImportItem];
-    }
-    const res = await api.importSkills(items);
-    await loadSkills();
-    return res.imported;
-  }
-
-  /** 切换技能启用状态 */
-  async function toggleSkill(s: api.SkillRecord): Promise<void> {
-    await api.updateSkill(s.id, { enabled: !s.enabled });
-    await loadSkills();
-  }
-
-  /** 删除技能 */
-  async function removeSkill(id: string): Promise<void> {
-    await api.deleteSkill(id);
-    await loadSkills();
-  }
-
   return {
     worldBooks,
     worldBooksError,
     quickReplies,
     audio,
-    skills,
     loadWorldBooks,
     uploadWorldBook,
     updateWorldBook,
     deleteWorldBook,
     loadQuickReplies,
+    applyQuickReplies,
     loadAudio,
     saveAudioSettings,
     saveAudioPlaylist,
-    loadSkills,
-    importSkillsFile,
-    toggleSkill,
-    removeSkill,
   };
 });

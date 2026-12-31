@@ -37,7 +37,9 @@ pub async fn guard(State(state): State<Arc<AppState>>, request: Request, next: N
         if has_request_body(request.method())
             && !valid_content_type(
                 request.headers().get(header::CONTENT_TYPE),
-                allow_binary_chunk,
+                allow_binary_chunk
+                    || (request.method() == Method::POST
+                        && request.uri().path() == "/api/library/restore"),
             )
         {
             return reject(

@@ -12,10 +12,7 @@ import { renderUserMarkdown } from '../markdown';
 
 const readText = (rel: string): string => readFileSync(new URL(rel, import.meta.url), 'utf8');
 
-const shellCss = readText('../styles/shell.css');
 const panelsCss = readText('../styles/panels.css');
-const mobileCss = readText('../styles/mobile.css');
-const taskCss = readText('../styles/task.css');
 
 describe('UIVIS-2 一致性', () => {
   it('UI-A3:用户消息走 markdown,但与助手路径有两处刻意差异(关 linkify、不剥协议块)', () => {
@@ -46,12 +43,11 @@ describe('UIVIS-2 一致性', () => {
     expect(item).toContain('scriptHash: `user-md:${props.scriptHash}`');
   });
 
-  it('UI-B1:输入区工具栏有明确换行优先级(只有模型选择器可让位)', () => {
-    // 修前:Agent 面板展开后工具栏被拆成三行(模式+授权 / 模型独占 / 两个附件)
-    expect(shellCss).toMatch(/\.sv-input-toolbar \.sv-mode \{ flex-shrink: 0; \}/);
-    expect(shellCss).toMatch(
-      /\.sv-input-toolbar \.sv-auth-mode,\s*\n\s*\.sv-input-toolbar \.sv-btn-attach \{ flex-shrink: 0; \}/,
-    );
+  it('阅读器始终保留输入、附件与参数入口，模型选择器可收窄', () => {
+    const volume = readText('reader/Volume.vue');
+    expect(volume).toContain('id="draft"');
+    expect(volume).toContain('aria-label="添加附件"');
+    expect(volume).toContain('aria-label="生成参数"');
     // 模型选择器是唯一可让位项:flex:1 1 180px + min-width:0（已独立为 ModelPicker.vue）
     const modelPicker = readText('ModelPicker.vue');
     const modelRule = modelPicker.match(/\.sv-model-select \{[\s\S]*?\n\}/)?.[0] ?? '';
@@ -59,14 +55,6 @@ describe('UIVIS-2 一致性', () => {
     expect(modelRule).toContain('min-width: 0;');
     expect(modelRule).not.toContain('flex: none;');
   });
-
-  it('UI-B2:折叠态 Agent 面板的子元素不被压缩排布(改前页签挤到 34px 竖折 4 行)', () => {
-    // 修前:width:0 的同时子元素按 0 宽容器重排,「调用情况」实测 w=34.3 h=86.4
-    expect(shellCss).toMatch(/\.sv-agent-panel:not\(\.open\) > \* \{ width: 340px; \}/);
-    // 展开态宽度不变
-    expect(shellCss).toMatch(/\.sv-agent-panel\.open \{\s*width: 340px;/);
-  });
-
   it('UI-B3:滑块行 = grid 1fr + 88px 定宽,数字右对齐且等宽', () => {
     // 修前 flex + min-width:34px:三条滑块数值框宽度各异(0.30 / 1.00 / 32768)
     const rowRule = panelsCss.match(/\.sv-range-row \{[^}]*\}/)?.[0] ?? '';
@@ -80,15 +68,11 @@ describe('UIVIS-2 一致性', () => {
 });
 
 describe('UIVIS-3 排版治理', () => {
-  it('UI-A5:窄档中文不逐字折断(按钮/状态灯 nowrap + 页脚改单列)', () => {
-    // 修前 768 档:「已连接」竖排三行、「退出 Kedai」两行
-    expect(taskCss).toMatch(/\.sv-side-btn \{[\s\S]*?white-space: nowrap;/);
-    const connRule = shellCss.match(/\.sv-conn \{[^}]*\}/)?.[0] ?? '';
-    expect(connRule).toContain('white-space: nowrap;');
-    expect(connRule).toContain('flex-shrink: 0;');
-    // 220px 侧栏下两列网格每格约 92px,必须改单列
-    const tablet = mobileCss.match(/@media \(max-width: 1099px\) and \(min-width: 768px\) \{[\s\S]*?\n\}/)?.[0] ?? '';
-    expect(tablet).toContain('.sv-side-foot { grid-template-columns: 1fr; }');
+  it('设置顶层导航和分类控件支持窄屏', () => {
+    const mobile = readText('reader/reader.css');
+    expect(mobile).toMatch(/@container stage \(max-width:690px\) \{[^@]+\.settingsShelf \.tile \{ min-height:58px/);
+    expect(mobile).toMatch(/@container stage \(max-width:365px\) \{\s*\.settingsShelf \.tiles \{ grid-template-columns:repeat\(3,minmax\(0,1fr\)\)/);
+    expect(readText('reader/section.css')).toContain('@media (max-width:690px)');
   });
 
   it('UI-B4:门禁脚本存在且已接入 check-all(基线 0,防回流)', () => {
@@ -104,66 +88,70 @@ describe('UIVIS-3 排版治理', () => {
     );
   });
 
-  it('UI-C1:CONN 加载态用 SkeletonBlock,不再裸 ...', () => {
-    const src = readText('settings/ConnectionSection.vue');
-    expect(src).toContain("import SkeletonBlock from '../SkeletonBlock.vue';");
-    expect(src).not.toContain("?? '...'");
-    // 有值时仍渲染真值,而不是两处同时出现
-    expect(src).toMatch(/<code v-if="connInfo" class="sv-code">/);
-    // 空值不是加载态：失败/空列表必须结束占位，骨架只跟随显式加载标志。
-    expect(src).toMatch(/<SkeletonBlock v-else-if="loadingConnection" :lines="1" width="140px" \/>/);
-    expect(src).toMatch(/<SkeletonBlock v-if="modelsLoading && connInfo" :lines="1" width="96px" \/>/);
+  it('连接骨架只在实际加载期间展示，错误态可重试', () => {
+    const source = readText('settings/ConnectionProfilesSection.vue');
+    expect(source).toContain('<SkeletonBlock v-if="loading"');
+    expect(source).toContain('aria-label="重新加载连接"');
+    expect(source).toContain('暂无连接');
   });
 
-  it('UI-C2:主区懒加载挂 loadingComponent,不再有空白窗', () => {
-    const wrapper = readText('../asyncMain.ts');
-    expect(wrapper).toContain('loadingComponent: MainLoadingSkeleton');
-    // 骨架本身存在且带无障碍语义
-    const skeleton = readText('MainLoadingSkeleton.vue');
-    expect(skeleton).toContain('role="status"');
-    expect(skeleton).toContain('aria-label="正在加载"');
-    // App.vue 两个主区组件都改走 lazyMain(直接 import 会让骨架永远不出现)
+  it('主区使用唯一阅读器，综合设置按需加载', () => {
     const app = readText('../App.vue');
-    expect(app).toMatch(/const ChatWindow = lazyMain\(\(\) => import\('\.\/components\/ChatWindow\.vue'\)\);/);
-    expect(app).toMatch(/const TaskBoard = lazyMain\(\(\) => import\('\.\/components\/TaskBoard\.vue'\)\);/);
-    expect(app).not.toContain("import ChatWindow from './components/ChatWindow.vue';");
-  });
-
-  it('UI-C2:lazyMain 产出真·异步组件(不是被改回静态 import 的假包装)', async () => {
-    // 真 import(而非只读源码文本):defineAsyncComponent 的产物带 __asyncLoader,
-    // 据此可区分「真懒加载」与「被改回静态 import 的假包装」。
-    // 骨架的 DOM 结构断言在 MainLoadingSkeleton.test.ts(该文件才有 jsdom 环境)。
-    const { lazyMain } = await import('../asyncMain');
-    const produced = lazyMain(() => import('./MainLoadingSkeleton.vue'));
-    // 通过索引访问而不做类型断言:__asyncLoader 是 Vue 内部私有标记,
-    // 不在公开类型里,index signature 读法同样能表达「它存在且是函数」。
-    const internal = produced as Record<string, unknown>;
-    expect(typeof internal.__asyncLoader).toBe('function');
+    expect(app).toContain("defineAsyncComponent(() => import('./components/reader/Volume.vue'))");
+    expect(app).toContain('<Volume :restoring=');
+    expect(app).not.toMatch(/TaskBoard|ChatWindow|lazyMain/);
+    const modals = readText('../modals.ts');
+    expect(modals).not.toContain("modal('settingsOpen'");
+    expect(readText('reader/Volume.vue')).toContain('v-if="sectionOpen"');
+    expect(readText('SettingsModal.vue')).toContain("lazyModal(() => import('./settings/ConnectionProfilesSection.vue')");
   });
 
   it('UI-C3:引导页步骤标签与正文之间有显式间距', () => {
-    // 重构后的 OnboardingModal 通过 .ob-body / .ob-hero 的 flex gap 令牌提供显式间距，.ob-lead 置 margin: 0 避免双重外边距
-    const ob = readText('OnboardingModal.vue');
-    expect(ob).toMatch(/\.ob-body \{[^}]*gap: var\(--space-2-5\);/);
-    expect(ob).toMatch(/\.ob-hero \{[^}]*gap: var\(--space-1\);/);
-    expect(ob).toMatch(/\.ob-lead \{[^}]*font-size: var\(--text-sm\);[^}]*line-height: 1\.6;/);
+    // 窄屏到桌面均保留正文区 12px 和标题区 8px 的垂直间距，正文不再叠加默认外边距。
+    expect(readText('OnboardingModal.vue')).toContain('src="./onboarding.css"');
+    const ob = readText('onboarding.css');
+    const tokens = readText('../styles/tokens.css');
+    expect(tokens).toMatch(/--space-3: 12px;/);
+    expect(tokens).toMatch(/--space-2: 8px;/);
+    expect(ob).toMatch(/\.ob-body > \* \+ \* \{ margin-top: var\(--space-3\);/);
+    expect(ob).toMatch(/\.ob-hero \.ob-lead \{ margin: var\(--space-2\) 0 0;/);
+    expect(ob).toMatch(/\.ob-lead, \.ob-lines \{[^}]*font-size: 15px;[^}]*line-height: 1\.8;/);
+    expect(ob).toMatch(/\.ob-modal button\.ob-action \{[^}]*margin-top: 16px;/);
+  });
+
+  it('共用操作键在阅读器和设置中都要加载，禁用态和焦点各自可辨', () => {
+    const css = readText('../theme/actionButtons.css');
+    expect(readText('../main.ts')).toContain("import './theme/actionButtons.css'");
+    expect(readText('reader/frame.ts')).toContain("from '../../theme/actionButtons.css?inline'");
+    expect(readText('reader/frame.ts')).toContain('${actions}');
+    for (const token of ['.sv-btn', '.ms-btn', '.ext-actions', '.send', '.primary', '.outline',
+      ':disabled', ':focus-visible', 'prefers-reduced-motion']) expect(css).toContain(token);
+    expect(css).not.toMatch(/linear-gradient|\binset 0/);
+    expect(readText('reader/section.css')).toMatch(/\.readerSave \{[^}]*position:sticky; bottom:0;/);
+    expect(readText('extensions/extensionManager.css')).not.toMatch(/button\.primary\s*\{[^}]*background/);
+    expect(readText('extensions/studio/studio.css')).not.toMatch(/\.ms-btn\.ms-primary\s*\{[^}]*background/);
+    expect(readText('../theme/worlds/illustrated.css')).not.toMatch(/\.sv-btn\.primary[^{}]*\{[^}]*gradient/);
+    expect(readText('reader/original/themes.css')).not.toMatch(/:is\(\.send,\.primary\)\{[^}]*gradient/);
   });
 });
 
 describe('UIPOL-3 视觉权重', () => {
-  it('B2:发送按钮禁用态与全局按钮统一为实色低对比面(轮廓可见,不是虚线/浅粉底)', () => {
-    const disabledRule = shellCss.match(/\.sv-btn-send:disabled \{[^}]*\}/)?.[0] ?? '';
-    expect(disabledRule).toContain('background: var(--sv-line);');
-    expect(disabledRule).toContain('border: 1px solid var(--sv-line-strong);');
-    expect(disabledRule).toContain('color: var(--sv-ink-dim);');
-    expect(disabledRule).not.toContain('dashed');
-    expect(disabledRule).not.toContain('background: var(--sv-pink-light);');
+  it('阅读器发送按钮保留禁用样式，夜色主题也能辨识不可用状态', () => {
+    const volume = readText('reader/Volume.vue');
+    const theme = readText('reader/original/themes.css');
+    expect(volume).toMatch(/class="send" :disabled="[^"]*working[^"]*attachments\.length/);
+    expect(theme).toMatch(/\.send:disabled\s*\{[^}]*cursor:\s*default/);
+    const dusk = theme.match(/\[data-skin=dusk\] \.send:disabled\s*\{[^}]+\}/)?.[0] ?? '';
+    expect(dusk).toContain('var(--idle)');
+    expect(dusk).toContain('var(--idle-ink)');
+    expect(dusk).not.toContain('dashed');
   });
 
-  it('C1:导航序号回令牌档 11px(9px 不在字阶内,中文下接近不可读)', () => {
-    const idxRule = panelsCss.match(/\.sv-hub-nav-idx \{[^}]*\}/)?.[0] ?? '';
-    expect(idxRule).toContain('font-size: var(--text-2xs);');
-    expect(idxRule).not.toContain('font-size: 9px;');
+  it('C1:设置标题与窄屏按钮字号至少 11px，保留最小字号令牌', () => {
+    const css = readText('reader/reader.css');
+    expect(css).toMatch(/\.settingGroup \{[^}]*font-size:13px/);
+    expect(css).toMatch(/\.settingsShelf \.tile \{ font-size:11px/);
+    expect(css).not.toMatch(/\.settingsShelf[^}]+font-size:\s*(?:\d|10)px/);
     // 令牌真值是 11px,防止有人把 --text-2xs 改小
     expect(readText('../styles/tokens.css')).toMatch(/--text-2xs: 11px;/);
   });

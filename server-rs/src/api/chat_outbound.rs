@@ -7,7 +7,6 @@ use crate::api::app_state::AppState;
 use crate::api::err_status;
 use crate::api::json_body::JsonBody;
 use crate::models::types::GenerationParams;
-use crate::services::prompt_inject_service::{output_budget_for_word_count, InjectMode};
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -67,7 +66,7 @@ pub async fn prepare_outbound(
         _ => "fast",
     };
 
-    let (mut params, max_context_tokens) = {
+    let (params, max_context_tokens) = {
         let s = state.settings_snapshot();
         (
             GenerationParams {
@@ -80,30 +79,12 @@ pub async fn prepare_outbound(
                 tool_choice: crate::models::types::ToolChoice::Auto,
                 connection_id: None,
                 parallel_tool_calls: None,
-                step_budget: None,
-                semantic_guard: None,
                 response_format: None,
-                focused_action: false,
                 reasoning_effort: body.reasoning_effort.clone(),
             },
             Some(s.max_context_tokens),
         )
     };
-    {
-        let inj = state
-            .prompt_inject
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get()
-            .clone();
-        if inj.mode == InjectMode::Simple
-            && inj.simple.word_count_enabled
-            && inj.simple.word_count > 0
-        {
-            params.max_tokens =
-                output_budget_for_word_count(inj.simple.word_count, params.max_tokens);
-        }
-    }
 
     let is_existing_turn = body.regenerate_assistant_id.is_some()
         || body.continue_assistant_id.is_some()
@@ -145,7 +126,6 @@ pub async fn prepare_outbound(
         mode: mode.to_string(),
         params,
         max_context_tokens,
-        flow: None,
         regenerate_assistant_id: body.regenerate_assistant_id,
         continue_assistant_id: body.continue_assistant_id,
         injected_prompts,
@@ -162,6 +142,7 @@ pub async fn prepare_outbound(
             "model": prepared.model,
             "chat_completion_source": prepared.chat_completion_source,
             "preset_name": prepared.preset_name,
+            "source_revision": prepared.source_revision,
             "messages": prepared.messages,
             "temperature": prepared.temperature,
             "top_p": prepared.top_p,

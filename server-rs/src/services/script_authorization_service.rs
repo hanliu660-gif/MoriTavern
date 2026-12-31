@@ -9,7 +9,7 @@
 //
 // ## 设计要点
 //
-// 1. **哈希由后端唯一计算并对外暴露**(`GET /api/script-authorizations/{id}` 返回
+// 1. **哈希由后端唯一计算并对外暴露**(`GET /api/script-authorizations?character_id={id}` 返回
 //    `current_hash`),前端授权时把它**回传**。这样跨语言(hash 算法/字段裁剪)
 //    不存在「两端各算一遍、算法漂移导致永久不匹配」的风险——只有一份实现。
 // 2. **哈希绑定脚本正文**:卡更新脚本 → 哈希变 → 旧授权自动失效(fail-closed)。
@@ -21,7 +21,7 @@
 use crate::models::db::{now_iso, Db};
 // LoadedScript 已在 L1(models/types):L2 不得依赖 L3 的 scripts/。
 use crate::models::types::LoadedScript;
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
@@ -36,6 +36,7 @@ pub struct ScriptAuthorizationGrant {
 /// 某角色当前的授权态(GET 接口返回体;`current_hash` 恒为**实时计算值**)。
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct ScriptAuthorizationStatus {
+    pub script_authorization_generation: String,
     /// 是否已授权**当前**脚本内容
     pub authorized: bool,
     /// 当前脚本内容的哈希(前端授权时原样回传)
@@ -44,6 +45,14 @@ pub struct ScriptAuthorizationStatus {
     pub stored_hash: Option<String>,
     pub authorized_at: Option<String>,
 }
+
+pub enum GrantDecision {
+    Granted,
+    Changed(ScriptAuthorizationStatus),
+}
+
+// 加载器沿用脚本引擎的提取规则，由 API 传入，服务层不反向依赖引擎。
+type ScriptLoader = fn(&serde_json::Value) -> Vec<LoadedScript>;
 
 pub struct ScriptAuthorizationService {
     db: Arc<Db>,
@@ -90,19 +99,50 @@ impl ScriptAuthorizationService {
         digest.iter().map(|b| format!("{b:02x}")).collect()
     }
 
-    /// 查询某角色的授权态(实时计算 `current_hash` 与台账比对)。
     pub fn status(
         &self,
-        character_id: &str,
-        scripts: &[LoadedScript],
+        id: &str,
+        load: ScriptLoader,
     ) -> Result<ScriptAuthorizationStatus, String> {
-        let current_hash = Self::compute_hash(scripts);
-        let stored = self.get(character_id)?;
+        let conn = self.db.read()?;
+        let tx = conn
+            .unchecked_transaction()
+            .map_err(|e| format!("读取授权状态失败: {e}"))?;
+        Self::status_at(&tx, id, load)
+    }
+
+    fn generation(conn: &Connection, id: &str) -> Result<String, String> {
+        let key = format!("{}{id}", crate::migration::SCRIPT_TRUST_PREFIX);
+        let generation = conn
+            .query_row(
+                "SELECT value FROM backfill_meta WHERE key=?1",
+                [key],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| format!("读取脚本授权代次失败: {e}"))?;
+        match generation {
+            None => Ok(String::new()),
+            Some(s) if uuid::Uuid::parse_str(&s).is_ok() => Ok(s),
+            Some(_) => Err("角色脚本授权记录损坏，暂停使用本地授权。".into()),
+        }
+    }
+
+    fn status_at(
+        conn: &Connection,
+        character_id: &str,
+        load: ScriptLoader,
+    ) -> Result<ScriptAuthorizationStatus, String> {
+        let (tree, _) =
+            super::user_script_service::UserScriptService::character_tree_at(conn, character_id)?;
+        let current_hash = Self::compute_hash(&load(&tree));
+        let stored = Self::read_grant(conn, character_id)?;
         let (stored_hash, authorized_at) = match stored {
             Some(g) => (Some(g.script_hash), Some(g.authorized_at)),
             None => (None, None),
         };
         Ok(ScriptAuthorizationStatus {
+            script_authorization_generation: Self::generation(conn, character_id)?,
             authorized: !current_hash.is_empty()
                 && stored_hash.as_deref() == Some(current_hash.as_str()),
             current_hash,
@@ -114,6 +154,13 @@ impl ScriptAuthorizationService {
     /// 读取台账行(无记录返回 None)。
     pub fn get(&self, character_id: &str) -> Result<Option<ScriptAuthorizationGrant>, String> {
         let conn = self.db.read()?;
+        Self::read_grant(&conn, character_id)
+    }
+
+    fn read_grant(
+        conn: &Connection,
+        character_id: &str,
+    ) -> Result<Option<ScriptAuthorizationGrant>, String> {
         conn.query_row(
             "SELECT character_id, script_hash, authorized_at FROM script_authorizations \
              WHERE character_id = ?1",
@@ -130,35 +177,59 @@ impl ScriptAuthorizationService {
         .map_err(|e| format!("读取脚本授权失败: {e}"))
     }
 
-    /// 授权:写入「角色 → 哈希」。调用方须先校验 `hash` 与实时计算值一致
-    /// (防前端回传陈旧/伪造哈希把卡锁在错误版本上)。
-    pub fn grant(&self, character_id: &str, script_hash: &str) -> Result<(), String> {
+    /// 读取并验证角色、脚本内容及代次，持有同一事务直到台账写入。
+    pub fn grant(
+        &self,
+        character_id: &str,
+        script_hash: &str,
+        generation: &str,
+        load: ScriptLoader,
+    ) -> Result<GrantDecision, String> {
         if character_id.trim().is_empty() {
             return Err("character_id 不能为空".into());
         }
-        if script_hash.is_empty() {
-            return Err("脚本哈希为空(该角色没有可授权的脚本)".into());
+        let mut conn = self.db.write();
+        let tx = conn
+            .transaction()
+            .map_err(|e| format!("开启脚本授权事务失败: {e}"))?;
+        let current = Self::status_at(&tx, character_id, load)?;
+        if current.script_authorization_generation != generation
+            || current.current_hash != script_hash
+        {
+            return Ok(GrantDecision::Changed(current));
         }
-        let conn = self.db.write();
-        conn.execute(
+        if current.current_hash.is_empty() {
+            return Err("该角色没有可授权的启用脚本".into());
+        }
+        tx.execute(
             "INSERT INTO script_authorizations (character_id, script_hash, authorized_at) \
              VALUES (?1, ?2, ?3) \
              ON CONFLICT(character_id) DO UPDATE SET script_hash = ?2, authorized_at = ?3",
             params![character_id, script_hash, now_iso()],
         )
         .map_err(|e| format!("写入脚本授权失败: {e}"))?;
-        Ok(())
+        tx.commit().map_err(|e| format!("提交脚本授权失败: {e}"))?;
+        Ok(GrantDecision::Granted)
     }
 
-    /// 撤销授权(幂等:无记录也返回 Ok)。
-    pub fn revoke(&self, character_id: &str) -> Result<(), String> {
-        let conn = self.db.write();
-        conn.execute(
+    /// 过期的补偿撤销不能改动重建后的角色。用户主动撤销可不带代次。
+    pub fn revoke(&self, character_id: &str, expected: Option<&str>) -> Result<bool, String> {
+        let mut conn = self.db.write();
+        let tx = conn
+            .transaction()
+            .map_err(|e| format!("开启撤销事务失败: {e}"))?;
+        if let Some(generation) = expected {
+            if Self::generation(&tx, character_id)? != generation {
+                return Ok(false);
+            }
+        }
+        tx.execute(
             "DELETE FROM script_authorizations WHERE character_id = ?1",
             params![character_id],
         )
         .map_err(|e| format!("撤销脚本授权失败: {e}"))?;
-        Ok(())
+        tx.commit().map_err(|e| format!("提交撤销失败: {e}"))?;
+        Ok(true)
     }
 
     /// 列出全部已授权角色(供设置页展示)。
@@ -219,6 +290,75 @@ mod tests {
             content: content.to_string(),
             data: json!({}),
         }
+    }
+
+    #[test]
+    fn same_hash_generation_changes_reject_delayed_grants_and_stale_compensations() {
+        let root = crate::utils::test_support::TempDataDir::new("script-generations");
+        let db = Arc::new(Db::open(&root.join("kedai.db"), &root).unwrap());
+        db.write()
+            .execute_batch(
+                "INSERT INTO characters(id, name, chara_name, file_path, data_raw, created_at)
+            VALUES ('c','c','c','','{}','time');",
+            )
+            .unwrap();
+        let service = ScriptAuthorizationService::new(db.clone());
+        let collect = |_: &serde_json::Value| vec![script("sample", "sample", "value")];
+        let status = service.status("c", collect).unwrap();
+        assert!(status.script_authorization_generation.is_empty());
+        let hash = status.current_hash;
+        assert!(matches!(
+            service.grant("c", &hash, "", collect).unwrap(),
+            GrantDecision::Granted
+        ));
+        assert!(service.status("c", collect).unwrap().authorized);
+        let reset = || {
+            let mut conn = db.write();
+            let tx = conn.transaction().unwrap();
+            crate::migration::reset_imported_script_trust(&tx, &["c".to_owned()]).unwrap();
+            tx.commit().unwrap();
+        };
+        reset();
+        let next = service.status("c", collect).unwrap();
+        assert!(!next.authorized);
+        assert_eq!(next.current_hash, hash);
+        let id = next.script_authorization_generation;
+        assert!(matches!(
+            service.grant("c", &hash, "", collect).unwrap(),
+            GrantDecision::Changed(_)
+        ));
+        assert!(matches!(
+            service.grant("c", "stale", &id, collect).unwrap(),
+            GrantDecision::Changed(_)
+        ));
+        assert!(!service.status("c", collect).unwrap().authorized);
+        assert!(matches!(
+            service.grant("c", &hash, &id, collect).unwrap(),
+            GrantDecision::Granted
+        ));
+        assert!(!service.revoke("c", Some("")).unwrap());
+        assert!(service.status("c", collect).unwrap().authorized);
+        assert!(service.revoke("c", Some(&id)).unwrap());
+        assert!(!service.status("c", collect).unwrap().authorized);
+        reset();
+        let newer = service
+            .status("c", collect)
+            .unwrap()
+            .script_authorization_generation;
+        assert_ne!(id, newer);
+        assert!(matches!(
+            service.grant("c", &hash, &id, collect).unwrap(),
+            GrantDecision::Changed(_)
+        ));
+        assert!(matches!(
+            service.grant("c", &hash, &newer, collect).unwrap(),
+            GrantDecision::Granted
+        ));
+        assert!(!service.revoke("c", Some(&id)).unwrap());
+        assert!(service.revoke("c", None).unwrap());
+        let frontend_only = service.status("c", |_| Vec::new()).unwrap();
+        assert!(frontend_only.current_hash.is_empty());
+        assert_eq!(frontend_only.script_authorization_generation, newer);
     }
 
     /// 哈希口径的关键性质:**内容变则哈希变**(授权随脚本更新自动失效)。

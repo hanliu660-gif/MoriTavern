@@ -3,8 +3,10 @@
 // 不再无条件落在「最新创建的角色」上(旧行为会让用户以为聊天记录丢了)。
 // 仅存 localStorage(轻偏好);角色/会话已删除时自动失效并回退默认。
 
-const LAST_CHARACTER_KEY = 'kedai.last-character.v1';
-const CHAR_SESSION_KEY = 'kedai.char-session.v1';
+import { libraryScopedKey } from './libraryScope';
+
+const LAST_CHARACTER_KEY = libraryScopedKey('kedai.last-character.v1');
+const CHAR_SESSION_KEY = libraryScopedKey('kedai.char-session.v1');
 
 export function readLastCharacterId(): string | null {
   try {

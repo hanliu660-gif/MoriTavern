@@ -1,3 +1,4 @@
+import { libraryScopedKey } from '../libraryScope';
 // dom-rpc.ts — DOM RPC 宿主端:选择器解析/jQuery 操作应用/状态镜像采集/游离元素落 DOM,及数据 op 分发(全局变量与 localStorage 持久化桥)
 import sanitizeHtml from 'sanitize-html';
 import { SCRIPT_HTML_WHITELIST, sanitizeScriptHtmlWithStyles } from './sanitize';
@@ -65,7 +66,7 @@ function sanitizeForContainer(container: HTMLElement, html: string): string {
 }
 
 /** 按角色持久化的卡内全局变量(wuwa 状态栏 loadSettings/saveSettings 读写酒馆全局变量的落点) */
-const cardGlobalsKey = (characterId: string): string => `kedai.card-globals.${characterId}`;
+const cardGlobalsKey = (characterId: string): string => libraryScopedKey(`kedai.card-globals.${characterId}`);
 
 export function readCardGlobals(characterId: string | undefined): Record<string, unknown> {
   if (!characterId) return {};
@@ -91,8 +92,8 @@ function writeCardGlobals(characterId: string | undefined, globals: unknown): vo
  * 沙箱 localStorage 的宿主持久化(对齐酒馆:卡脚本 localStorage 落在源级存储,重载后仍在,
  * 如 wuwa 协议 ww_agreement_accepted_v1 只需同意一次)。全角色共用一份,语义与 ST 同源一致。
  */
-const SCRIPT_LOCAL_STORAGE_KEY = 'kedai.sandbox-localstorage.v1';
-const RESOURCE_STORAGE_KEY = 'kedai.resource-storage.v1';
+const SCRIPT_LOCAL_STORAGE_KEY = libraryScopedKey('kedai.sandbox-localstorage.v1');
+const RESOURCE_STORAGE_KEY = libraryScopedKey('kedai.resource-storage.v1');
 
 export function readScriptLocalStorage(): Record<string, string> {
   const out: Record<string, string> = {};

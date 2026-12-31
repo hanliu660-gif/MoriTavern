@@ -1,6 +1,7 @@
 import type { RegexScript } from './api';
+import { libraryScopedKey } from './libraryScope';
 
-const STORAGE_KEY = 'kedai.character-script-authorizations.v1';
+const STORAGE_KEY = libraryScopedKey('kedai.character-script-authorizations.v1');
 
 export interface StorageLike {
   getItem(key: string): string | null;
@@ -12,11 +13,17 @@ export interface ScriptAuthorizationGrant {
   characterId: string;
   scriptHash: string;
   authorizedAt: string;
+  generation?: string;
+}
+
+export function validScriptGeneration(value: unknown): value is string {
+  return typeof value === 'string' &&
+    (value === '' || /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(value));
 }
 
 interface StoredSchema {
   version: 1;
-  grants: Record<string, { scriptHash: string; authorizedAt: string }>;
+  grants: Record<string, Omit<ScriptAuthorizationGrant, 'characterId'>>;
 }
 
 function emptySchema(): StoredSchema {
@@ -35,10 +42,17 @@ function parseSchema(raw: string | null): StoredSchema {
     const grants: StoredSchema['grants'] = {};
     for (const [characterId, grant] of Object.entries(obj.grants as Record<string, unknown>)) {
       if (!characterId || !grant || typeof grant !== 'object') continue;
-      const item = grant as { scriptHash?: unknown; authorizedAt?: unknown };
+      const item = grant as { scriptHash?: unknown; authorizedAt?: unknown; generation?: unknown };
       if (typeof item.scriptHash !== 'string' || !/^[a-f0-9]{64}$/.test(item.scriptHash)) continue;
       if (typeof item.authorizedAt !== 'string' || Number.isNaN(Date.parse(item.authorizedAt))) continue;
-      grants[characterId] = { scriptHash: item.scriptHash, authorizedAt: item.authorizedAt };
+      // 旧记录没有 generation，只有原库从未被替换的角色可沿用。
+      const generation = item.generation === undefined ? '' : item.generation;
+      if (!validScriptGeneration(generation)) continue;
+      grants[characterId] = {
+        scriptHash: item.scriptHash,
+        authorizedAt: item.authorizedAt,
+        ...(generation ? { generation } : {}),
+      };
     }
     return { version: 1, grants };
   } catch {
@@ -46,7 +60,7 @@ function parseSchema(raw: string | null): StoredSchema {
   }
 }
 
-/** 仅保存角色 ID、脚本哈希和授权时间，不保存脚本正文。 */
+/** 仅保存角色 ID、代次、脚本哈希和授权时间，不保存脚本正文。 */
 export class LocalScriptAuthorizationStore {
   constructor(private readonly storage: StorageLike) {}
 
@@ -58,29 +72,40 @@ export class LocalScriptAuthorizationStore {
     this.storage.setItem(STORAGE_KEY, JSON.stringify(value));
   }
 
-  isAuthorized(characterId: string, scriptHash: string): boolean {
+  isAuthorized(characterId: string, scriptHash: string, generation = ''): boolean {
     if (!characterId || !scriptHash) return false;
-    return this.read().grants[characterId]?.scriptHash === scriptHash;
+    const grant = this.read().grants[characterId];
+    return grant?.scriptHash === scriptHash && (grant.generation ?? '') === generation;
   }
 
-  grant(characterId: string, scriptHash: string, now = new Date()): void {
+  grant(characterId: string, scriptHash: string, now = new Date(), generation = ''): void {
+    if (!validScriptGeneration(generation)) throw new Error('角色授权代次无效');
     if (!characterId || !/^[a-f0-9]{64}$/.test(scriptHash)) throw new Error('角色 ID 或脚本哈希无效');
     const value = this.read();
-    value.grants[characterId] = { scriptHash, authorizedAt: now.toISOString() };
+    value.grants[characterId] = { scriptHash, authorizedAt: now.toISOString(), ...(generation ? { generation } : {}) };
     this.write(value);
+  }
+
+  /** 一次处理同批导入，避免遍历时反复重写整个本地台账。 */
+  revokeMany(ids: Iterable<string>): void {
+    const value = this.read();
+    let changed = false;
+    for (const id of ids) {
+      if (!Object.hasOwn(value.grants, id)) continue;
+      delete value.grants[id];
+      changed = true;
+    }
+    if (changed) this.write(value);
   }
 
   revoke(characterId: string): void {
-    const value = this.read();
-    delete value.grants[characterId];
-    this.write(value);
+    this.revokeMany([characterId]);
   }
 
   list(): ScriptAuthorizationGrant[] {
     return Object.entries(this.read().grants).map(([characterId, grant]) => ({
       characterId,
-      scriptHash: grant.scriptHash,
-      authorizedAt: grant.authorizedAt,
+      ...grant,
     }));
   }
 }

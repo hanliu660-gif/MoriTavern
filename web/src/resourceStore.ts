@@ -12,8 +12,10 @@
  * 缓存 HTML + 最新快照重新 boot → 作者脚本初始化时命中 Cache/localStorage
  * 快照 → 跳过下载页直接进游戏界面。
  *
- * 快照按资源 URL 键控(同一作者页在不同消息/角色间共享下载成果)。
+ * 同一资料库内按资源 URL 共享下载成果，导入副本与原库的状态和缓存彼此独立。
  */
+
+import { libraryScopedKey } from './libraryScope';
 
 export interface ResourceCacheEntry {
   headers: Record<string, string>;
@@ -110,8 +112,8 @@ export function applySyncToSnapshot(snap: ResourceSnapshot, m: ResourceSyncMessa
 
 // ---------------------------------------------------------------- 持久化层
 
-const STORAGE_KEY = 'kedai.resource-storage.v1';
-const IDB_NAME = 'kedai-resource-cache';
+export const RESOURCE_STORAGE_KEY = libraryScopedKey('kedai.resource-storage.v1');
+const IDB_NAME = libraryScopedKey('kedai-resource-cache');
 const IDB_STORE = 'caches';
 
 /** 内存聚合表(资源 URL → 快照) */
@@ -131,7 +133,7 @@ function hasLocalStorage(): boolean {
 function readStoragePart(): Record<string, { local?: Record<string, string>; session?: Record<string, string> }> {
   if (!hasLocalStorage()) return {};
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(RESOURCE_STORAGE_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as unknown;
     return parsed && typeof parsed === 'object' ? (parsed as Record<string, { local?: Record<string, string>; session?: Record<string, string> }>) : {};
@@ -158,7 +160,7 @@ function writeStoragePart(): void {
         delete out[url];
       }
     }
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(out));
+    localStorage.setItem(RESOURCE_STORAGE_KEY, JSON.stringify(out));
   } catch {
     // 配额满等:不阻断主流程,内存快照仍可用于本次会话内的 reload 自举
   }

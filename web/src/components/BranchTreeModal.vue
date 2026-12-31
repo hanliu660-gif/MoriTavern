@@ -1,8 +1,11 @@
 <script setup lang="ts">
+import ToolWindowHead from './reader/ToolWindowHead.vue';
 // 剧情分支树视图弹窗（Phase 3.3）：
 // 紧凑树状图展示当前角色的全部会话分支，支持星标结局、标签备注、重命名、一键跳转与干净阅读导出。
-import { onMounted, ref } from 'vue';
+import { openReaderTarget } from './reader/readerTarget';
+import { onUnmounted, ref, watch } from 'vue';
 import { storeToRefs } from 'pinia';
+import { useSessionDeletion } from '../composables/useSessionDeletion';
 import { useAppStore } from '../store';
 import {
   fetchCleanChatExport,
@@ -11,12 +14,12 @@ import {
   type BranchTreeNode,
 } from '../api/phase3';
 import { useDialogFocus } from '../composables/useDialogFocus';
-import { deleteSession } from '../api/sessions';
-import { askConfirm, askPrompt, showToast } from '../composables/useFeedback';
+import { askPrompt, showToast } from '../composables/useFeedback';
 import { reportExportSuccess } from '../composables/useExportFeedback';
 import { sanitizeExportFileName, saveHtmlFile, saveMarkdownFile } from '../exportFile';
 
 const store = useAppStore();
+const { deleting, confirmDelete } = useSessionDeletion();
 const { currentCharacterId, currentCharacterName, currentSessionId } = storeToRefs(store);
 
 const modalMask = ref<HTMLElement | null>(null);
@@ -34,27 +37,32 @@ function formatChars(n: number): string {
   return `${n}字`;
 }
 
+let treeRequest = 0;
 async function loadTree(): Promise<void> {
+  const request = ++treeRequest;
   const cid = currentCharacterId.value;
   if (!cid) {
     nodes.value = [];
+    loading.value = false;
     return;
   }
   loading.value = true;
   try {
-    nodes.value = await getSessionBranchTree(cid);
+    const tree = await getSessionBranchTree(cid);
+    if (request !== treeRequest || currentCharacterId.value !== cid) return;
+    if (tree.some(row => row.character_id && row.character_id !== cid)) throw new Error('所选角色与分支不一致');
+    nodes.value = tree;
   } catch (e: unknown) {
+    if (request !== treeRequest || currentCharacterId.value !== cid) return;
     showToast(`加载剧情分支树失败：${e instanceof Error ? e.message : String(e)}`, 'error');
   } finally {
-    loading.value = false;
+    if (request === treeRequest) loading.value = false;
   }
 }
 
 async function jumpTo(node: BranchTreeNode): Promise<void> {
-  if (node.id !== currentSessionId.value) {
-    await store.switchSession(node.id);
-  }
-  close();
+  if (node.character_id !== currentCharacterId.value) return;
+  if (await openReaderTarget(store, node.id)) close();
 }
 
 async function toggleStar(node: BranchTreeNode): Promise<void> {
@@ -94,7 +102,7 @@ async function renameNode(node: BranchTreeNode): Promise<void> {
   });
   if (next === null || !next.trim()) return;
   try {
-    await store.renameSession(node.id, next.trim());
+    if (!await store.renameSession(node.id, next.trim())) return;
     node.title = next.trim();
     showToast('已重命名', 'success');
   } catch (e: unknown) {
@@ -119,41 +127,24 @@ async function exportClean(node: BranchTreeNode, format: 'md' | 'html'): Promise
 
 async function deleteBranch(node: BranchTreeNode): Promise<void> {
   if (nodes.value.length <= 1) return;
-  const ok = await askConfirm({
+  await confirmDelete(node.id, {
     title: '删除分支会话',
     message: `确定删除分支「${node.title}」（共 ${node.message_count} 条消息）吗？删除后无法恢复。`,
     confirmText: '删除',
-    danger: true,
-  });
-  if (!ok) return;
-  try {
-    await deleteSession(node.id);
-    if (node.id === currentSessionId.value && currentCharacterId.value) {
-      await store.selectCharacter(currentCharacterId.value);
-    } else if (currentCharacterId.value) {
-      await store.loadSessions(currentCharacterId.value);
-    }
-    await loadTree();
-    showToast('已删除分支', 'success');
-  } catch (e: unknown) {
-    showToast(`删除失败：${e instanceof Error ? e.message : String(e)}`, 'error');
-  }
+  }, '已删除分支', loadTree);
 }
 
-onMounted(() => {
+watch(currentCharacterId, () => {
+  nodes.value = [];
   void loadTree();
-});
+}, { immediate: true, flush: 'sync' });
+onUnmounted(() => { ++treeRequest; });
 </script>
 
 <template>
   <div ref="modalMask" class="sv-modal-mask" @click.self="close">
     <div class="sv-modal kd-bt-modal" role="dialog" aria-modal="true" aria-label="剧情分支树">
-      <div class="sv-modal-head">
-        <h2 class="flex items-center gap-2">
-          <span class="sv-supreme pink" /> 剧情分支树 · {{ currentCharacterName || '未选角色' }}
-        </h2>
-        <button class="sv-btn ghost sv-btn-square" @click="close">✕</button>
-      </div>
+      <ToolWindowHead :title="`剧情分支树 · ${currentCharacterName || '未选角色'}`" icon="git-branch" @close="close" />
       <div class="sv-modal-body kd-bt-body">
         <p class="kd-bt-tip">
           展示当前角色卡的全部主线与分叉分支（在任意消息操作栏点「⋯ → 从此分支」即可创建新分支）；导出自动剔除思维链与变量标签。
@@ -210,6 +201,7 @@ onMounted(() => {
                 type="button"
                 class="kd-bt-btn kd-bt-del"
                 title="删除该废弃分支"
+                :disabled="deleting"
                 @click="deleteBranch(node)"
               >删</button>
             </div>

@@ -1,8 +1,10 @@
+import { libraryScopedKey } from '../libraryScope';
 // useTavernPhase5Host.ts — L2 懒加载共享宿主 RPC 引擎（RF 与 SB 共用，零首屏体积、零重复实现）。
 // 覆盖：流式 generate/generateRaw + stopGenerationById/stopAllGeneration、TavernRegex 写回、
 // Preset CRUD、世界书全量 CRUD（含聊天绑定世界书 getOrCreateChatWorldbook）。
 import { authorizedFetch, BASE } from '../api/client';
-import { activatePreset, listPresets, updatePreset } from '../api/presets';
+import { askConfirm } from './useFeedback';
+import { activatePreset, getPreset, listPresets, updatePreset } from '../api/presets';
 import { saveRegexScripts } from '../api/settings';
 import { pumpSseFrames } from '../api/stream';
 import type { RegexScript, StPresetDocument, WorldBookEntry } from '../api/types';
@@ -400,21 +402,47 @@ export async function replaceTavernRegexesHost(
 }
 
 // ---- Preset 宿主存储桥 ----
+function asFields(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
 export async function replacePresetHost(
   name: string,
   preset: TavernPresetSnapshot,
   hub?: TavernRuntimeHub,
   onPresetChanged?: () => Promise<void> | void,
+  characterId?: string | null,
 ): Promise<{ ok: boolean; error?: string }> {
   const key = name || 'in_use';
-  hub?.upsertPreset(key, preset);
   try {
     const listed = await listPresets();
     const targetId =
-      key === 'in_use' ? listed.active_id : listed.presets.find((p) => p.name === key || p.id === key)?.id ?? null;
-    if (targetId && preset && typeof preset === 'object') {
+      key === 'in_use' ? listed.character_bindings?.[characterId ?? ''] ?? listed.active_id : listed.presets.find((p) => p.name === key || p.id === key)?.id ?? null;
+    if (!targetId) return { ok: false, error: '未找到可写入的预设库条目' };
+    if (preset && typeof preset === 'object') {
+      const target = listed.presets.find(item => item.id === targetId)?.name || targetId;
+      if (!await askConfirm({
+        title: '脚本请求修改预设',
+        message: '角色卡或扩展脚本要覆盖「' + target + '」的提示词和设置。取消将保留原文。',
+        confirmText: '允许本次修改',
+        danger: true,
+      })) return { ok: false, error: '已取消修改预设' };
       const s = preset.settings;
       const prompts = preset.prompts ?? [];
+      // 运行时只收到脚本目录，不含正文、图标和正则。先按目标编号取原件，
+      // 绝不能用目录覆盖脚本树，也不能从另一个活动预设补齐缺失字段。
+      const original = preset.extensions ? (await getPreset(targetId)).document : undefined;
+      const raw = original?.raw_extra ?? {};
+      const ext = asFields(raw.extensions);
+      const saved = asFields(ext.tavern_helper);
+      const patch = asFields(preset.extensions?.tavern_helper);
+      const merged = { ...ext, ...preset.extensions };
+      if (ext.tavern_helper && preset.extensions?.tavern_helper) {
+        merged.tavern_helper = {
+          ...saved, ...patch,
+          ...(saved.scripts !== undefined ? { scripts: saved.scripts } : {}),
+        };
+      }
       const doc: StPresetDocument = {
         name: preset.name || key,
         prompts: prompts.map((p, idx) => {
@@ -447,13 +475,14 @@ export async function replacePresetHost(
           openai_max_context: numOrNull(s?.max_context),
           squash_system_messages: Boolean(s?.squash_system_messages),
         },
-        ...(preset.extensions ? { raw_extra: { extensions: preset.extensions } } : {}),
+        ...(preset.extensions ? { raw_extra: { ...raw, extensions: merged } } : {}),
       };
       await updatePreset(targetId, { document: doc });
+      hub?.upsertPreset(key, preset);
       await onPresetChanged?.();
     }
   } catch {
-    /* 离线时保留内存态 */
+    return { ok: false, error: '预设保存失败，请重新加载后重试' };
   }
   return { ok: true };
 }
@@ -464,40 +493,40 @@ export async function loadPresetHost(
   onPresetChanged?: () => Promise<void> | void,
 ): Promise<{ ok: boolean; loaded: boolean }> {
   if (!name || name === 'in_use') return { ok: true, loaded: false };
-  const switched = hub ? hub.selectPreset(name) : false;
   try {
     const listed = await listPresets();
     const hit = listed.presets.find((p) => p.name === name || p.id === name);
-    if (hit) {
+    if (!hit) return { ok: false, loaded: false };
+    if (listed.active_id !== hit.id) {
+      if (!await askConfirm({
+        title: '脚本请求切换全局预设',
+        message: '切换到「' + hit.name + '」会影响所有跟随全局预设的角色。',
+        confirmText: '允许本次切换',
+      })) return { ok: false, loaded: false };
       await activatePreset(hit.id);
-      hub?.selectPreset(hit.name);
-      await onPresetChanged?.();
-      return { ok: true, loaded: true };
     }
+    hub?.selectPreset(hit.name);
+    await onPresetChanged?.();
+    return { ok: true, loaded: true };
   } catch {
-    /* 沿用内存态 */
+    return { ok: false, loaded: false };
   }
-  return { ok: true, loaded: switched };
 }
 
 // ---- 聊天绑定世界书与世界书条目 CRUD ----
-const chatWbKey = (name: string) => `kedai.chat-wb.v1.${name}`;
+const chatWbKey = (name: string) => libraryScopedKey(`kedai.chat-wb.v1.${name}`);
 
 function readChatWbEntries(name: string): WorldBookEntry[] {
-  try {
-    const parsed = JSON.parse(localStorage.getItem(chatWbKey(name)) || '[]') as unknown;
-    return Array.isArray(parsed) ? (parsed as WorldBookEntry[]) : [];
-  } catch {
-    return [];
-  }
+  const value = localStorage.getItem(chatWbKey(name));
+  if (value === null) return [];
+  const parsed: unknown = JSON.parse(value);
+  if (!Array.isArray(parsed)) throw new Error('会话世界书格式异常，已停止写入');
+  return parsed as WorldBookEntry[];
 }
 
 function writeChatWbEntries(name: string, entries: WorldBookEntry[]): void {
-  try {
-    localStorage.setItem(chatWbKey(name), JSON.stringify(entries));
-  } catch {
-    /* 忽略配额 */
-  }
+  // 配额不足或存储不可用时让 RPC 返回错误，不能广播一份并未写入的世界书。
+  localStorage.setItem(chatWbKey(name), JSON.stringify(entries));
 }
 
 function buildWorldEntry(id: number, p: ReturnType<typeof fromV3OrV2WorldbookPatch>): WorldBookEntry {
@@ -592,20 +621,65 @@ export async function applyCharacterWorldbookSet(
   return { updated, entries };
 }
 
+// 角色卡脚本与资源帧有各自的运行时。仅合并经过授权且仍在途的相同操作，
+// 完成后立即释放，后续主动新增相同内容仍然有效。
+const writingWorldbooks = new Map<string, Promise<unknown>>();
+async function shareWorldbookWrite<T>(identity: unknown[], write: () => Promise<T>): Promise<T> {
+  const key = JSON.stringify(identity);
+  const pending = writingWorldbooks.get(key);
+  if (pending) return pending as Promise<T>;
+  const task = write();
+  writingWorldbooks.set(key, task);
+  try {
+    return await task;
+  } finally {
+    writingWorldbooks.delete(key);
+  }
+}
+
+// 与后端 world_book::parse_decorators 的编辑视图对齐，仅用于校验回执，不改提交原文。
+function visibleWorldbookContent(text: string): string {
+  if (!text.startsWith('@@')) return text;
+  const lines = text.split('\n');
+  const visible: string[] = [];
+  let i = 0;
+  while (i < lines.length && lines[i].startsWith('@@')) {
+    if (lines[i].startsWith('@@@')) visible.push(lines[i].slice(1).trimEnd());
+    i++;
+  }
+  return visible.concat(lines.slice(i)).join('\n');
+}
+
 export async function applyCharacterWorldbookCreate(
   characterId: string,
   lorebookName: string,
   list: unknown[],
-): Promise<{ created: number; entries: Array<Record<string, unknown>> }> {
-  const current = await getCharacterWorldEntries(characterId);
-  let nextId = current.reduce((m, e) => Math.max(m, e.id ?? 0), -1) + 1;
-  const added = list
-    .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === 'object'))
-    .map((r) => buildWorldEntry(nextId++, fromV3OrV2WorldbookPatch(r)));
-  const saved = added.length > 0 ? await saveCharacterWorldEntries(characterId, [...current, ...added]) : current;
-  const entries = saved.map(toHelperWorldEntry);
-  if (added.length > 0) broadcastCardEvent('worldinfo_updated', lorebookName, { entries });
-  return { created: added.length, entries };
+): Promise<{ created: number; created_ids: number[]; entries: Array<Record<string, unknown>> }> {
+  // 后端不会显示既无正文又无触发词的条目，提前跳过，避免重试时遗留隐藏行。
+  const drafts = list
+    .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === 'object' && !Array.isArray(r)))
+    .map((r) => buildWorldEntry(0, fromV3OrV2WorldbookPatch(r)))
+    .filter(e => e.keys.some(Boolean) || visibleWorldbookContent(e.content));
+  return shareWorldbookWrite(['create', characterId, lorebookName, drafts], async () => {
+    const current = await getCharacterWorldEntries(characterId);
+    let nextId = current.reduce((m, e) => Math.max(m, e.id ?? 0), -1) + 1;
+    const added = drafts.map(e => ({ ...e, id: nextId++ }));
+    // PUT 是增量叠加。仅提交新增行，并用 added 让服务端在写锁内分配实际 UID。
+    const saved = added.length > 0
+      ? await saveCharacterWorldEntries(characterId, added, [], added.map(e => e.id))
+      : current;
+    const oldIds = new Set(current.map(e => e.id));
+    const candidates = saved.filter(e => !oldIds.has(e.id)).sort((a, b) => b.id - a.id);
+    const createdIds: number[] = [];
+    for (const draft of added) {
+      const visible = visibleWorldbookContent(draft.content);
+      const i = candidates.findIndex(e => e.comment === draft.comment && e.content === visible);
+      if (i >= 0) createdIds.push(candidates.splice(i, 1)[0].id);
+    }
+    const entries = saved.map(toHelperWorldEntry);
+    if (createdIds.length) broadcastCardEvent('worldinfo_updated', lorebookName, { entries });
+    return { created: createdIds.length, created_ids: createdIds, entries };
+  });
 }
 
 export function getOrCreateChatWorldbookHost(
@@ -647,7 +721,7 @@ export async function deleteWorldbookEntriesHost(
   if (hub?.getChatWorldbookName() === name) {
     const cur = readChatWbEntries(name);
     const kept = cur.filter((e) => !uidSet.has(e.id));
-    writeChatWbEntries(name, kept);
+    if (kept.length !== cur.length) writeChatWbEntries(name, kept);
     const entries = kept.map(toHelperWorldEntry);
     if (kept.length !== cur.length) broadcastCardEvent('worldinfo_updated', name, { entries });
     return { ok: true, deleted: cur.length - kept.length, entries };
@@ -656,12 +730,16 @@ export async function deleteWorldbookEntriesHost(
     return { ok: false, deleted: 0, entries: [], reason: '未开启高权限脚本写入，已拒绝删除世界书条目' };
   }
   if (!characterId || !primaryName || name !== primaryName) return { ok: false, deleted: 0, entries: [] };
-  const cur = await getCharacterWorldEntries(characterId);
-  const kept = cur.filter((e) => !uidSet.has(e.id));
-  const saved = kept.length !== cur.length ? await saveCharacterWorldEntries(characterId, kept, Array.from(uidSet)) : cur;
-  const entries = saved.map(toHelperWorldEntry);
-  if (kept.length !== cur.length) broadcastCardEvent('worldinfo_updated', name, { entries });
-  return { ok: true, deleted: cur.length - kept.length, entries };
+  return shareWorldbookWrite(['delete', characterId, name, [...uidSet].sort((a, b) => a - b)], async () => {
+    const cur = await getCharacterWorldEntries(characterId);
+    const removed = cur.filter(e => uidSet.has(e.id)).map(e => e.id);
+    const saved = removed.length ? await saveCharacterWorldEntries(characterId, [], removed) : cur;
+    const remaining = new Set(saved.map(e => e.id));
+    const deleted = removed.filter(id => !remaining.has(id)).length;
+    const entries = saved.map(toHelperWorldEntry);
+    if (deleted) broadcastCardEvent('worldinfo_updated', name, { entries });
+    return { ok: true, deleted, entries };
+  });
 }
 
 export function upsertChatWorldbookEntriesHost(
@@ -670,7 +748,7 @@ export function upsertChatWorldbookEntriesHost(
   mode: 'set' | 'create',
 ): { updated: number; created: number; entries: Array<Record<string, unknown>> } {
   const cur = readChatWbEntries(name);
-  const objs = list.filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'));
+  const objs = list.filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object' && !Array.isArray(x)));
   let next: WorldBookEntry[];
   let updated = 0;
   let created = 0;

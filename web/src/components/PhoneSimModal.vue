@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ToolWindowHead from './reader/ToolWindowHead.vue';
+import { useReaderMode } from './reader/readerMode';
 // Phase 4.2：剧情联动小手机（朋友圈互动 / 角色内心日记 / 番外小剧场）。
 // 独立可开关、副 API 驱动、按会话隔离存储，绝不污染主聊天历史。
 import { onMounted, ref, watch } from 'vue';
@@ -204,15 +206,18 @@ onMounted(() => {
     })
     .catch(() => {});
 });
+
+const reading = useReaderMode();
 </script>
 
 <template>
   <div ref="modalMask" class="sv-modal-mask" @click.self="close">
     <div class="sv-modal kd-ph-modal" role="dialog" aria-modal="true" aria-label="剧情联动小手机">
       <!-- 顶部栏 -->
+      <ToolWindowHead v-if="reading" title="剧情小手机" icon="smartphone" @close="close" />
       <header class="kd-ph-head">
         <div class="kd-ph-title-row">
-          <span class="kd-ph-title">
+          <span v-if="!reading" class="kd-ph-title">
             <span class="sv-supreme pink" />
             <strong>剧情小手机</strong>
           </span>
@@ -222,7 +227,7 @@ onMounted(() => {
             class="sv-btn ghost sv-btn-sm kd-ph-cfg-btn"
             @click="showConfig = !showConfig"
           >{{ showConfig ? '收起设置' : '副 API 与联动' }}</button>
-          <button type="button" class="sv-btn ghost sv-btn-square" aria-label="关闭" @click="close">✕</button>
+          <button v-if="!reading" type="button" class="sv-btn ghost sv-btn-square" aria-label="关闭" @click="close">✕</button>
         </div>
 
         <nav ref="tabsRef" class="kd-ph-tabs" :class="{ 'has-thumb': hasThumb }" role="tablist">
@@ -285,7 +290,7 @@ onMounted(() => {
         </section>
 
         <div v-if="!currentSessionId" class="kd-ph-empty">
-          请先打开一个角色会话，小手机内容会自动与当前剧情联动。
+          请先打开一个角色会话。独立使用时，朋友圈不会带入主线聊天。
         </div>
 
         <section v-else-if="!cfg.enabled && !showConfig" class="kd-ph-card kd-ph-welcome">

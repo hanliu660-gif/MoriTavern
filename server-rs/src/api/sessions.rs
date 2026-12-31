@@ -3,7 +3,6 @@
 use crate::api::app_state::AppState;
 use crate::api::json_body::JsonBody;
 use crate::api::{db_err, err_status, WithStatus};
-use crate::parsing::macros::{expand_macros, MacroCtx};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -33,6 +32,9 @@ pub struct CreateSessionBody {
 #[derive(Deserialize)]
 pub struct RegreetBody {
     pub greeting_index: usize,
+    pub expected_character_id: Option<String>,
+    pub expected_message_count: Option<usize>,
+    pub expected_last_message_id: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -47,13 +49,19 @@ pub struct UpdateMessageBody {
     pub content: Option<String>,
 }
 
-/// mvu 变量快照保存体:{ stat_data, display_data }
+/// 消息快照可附带 MVU 元数据。会话变量接口仍只使用 stat_data。
 #[derive(Deserialize)]
 pub struct SaveVariablesBody {
     #[serde(default)]
     pub stat_data: Option<serde_json::Value>,
     #[serde(default)]
     pub display_data: Option<serde_json::Value>,
+    #[serde(default)]
+    pub delta_data: Option<serde_json::Value>,
+    #[serde(default)]
+    pub schema: Option<serde_json::Value>,
+    #[serde(default)]
+    pub initialized_lorebooks: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -98,26 +106,22 @@ pub async fn list_sessions(
 ) -> Response {
     let Some(cid) = q.character_id else {
         let svc = state.sessions.clone();
-        let all = match state
+        #[derive(serde::Serialize)]
+        struct Sessions {
+            sessions: Vec<crate::services::session_service::CountedSession>,
+        }
+        return match state
             .db_call(move || {
-                svc.list_all()
-                    .into_iter()
-                    .map(|s| {
-                        let count = svc.message_count(&s.id);
-                        let mut v = serde_json::to_value(&s).unwrap_or(serde_json::Value::Null);
-                        if let Some(obj) = v.as_object_mut() {
-                            obj.insert("message_count".into(), json!(count));
-                        }
-                        v
-                    })
-                    .collect::<Vec<_>>()
+                Json(Sessions {
+                    sessions: svc.list_all_with_counts(),
+                })
+                .into_response()
             })
             .await
         {
-            Ok(v) => v,
-            Err(e) => return db_err(&e),
+            Ok(response) => response,
+            Err(e) => db_err(&e),
         };
-        return Json(json!({ "sessions": all })).into_response();
     };
     if cid.trim().is_empty() {
         return err_status("缺少 character_id 查询参数", StatusCode::BAD_REQUEST);
@@ -183,10 +187,10 @@ fn collect_greetings(rec: &crate::models::types::CharacterRecord) -> Vec<String>
     list
 }
 
-/// 若角色有开场且会话尚无任何消息,把指定序号的开场(越界回退 0)作为首条
+/// 若角色有开场且会话尚无任何消息,把指定序号的开场(越界回退至最后一条)作为首条
 /// assistant 消息写入;若开场含 `<initvar>` 或 `<UpdateVariable>`/`<Update>`,
 /// 同步初始化 `session_assistant_vars` 与首楼 `extra.mvu`。
-/// 供 create_session、chat/send(ensure_session)与 regreet 复用。
+/// 供 create_session 与 chat/send(ensure_session) 复用。
 pub(crate) fn seed_first_message(
     characters: &crate::services::character_service::CharacterService,
     sessions: &crate::services::session_service::SessionService,
@@ -236,42 +240,69 @@ pub(crate) fn is_session_generating(state: &AppState, session_id: &str) -> bool 
     pending || state.engine.is_active(session_id)
 }
 
-/// POST /api/chat/sessions/{id}/regreet:会话内切换开场 —— 清空会话全部消息后,
-/// 按 greeting_index 重新播种开场(越界回退 0)。
+/// 仅限未写正文的原始开场。已有剧情由前端确认后新建会话。
 pub async fn regreet(
     State(state): State<Arc<AppState>>,
-    Path(session_id): Path<String>,
+    Path(sid): Path<String>,
     JsonBody(body): JsonBody<RegreetBody>,
 ) -> Response {
-    if is_session_generating(&state, &session_id) {
+    use crate::services::session_service::{GreetingError as Failure, GreetingTarget};
+    if is_session_generating(&state, &sid) {
         return err_status("该会话正在生成中", StatusCode::CONFLICT);
     }
+    let Ok(lock) = state.undo.session_lock(&sid).try_lock_owned() else {
+        return err_status("会话正在变更，请稍后再试", StatusCode::CONFLICT);
+    };
     let svc = state.sessions.clone();
     let characters = state.characters.clone();
-    let world_books = state.world_books.clone();
-    let sid = session_id.clone();
-    let greeting_index = body.greeting_index;
-    let found = state
+    let books = state.world_books.clone();
+    let index = body.greeting_index;
+    let result = state
         .db_call(move || {
-            let session = svc.get(&sid)?;
-            svc.clear_messages(&sid);
-            seed_first_message(
+            let _lock = lock;
+            let session = svc.get(&sid).ok_or(Failure::Missing)?;
+            if body
+                .expected_character_id
+                .as_ref()
+                .is_some_and(|value| value != &session.character_id)
+            {
+                return Err(Failure::Changed);
+            }
+            let card = characters
+                .get(&session.character_id)
+                .ok_or(Failure::Missing)?;
+            let greetings = collect_greetings(&card);
+            let text = greetings.get(index).ok_or(Failure::Invalid)?;
+            let mvu = crate::services::session_mvu::prepare_greeting_mvu(
                 &characters,
-                &svc,
-                Some(&world_books),
+                Some(&books),
                 &sid,
-                &session.character_id,
-                greeting_index,
+                &card.id,
+                text,
             );
-            Some(())
+            svc.replace_greeting(
+                GreetingTarget {
+                    session_id: &sid,
+                    character: &card,
+                    greetings: &greetings,
+                    index,
+                    expected_count: body.expected_message_count,
+                    expected_last: body.expected_last_message_id,
+                },
+                mvu,
+            )
         })
         .await;
-    match found {
-        Err(e) => return db_err(&e),
-        Ok(None) => return err_status("会话不存在", StatusCode::NOT_FOUND),
-        Ok(Some(())) => {}
+    match result {
+        Err(e) | Ok(Err(Failure::Db(e))) => db_err(&e),
+        Ok(Err(Failure::Missing)) => err_status("会话或角色不存在", StatusCode::NOT_FOUND),
+        Ok(Err(Failure::Changed)) => err_status(
+            "会话已有剧情或内容已更改。请刷新后另开会话，原剧情已保留。",
+            StatusCode::CONFLICT,
+        ),
+        Ok(Err(Failure::Invalid)) => err_status("所选开场不存在", StatusCode::BAD_REQUEST),
+        Ok(Ok(())) => Json(json!({"ok":true,"greeting_index":index})).into_response(),
     }
-    Json(json!({ "ok": true, "greeting_index": body.greeting_index })).into_response()
 }
 
 /// PATCH /api/chat/sessions/{id}:重命名会话标题
@@ -431,183 +462,14 @@ pub async fn delete_session(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
 ) -> Response {
-    if is_session_generating(&state, &id) {
-        return err_status("该会话正在生成中", StatusCode::CONFLICT);
-    }
-    let svc = state.sessions.clone();
-    let kaleido = state.kaleido_state.clone();
-    let id_c = id.clone();
-    match state
-        .db_call(move || {
-            // P6/批次 2:无 FK 级联的从属表显式清理;失败仅记日志不阻断删除
-            // (残留行仅占用存储,不影响正确性——读写均按 session_id 过滤)。
-            // 顺序关键:message 作用域变量需要 messages 行还在,故必须在 svc.delete 之前清理。
-            let dependent_err = svc.cleanup_dependent_rows_before_delete(&id_c).err();
-            if svc.delete(&id_c) {
-                let cleanup_err = kaleido.delete_for_session(&id_c).err();
-                Some((dependent_err, cleanup_err))
-            } else {
-                None
-            }
-        })
-        .await
-    {
-        Err(e) => db_err(&e),
-        Ok(Some((dependent_err, cleanup_err))) => {
-            if let Some(e) = dependent_err {
-                tracing::warn!(session_id = id, error = e, "会话从属数据清理失败");
-            }
-            if let Some(e) = cleanup_err {
-                tracing::warn!(session_id = id, error = e, "会话契约运行态清理失败");
-            }
-            // 会话删除后清理其显式授权,避免 session_grants 无限积累;
-            // 失败仅告警不阻断删除(残留授权指向已删会话,不会再被读取)。
-            if let Err(e) = state
-                .tool_registry
-                .permissions()
-                .revoke_scope("session", &id)
-            {
-                tracing::warn!(session_id = id, error = e, "会话授权清理失败");
-            }
-            let _ = state
-                .group_chat
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&id);
-            StatusCode::NO_CONTENT.into_response()
-        }
-        Ok(None) => err_status("会话不存在", StatusCode::NOT_FOUND),
+    match crate::api::group_chat::close_session(&state, id, false, true, None).await {
+        Ok(_) => StatusCode::NO_CONTENT.into_response(),
+        Err(response) => response,
     }
 }
 
-pub async fn history(
-    State(state): State<Arc<AppState>>,
-    Query(q): Query<MessageQuery>,
-) -> Response {
-    let Some(sid) = q.session_id else {
-        return err_status("缺少 session_id 查询参数", StatusCode::BAD_REQUEST);
-    };
-    if sid.trim().is_empty() {
-        return err_status("缺少 session_id 查询参数", StatusCode::BAD_REQUEST);
-    }
-    let svc = state.sessions.clone();
-    let characters = state.characters.clone();
-    let sid_c = sid.clone();
-    let loaded = state
-        .db_call(move || {
-            let session = svc.get(&sid_c)?;
-            let messages = svc.get_messages(&sid_c);
-            let character = characters.get(&session.character_id);
-            let session_vars = svc.load_session_vars(&sid_c);
-            let assistant_vars = svc.load_assistant_vars(&sid_c);
-            Some((session, messages, character, session_vars, assistant_vars))
-        })
-        .await;
-    let (_session, messages, character, session_vars, assistant_vars) = match loaded {
-        Err(e) => return db_err(&e),
-        Ok(None) => return err_status("会话不存在", StatusCode::NOT_FOUND),
-        Ok(Some(v)) => v,
-    };
-    // 显示层宏展开(只读):让宏在聊天气泡渲染时持续工作。
-    // - 每条消息的宏上下文 history = 该条之前的消息({{lastMessage}} 显示「上一条」)
-    // - vars 用持久化副本:{{setvar}}/{{addvar}} 仅影响本轮后续消息的显示,不写库
-    //   (避免显示层重复回放 addvar 造成变量重复追加,污染生成状态)
-    // - {{time}}/{{random}} 等随每次请求新鲜展开
-    // 返回 content_display(展开后文本,渲染用)+ 保持 content 原文(编辑消息用,不污染存储)
-    let mut values = Vec::with_capacity(messages.len());
-    if !messages.is_empty() {
-        let (name, description, personality, scenario, mes_example) = match &character {
-            Some(c) => (
-                c.chara_name.clone(),
-                c.description.clone(),
-                c.data_raw
-                    .as_ref()
-                    .and_then(|raw| raw.get("personality"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string(),
-                c.data_raw
-                    .as_ref()
-                    .and_then(|raw| raw.get("scenario"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string(),
-                c.data_raw
-                    .as_ref()
-                    .and_then(|raw| raw.get("mes_example"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string(),
-            ),
-            None => (
-                "角色".to_string(),
-                String::new(),
-                String::new(),
-                String::new(),
-                String::new(),
-            ),
-        };
-        let mut vars = session_vars;
-        // 用户设定(USERPERSONA-1 / Phase 2 多面具):按角色解析 {{user}} / {{user_description}}
-        let resolved_persona = state
-            .user_persona
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get()
-            .resolve_for_character(character.as_ref().map(|c| c.id.as_str()));
-        let user_name = resolved_persona.user_name().unwrap_or("用户").to_string();
-        let user_description = if resolved_persona.enabled {
-            resolved_persona.description.clone()
-        } else {
-            String::new()
-        };
-        // 酒馆助手变量树副本:{{format_message_variable}}/{{getvar::stat_data.…}} 显示用
-        let mut assistant_vars = assistant_vars;
-        // 7 作用域变量(计划二):chat 树/扁平层镜像同步,作用域宏族显示用
-        let mut scopes = crate::parsing::scopes::ScopeVars::new();
-        scopes.sync_chat_tree(&assistant_vars);
-        scopes.sync_chat_flat(&vars);
-        // ALGO-7：原始历史只投影一次，各条借用不含自身的前缀，避免累计 O(N²) 复制。
-        // 必须保留原文而非 content_display，变量副本仍按原顺序连续回放。
-        let display_history: Vec<(String, String)> = messages
-            .iter()
-            .map(|m| (m.role.clone(), m.content.clone()))
-            .collect();
-        let char_avatar = character
-            .as_ref()
-            .and_then(|c| c.avatar_path.as_deref())
-            .unwrap_or("");
-        for (i, m) in messages.iter().enumerate() {
-            let (last_swipe_id, current_swipe_id) =
-                crate::parsing::macros::extract_swipe_ids_from_extra(&m.extra);
-            let mut mctx = MacroCtx {
-                character_name: &name,
-                character_description: &description,
-                user_name: &user_name,
-                user_description: &user_description,
-                user_input: "",
-                personality: &personality,
-                scenario: &scenario,
-                mes_example: &mes_example,
-                history: &display_history[..i],
-                vars: &mut vars,
-                assistant_vars: Some(&mut assistant_vars),
-                scopes: Some(&mut scopes),
-                user_avatar_path: "",
-                char_avatar_path: char_avatar,
-                last_swipe_id,
-                current_swipe_id,
-            };
-            let display = expand_macros(&m.content, &mut mctx);
-            let mut v = serde_json::to_value(m).unwrap_or_else(|_| json!({ "content": m.content }));
-            if let Some(obj) = v.as_object_mut() {
-                obj.insert("content_display".into(), json!(display));
-            }
-            values.push(v);
-        }
-    }
-    Json(json!({ "messages": values })).into_response()
-}
+mod history;
+pub use history::history;
 
 async fn update_message_inner(
     state: Arc<AppState>,
@@ -813,8 +675,17 @@ pub async fn clear(
     if is_session_generating(&state, &sid) {
         return err_status("该会话正在生成中", StatusCode::CONFLICT);
     }
+    let Ok(lock) = state.undo.session_lock(&sid).try_lock_owned() else {
+        return err_status("会话正在变更，请稍后再试", StatusCode::CONFLICT);
+    };
     let svc = state.sessions.clone();
-    if let Err(e) = state.db_call(move || svc.clear_messages(&sid)).await {
+    if let Err(e) | Ok(Err(e)) = state
+        .db_call(move || {
+            let _lock = lock;
+            svc.clear_messages(&sid)
+        })
+        .await
+    {
         return db_err(&e);
     }
     Json(json!({ "ok": true })).into_response()
@@ -853,6 +724,76 @@ pub async fn truncate_messages(
     }
 }
 
+pub(crate) async fn apply_manual_mvu(
+    State(state): State<Arc<AppState>>,
+    Path(sid): Path<String>,
+    JsonBody(change): JsonBody<crate::services::session_service::manual_mvu::ManualChange>,
+) -> Response {
+    let Ok(lock) = state.undo.session_lock(&sid).try_lock_owned() else {
+        return err_status("会话正在变更，请稍后再试", StatusCode::CONFLICT);
+    };
+    if is_session_generating(&state, &sid) {
+        return err_status("请等本次生成结束后再试", StatusCode::CONFLICT);
+    }
+    let svc = state.sessions.clone();
+    let result = state
+        .db_call(move || {
+            let _lock = lock;
+            svc.apply_manual_mvu(&sid, change)
+        })
+        .await;
+    match result {
+        Err(e) => db_err(&e),
+        Ok(Err(message)) => err_status(message, StatusCode::CONFLICT),
+        Ok(Ok((mvu, live))) => Json(json!({"ok":true, "mvu":mvu, "live":live})).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct CompactMvu {
+    character_id: String,
+    latest_id: i64,
+    keep: usize,
+    #[serde(default)]
+    apply: bool,
+}
+
+pub(crate) async fn compact_mvu(
+    State(state): State<Arc<AppState>>,
+    Path(sid): Path<String>,
+    JsonBody(body): JsonBody<CompactMvu>,
+) -> Response {
+    if body.keep == 0 || body.keep > 1_000_000 {
+        return err_status("至少保留最近一条消息", StatusCode::BAD_REQUEST);
+    }
+    let Ok(lock) = state.undo.session_lock(&sid).try_lock_owned() else {
+        return err_status("会话正在变更，请稍后再试", StatusCode::CONFLICT);
+    };
+    if is_session_generating(&state, &sid) {
+        return err_status("请等本次生成结束后再试", StatusCode::CONFLICT);
+    }
+    let svc = state.sessions.clone();
+    let result = state
+        .db_call(move || {
+            let _lock = lock;
+            if !svc
+                .get(&sid)
+                .is_some_and(|s| s.character_id == body.character_id)
+            {
+                return Err("当前会话已变化，请重新打开对话。".to_string());
+            }
+            svc.compact_mvu(&sid, body.keep, body.latest_id, body.apply)
+        })
+        .await;
+    match result {
+        Err(e) => db_err(&e),
+        Ok(Err(_)) => err_status("无法安全清理，请重新打开对话核对。", StatusCode::CONFLICT),
+        Ok(Ok((count, bytes))) => {
+            Json(json!({"ok":true, "count":count, "bytes":bytes})).into_response()
+        }
+    }
+}
+
 /// PATCH /api/chat/messages/:id/variables:保存 mvu 变量快照到消息 extra.mvu
 pub async fn save_variables(
     State(state): State<Arc<AppState>>,
@@ -873,10 +814,18 @@ pub async fn save_variables(
     if patch.is_empty() {
         return err_status("缺少变量数据", StatusCode::BAD_REQUEST);
     }
-    let patch = serde_json::Value::Object(patch);
+    for (key, value) in [
+        ("delta_data", body.delta_data),
+        ("schema", body.schema),
+        ("initialized_lorebooks", body.initialized_lorebooks),
+    ] {
+        if let Some(value) = value {
+            patch.insert(key.into(), value);
+        }
+    }
     let svc = state.sessions.clone();
     match state
-        .db_call(move || svc.merge_message_extra(&sid, id, serde_json::json!({ "mvu": patch })))
+        .db_call(move || svc.patch_message_mvu(&sid, id, patch))
         .await
     {
         Err(e) => db_err(&e),

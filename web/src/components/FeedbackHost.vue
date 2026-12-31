@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // 全局非阻塞 Toast 与确认/输入弹窗宿主(挂载在 App.vue 最外层,z-index 高于所有业务模态)
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { mvuDialog } from '../composables/useMvuDialog';
 import {
   cancelActiveDialog,
   dismissToast,
@@ -12,6 +13,7 @@ import {
 import { useDialogFocus } from '../composables/useDialogFocus';
 
 const { toasts, activeDialog } = useFeedbackState();
+const MvuActionDialog = defineAsyncComponent(() => import('./MvuActionDialog.vue'));
 const dialogMaskEl = ref<HTMLElement | null>(null);
 const promptInputEl = ref<HTMLInputElement | null>(null);
 const promptDraft = ref('');
@@ -22,6 +24,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  mvuDialog.value?.close();
   unregisterHost?.();
   unregisterHost = null;
 });
@@ -39,6 +42,10 @@ watch(activeDialog, async (dlg) => {
     promptInputEl.value.select();
   }
 });
+
+function retireDialog(el: Element) {
+  el.setAttribute('inert', '');
+}
 
 function onConfirm(): void {
   if (!activeDialog.value) return;
@@ -79,47 +86,50 @@ function onToastAction(item: ToastItem): void {
     </div>
   </div>
 
+  <MvuActionDialog v-if="mvuDialog" :dialog="mvuDialog" />
   <!-- 确认 / 输入弹窗(带 sv-modal-mask 类以协同 useDialogFocus 最上层判定) -->
-  <div
-    v-if="activeDialog"
-    ref="dialogMaskEl"
-    class="sv-modal-mask kd-dialog-mask"
-    role="dialog"
-    aria-modal="true"
-    @click.self="cancelActiveDialog"
-  >
-    <div class="kd-dialog-card">
-      <div class="kd-dialog-head">
-        <span class="kd-dialog-title">{{ activeDialog.title }}</span>
-        <button type="button" class="sv-icon-btn" aria-label="关闭" @click="cancelActiveDialog">✕</button>
-      </div>
-      <div class="kd-dialog-body">
-        <p v-if="activeDialog.message" class="kd-dialog-msg">{{ activeDialog.message }}</p>
-        <input
-          v-if="activeDialog.kind === 'prompt'"
-          ref="promptInputEl"
-          v-model="promptDraft"
-          type="text"
-          class="kd-dialog-input"
-          :placeholder="activeDialog.placeholder"
-          @keydown.enter.prevent="onConfirm"
-        />
-      </div>
-      <div class="kd-dialog-actions">
-        <button type="button" class="sv-btn ghost sv-btn-sm" @click="cancelActiveDialog">
-          {{ activeDialog.cancelText }}
-        </button>
-        <button
-          type="button"
-          class="sv-btn sv-btn-sm"
-          :class="activeDialog.danger ? 'danger' : 'primary'"
-          @click="onConfirm"
-        >
-          {{ activeDialog.confirmText }}
-        </button>
+  <Transition name="sv-modal" @before-leave="retireDialog">
+    <div
+      v-if="activeDialog"
+      ref="dialogMaskEl"
+      class="sv-modal-mask kd-dialog-mask"
+      role="dialog"
+      aria-modal="true"
+      @click.self="cancelActiveDialog"
+    >
+      <div class="kd-dialog-card">
+        <div class="kd-dialog-head">
+          <span class="kd-dialog-title">{{ activeDialog.title }}</span>
+          <button type="button" class="sv-icon-btn" aria-label="关闭" @click="cancelActiveDialog">✕</button>
+        </div>
+        <div class="kd-dialog-body">
+          <p v-if="activeDialog.message" class="kd-dialog-msg">{{ activeDialog.message }}</p>
+          <input
+            v-if="activeDialog.kind === 'prompt'"
+            ref="promptInputEl"
+            v-model="promptDraft"
+            type="text"
+            class="kd-dialog-input"
+            :placeholder="activeDialog.placeholder"
+            @keydown.enter.prevent="onConfirm"
+          />
+        </div>
+        <div class="kd-dialog-actions">
+          <button type="button" class="sv-btn ghost sv-btn-sm" @click="cancelActiveDialog">
+            {{ activeDialog.cancelText }}
+          </button>
+          <button
+            type="button"
+            class="sv-btn sv-btn-sm"
+            :class="activeDialog.danger ? 'danger' : 'primary'"
+            @click="onConfirm"
+          >
+            {{ activeDialog.confirmText }}
+          </button>
+        </div>
       </div>
     </div>
-  </div>
+  </Transition>
 </template>
 
 <style scoped>
@@ -135,7 +145,7 @@ function onToastAction(item: ToastItem): void {
   pointer-events: none;
 }
 .kd-toast-item {
-  pointer-events: auto;
+  pointer-events: none;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -148,7 +158,11 @@ function onToastAction(item: ToastItem): void {
   box-shadow: var(--shadow-card);
   font-size: var(--text-sm);
   line-height: 1.45;
-  cursor: pointer;
+}
+.kd-toast-action, .kd-toast-close { pointer-events: auto; cursor: pointer; }
+@media (max-width: 768px) {
+  .kd-toast-stack { top: calc(var(--safe-top, 0px) + 64px); }
+  .kd-toast-close { min-width: 36px; min-height: 36px; }
 }
 .kd-toast-info { border-left-color: var(--sv-blue); }
 .kd-toast-success { border-left-color: var(--sv-ink); }

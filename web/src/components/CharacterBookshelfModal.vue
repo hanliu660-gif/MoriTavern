@@ -1,10 +1,10 @@
 <script setup lang="ts">
-// 宽屏沉浸式「角色书架展厅」弹窗（Phase 3.3 深度打磨版）：
-// 告别窄侧栏小邮票，用大画幅 3:4 封面墙 + 标签筛选 + 最近游玩/字数排序 + 简介预览 + 一键续聊！
-import { computed, onMounted, ref } from 'vue';
+import ToolWindowHead from './reader/ToolWindowHead.vue';
+import { computed, ref, onUnmounted } from 'vue';
+import { openReaderTarget } from './reader/readerTarget';
+import { useCharacterCatalog } from './reader/characterCatalog';
 import { storeToRefs } from 'pinia';
 import { useAppStore } from '../store';
-import { getCharacterBookshelf, type CharacterBookshelfStat } from '../api/phase3';
 import { useDialogFocus } from '../composables/useDialogFocus';
 import type { CharacterRecord } from '../api';
 
@@ -13,15 +13,19 @@ const { characters, currentCharacterId, pinnedCharacterIds } = storeToRefs(store
 
 const modalMask = ref<HTMLElement | null>(null);
 const query = ref('');
-const selectedTag = ref('');
+const { matchingCharacters, selectedTag, shownTags, allTags, statsMap, loading, statsFailed, loadShelf } =
+  useCharacterCatalog(characters, query, 'bookshelf');
 const onlyFavorites = ref(false);
 const sortBy = ref<'recent' | 'words' | 'name'>('recent');
-const statsMap = ref<Record<string, CharacterBookshelfStat>>({});
-const loading = ref(false);
+const selectionError = ref('');
+const selecting = ref(false);
+let active = true;
+onUnmounted(() => { active = false; });
 
 const pinnedSet = computed(() => new Set(pinnedCharacterIds.value));
 
 function close(): void {
+  active = false;
   store.closeBookshelf();
 }
 useDialogFocus(modalMask, close);
@@ -44,31 +48,10 @@ function formatLastPlayed(iso: string | null | undefined): string {
   return d.toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' });
 }
 
-const allTags = computed<string[]>(() => {
-  const set = new Set<string>();
-  for (const st of Object.values(statsMap.value)) {
-    for (const t of st.tags) set.add(t);
-  }
-  return Array.from(set).slice(0, 18);
-});
-
 const visibleCharacters = computed<CharacterRecord[]>(() => {
-  const q = query.value.trim().toLowerCase();
-  const list = characters.value.filter((c) => {
-    if (onlyFavorites.value && !pinnedSet.value.has(c.id)) {
-      return false;
-    }
-    if (selectedTag.value && !statsMap.value[c.id]?.tags.includes(selectedTag.value)) {
-      return false;
-    }
-    if (!q) return true;
-    return (
-      c.chara_name.toLowerCase().includes(q) ||
-      (c.description || '').toLowerCase().includes(q) ||
-      (statsMap.value[c.id]?.tags ?? []).some((t) => t.toLowerCase().includes(q))
-    );
-  });
-
+  const list = onlyFavorites.value
+    ? matchingCharacters.value.filter(c => pinnedSet.value.has(c.id))
+    : matchingCharacters.value;
   return [...list].sort((a, b) => {
     const pa = pinnedSet.value.has(a.id) ? 0 : 1;
     const pb = pinnedSet.value.has(b.id) ? 0 : 1;
@@ -88,45 +71,48 @@ const visibleCharacters = computed<CharacterRecord[]>(() => {
 });
 
 async function pickCharacter(c: CharacterRecord): Promise<void> {
-  await store.selectCharacter(c.id);
-  close();
+  if (selecting.value || store.generating) return;
+  selecting.value = true;
+  selectionError.value = '';
+  try {
+    if (await openReaderTarget(store, c.id, true)) {
+      if (active) close();
+    } else if (active) {
+      selectionError.value = c.id;
+    }
+  } catch {
+    if (active) selectionError.value = c.id;
+  } finally {
+    selecting.value = false;
+  }
+}
+
+function clearFilters() {
+  query.value = '';
+  selectedTag.value = '';
+  onlyFavorites.value = false;
 }
 
 function openCharacterDetail(c: CharacterRecord): void {
   store.openCharacterHub(c.id, 'stats');
 }
 
-onMounted(async () => {
-  loading.value = true;
-  try {
-    const list = await getCharacterBookshelf();
-    const map: Record<string, CharacterBookshelfStat> = {};
-    for (const s of list) map[s.character_id] = s;
-    statsMap.value = map;
-  } catch {
-    /* 统计不可用时仍完整展示封面墙 */
-  } finally {
-    loading.value = false;
-  }
-});
 </script>
 
 <template>
   <div ref="modalMask" class="sv-modal-mask" @click.self="close">
     <div class="sv-modal kd-bs-modal" role="dialog" aria-modal="true" aria-label="角色书架">
-      <div class="sv-modal-head">
-        <h2 class="flex items-center gap-2">
-          <span class="sv-supreme pink" /> 角色书架
+      <ToolWindowHead title="角色书架" icon="users-round" close-label="关闭角色书架" @close="close">
+        <template #detail>
           <span class="kd-bs-total">{{ visibleCharacters.length }} 张角色卡</span>
-        </h2>
-        <button class="sv-btn ghost sv-btn-square" aria-label="关闭角色书架" @click="close">✕</button>
-      </div>
+        </template>
+      </ToolWindowHead>
 
       <div class="sv-modal-body kd-bs-body">
         <div class="kd-bs-toolbar">
           <input
             v-model="query"
-            type="text"
+            type="search"
             class="kd-bs-search"
             placeholder="搜索角色名、设定关键词或标签…"
             aria-label="搜索角色书架"
@@ -135,25 +121,25 @@ onMounted(async () => {
             <button
               type="button"
               class="kd-bs-pill"
-              :class="{ active: onlyFavorites }"
+              :class="{ active: onlyFavorites }" :aria-pressed="onlyFavorites"
               @click="onlyFavorites = !onlyFavorites"
             >★ 收藏</button>
             <button
               type="button"
               class="kd-bs-pill"
-              :class="{ active: sortBy === 'recent' }"
+              :class="{ active: sortBy === 'recent' }" :aria-pressed="sortBy === 'recent'"
               @click="sortBy = 'recent'"
             >最近游玩</button>
             <button
               type="button"
               class="kd-bs-pill"
-              :class="{ active: sortBy === 'words' }"
+              :class="{ active: sortBy === 'words' }" :aria-pressed="sortBy === 'words'" :disabled="loading || statsFailed"
               @click="sortBy = 'words'"
             >字数最多</button>
             <button
               type="button"
               class="kd-bs-pill"
-              :class="{ active: sortBy === 'name' }"
+              :class="{ active: sortBy === 'name' }" :aria-pressed="sortBy === 'name'"
               @click="sortBy = 'name'"
             >按名称</button>
           </div>
@@ -163,7 +149,7 @@ onMounted(async () => {
           <button
             type="button"
             class="kd-bs-tag"
-            :class="{ active: !selectedTag }"
+            :class="{ active: !selectedTag }" :aria-pressed="!selectedTag"
             @click="selectedTag = ''"
           >全部标签</button>
           <button
@@ -171,35 +157,43 @@ onMounted(async () => {
             :key="tag"
             type="button"
             class="kd-bs-tag"
-            :class="{ active: selectedTag === tag }"
+            :class="{ active: selectedTag === tag }" :aria-pressed="selectedTag === tag"
             @click="selectedTag = selectedTag === tag ? '' : tag"
           >{{ tag }}</button>
         </div>
 
-        <div v-if="loading && visibleCharacters.length === 0" class="kd-bs-empty">正在整理书架封面…</div>
-        <div v-else-if="visibleCharacters.length === 0" class="kd-bs-empty">
-          没有匹配的角色卡。试试清空筛选词，或从侧栏导入新角色卡。
+        <div v-if="statsFailed" class="kd-bs-notice" role="alert">
+          统计暂时无法读取。仍可打开角色和档案。
+          <button type="button" class="kd-bs-pill" @click="loadShelf">重试</button>
         </div>
-
+        <div v-if="loading" class="kd-bs-notice" role="status">正在读取书架统计…</div>
+        <div v-if="store.generating" class="kd-bs-notice" role="status">生成结束或停止后可切换角色。</div>
+        <p v-if="!characters.length" class="kd-bs-empty">还没有角色。返回角色库后，点击「导入角色卡」。</p>
+        <div v-else-if="!loading && !visibleCharacters.length" class="kd-bs-empty">
+          没有匹配的角色卡。
+          <button type="button" class="kd-bs-pill" @click="clearFilters">清空筛选</button>
+        </div>
         <div v-else class="kd-bs-grid">
           <article
             v-for="c in visibleCharacters"
             :key="c.id"
             class="kd-bs-card"
             :class="{ active: c.id === currentCharacterId }"
-            @click="pickCharacter(c)"
           >
+            <button
+              type="button" class="kd-bs-open" :aria-label="'进入「' + c.chara_name + '」对话'"
+              :disabled="selecting || store.generating" @click="pickCharacter(c)" />
             <div class="kd-bs-cover">
-              <img v-if="c.avatar_path" :src="`/api/avatars/${avatarFile(c.avatar_path)}`" :alt="c.chara_name" />
+              <img v-if="c.avatar_path" loading="lazy" decoding="async" :src="`/api/avatars/${avatarFile(c.avatar_path)}`" :alt="c.chara_name" />
               <span v-else class="kd-bs-initial">{{ c.chara_name.charAt(0) }}</span>
               <span v-if="pinnedSet.has(c.id)" class="kd-bs-badge pin">★ 收藏</span>
               <span v-if="c.id === currentCharacterId" class="kd-bs-badge now">当前</span>
-              <span class="kd-bs-badge stat">
+              <span v-if="statsMap[c.id]" class="kd-bs-badge stat">
                 {{ formatWords(statsMap[c.id]?.total_chars ?? 0) }} · {{ statsMap[c.id]?.session_count ?? 0 }}线
               </span>
               <button
                 type="button"
-                class="kd-bs-detail-btn"
+                class="kd-bs-detail-btn" :disabled="selecting"
                 :title="`查看「${c.chara_name}」档案与统计`"
                 :aria-label="`查看「${c.chara_name}」档案与统计`"
                 @click.stop="openCharacterDetail(c)"
@@ -208,11 +202,12 @@ onMounted(async () => {
             <div class="kd-bs-info">
               <div class="kd-bs-name-row">
                 <strong class="kd-bs-name">{{ c.chara_name }}</strong>
-                <span class="kd-bs-date">{{ formatLastPlayed(statsMap[c.id]?.last_played_at) }}</span>
+                <span v-if="statsMap[c.id]" class="kd-bs-date">{{ formatLastPlayed(statsMap[c.id]?.last_played_at) }}</span>
               </div>
               <p class="kd-bs-desc">{{ c.description || '点击进入对话' }}</p>
-              <div v-if="(statsMap[c.id]?.tags ?? []).length > 0" class="kd-bs-card-tags">
-                <span v-for="t in (statsMap[c.id]?.tags ?? []).slice(0, 3)" :key="t" class="kd-bs-mini-tag">{{ t }}</span>
+              <span v-if="selectionError === c.id" role="alert" class="kd-bs-notice">未能进入对话，请重试。</span>
+              <div class="kd-bs-card-tags">
+                <span v-for="t in shownTags(c.id)" :key="t" :title="t" class="kd-bs-mini-tag">{{ t }}</span>
               </div>
             </div>
           </article>
@@ -233,9 +228,19 @@ onMounted(async () => {
   color: var(--sv-ink-faint);
 }
 .kd-bs-body {
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
+}
+.kd-bs-body > * {
+  flex: none;
+}
+.kd-bs-notice {
+  color: var(--sv-ink);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
 }
 .kd-bs-toolbar {
   display: flex;
@@ -245,6 +250,7 @@ onMounted(async () => {
 }
 .kd-bs-search {
   flex: 1 1 220px;
+  min-height: 42px;
   min-width: 0;
   padding: var(--space-1-5) var(--space-3);
   border-radius: var(--radius);
@@ -255,10 +261,15 @@ onMounted(async () => {
 }
 .kd-bs-sorts {
   display: inline-flex;
+  flex-wrap: wrap;
+  min-width: 0;
   gap: var(--space-1);
 }
 .kd-bs-pill,
 .kd-bs-tag {
+  min-height: 36px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   padding: var(--space-1) var(--space-2-5);
   border-radius: 999px;
   border: var(--bw-thin) solid var(--sv-line-strong);
@@ -276,6 +287,9 @@ onMounted(async () => {
 }
 .kd-bs-tags {
   display: flex;
+  max-height: min(24dvh, 8rem);
+  overflow-y: auto;
+  padding: 3px;
   flex-wrap: wrap;
   gap: var(--space-1-5);
 }
@@ -290,14 +304,29 @@ onMounted(async () => {
   grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
   gap: var(--space-3-5);
 }
+.kd-bs-open {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  cursor: pointer;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+}
+.kd-bs-open:focus-visible {
+  outline: 3px solid var(--sv-pink-deep);
+  outline-offset: -4px;
+}
+.kd-bs-open:disabled { cursor: default; }
 .kd-bs-card {
+  position: relative;
+  isolation: isolate;
   display: flex;
   flex-direction: column;
   overflow: hidden;
   border-radius: var(--radius);
   border: var(--bw-thin) solid var(--sv-line-strong);
   background: var(--sv-surface-elevated);
-  cursor: pointer;
   transition: transform var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-standard), box-shadow var(--dur-fast) var(--ease-standard);
 }
 .kd-bs-card:hover {
@@ -359,6 +388,9 @@ onMounted(async () => {
 }
 .kd-bs-detail-btn {
   position: absolute;
+  z-index: 2;
+  min-width: 48px;
+  min-height: 38px;
   right: var(--space-2);
   bottom: var(--space-2);
   padding: 0 var(--space-2);
@@ -417,7 +449,13 @@ onMounted(async () => {
   gap: var(--space-1);
   margin-top: var(--space-1);
 }
+.kd-bs-card-tags:empty { display: none; }
 .kd-bs-mini-tag {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   padding: 0 var(--space-1-5);
   border-radius: 999px;
   background: var(--sv-surface);
@@ -429,6 +467,17 @@ onMounted(async () => {
     width: 100%;
     max-height: none;
   }
+  .kd-bs-badge.stat {
+    left: 0;
+    right: 0;
+    bottom: 0;
+    text-align: center;
+    line-height: 2;
+    border-radius: 0;
+  }
+  .kd-bs-detail-btn { bottom: calc(var(--space-2) + var(--text-2xs) * 2); }
+  .kd-bs-name-row { flex-wrap: wrap; }
+  .kd-bs-info { overflow-wrap: anywhere; }
   .kd-bs-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--space-2-5);

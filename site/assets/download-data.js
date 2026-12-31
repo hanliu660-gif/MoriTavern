@@ -1,9 +1,5 @@
-/* ==========================================================================
-   MoriTavern（森屿酒馆）下载数据与实时水合引擎
-   - 供 downloads.html（推荐下载首屏）与 platforms.html（其他平台版本）共享
-   - 双源策略：优先 Huyasi OTA 国内直链 JSON + 单次 GitHub Releases 多平台水合
-   - 断网或 GitHub API 限流（403）时静默降级至内嵌最新校验快照，零控制台报错
-   ========================================================================== */
+/* 下载中心与平台页的公开安装包记录。
+   优先使用各来源的实时数据，连接失败时保留已核对的随站快照。 */
 (function () {
   'use strict';
 
@@ -13,8 +9,23 @@
 
   var LATEST_VER = 'v0.5.3';
   var LATEST_DATE = '2026-12-13';
-  var MULTI_VER = 'v0.4.12';
-  var MULTI_DATE = '2026-12-08';
+
+  // v0.5.3 公开发布记录。各渠道独立保存摘要，联网失败时也能校验同一份文件。
+  var RELEASE_ASSETS = [
+    {"name": "MoriTavern-v0.5.3-android-arm64.apk", "size": 16755723, "digest": "sha256:0fe15d579eca8ced6451fd476aa9a9b679148b536aea9ae173fd1fa1d1562d05"},
+    {"name": "MoriTavern-v0.5.3-linux-x64.AppImage", "size": 105060856, "digest": "sha256:46f67b8599828a414649508b72ff6525e9a2fd9f96ddb01a66b194c3c55b4c00"},
+    {"name": "MoriTavern-v0.5.3-linux-x64.deb", "size": 29238664, "digest": "sha256:09dfc4b4e00c97b68bbc70cccf82c0d66ff4731c41c0882359e8aade34365a85"},
+    {"name": "MoriTavern-v0.5.3-linux-x64.rpm", "size": 29237988, "digest": "sha256:ea8bf431c45e8426ef077c0dfe66ad18422f62eb38ecd13bf2a16cc4e8f5e18f"},
+    {"name": "MoriTavern-v0.5.3-macos-arm64.dmg", "size": 29124935, "digest": "sha256:26dc0fa88816843ba1aec99b09263072db78fd7984ebe0267eef2e3746b081c3"},
+    {"name": "MoriTavern-v0.5.3-macos-x64.dmg", "size": 30507160, "digest": "sha256:2d80dadbab9332304f791f4112e065f4a0e1ffe63337ece8ac0bc172057233be"},
+    {"name": "MoriTavern-v0.5.3-ohos-arm64-v8a.hap", "size": 13440192, "digest": "sha256:5be0cd4a7bc2767bae0455d735629229e2f42973895c630465098a262f6f234e"},
+    {"name": "MoriTavern-v0.5.3-win64-portable.zip", "size": 13488547, "digest": "sha256:a37a58cb6d239b393c012fb22a02aed0ea1afdf07a44538a1030cdaa7d495610"}
+  ];
+  var OTA_ASSETS = [
+    {"name": "MoriTavern-v0.5.3-win64-portable.zip", "size": 13488547, "sha256": "a37a58cb6d239b393c012fb22a02aed0ea1afdf07a44538a1030cdaa7d495610", "url": "https://ota.huyasi.top/dl/Apps/MoriTavern-Windows/MoriTavern-v0.5.3-win64-portable.zip"},
+    {"name": "MoriTavern-v0.5.3-android-arm64.apk", "size": 16755723, "sha256": "0fe15d579eca8ced6451fd476aa9a9b679148b536aea9ae173fd1fa1d1562d05", "url": "https://ota.huyasi.top/dl/Apps/MoriTavern-Android/MoriTavern-v0.5.3-android-arm64.apk"},
+    {"name": "MoriTavern-v0.5.3-ohos-arm64-v8a.hap", "size": 13441006, "sha256": "4adf8877958f0c9dfe4e013011ec734fc60b668f8d166a6ea22d97267a28791a", "url": "https://ota.huyasi.top/dl/Apps/MoriTavern-HarmonyOS/MoriTavern-v0.5.3-ohos-arm64-v8a.hap"}
+  ];
 
   function fmtDateDot(s) {
     return String(s || LATEST_DATE).slice(0, 10).replace(/-/g, '.');
@@ -42,41 +53,17 @@
   }
 
   function detectPlatform() {
+    if (window.MoriSite?.detectOS) return window.MoriSite.detectOS();
     var ua = navigator.userAgent || '';
     var uadPlatform = (navigator.userAgentData && navigator.userAgentData.platform) ? String(navigator.userAgentData.platform) : '';
     // 纯血鸿蒙（HarmonyOS NEXT 5.0+）浏览器/微信/ArkWeb 会携带 OpenHarmony 或 ArkWeb（有时同时带 Android 兼容串），优先识别为 ohos
     if (/OpenHarmony|ArkWeb/i.test(ua) || /OpenHarmony/i.test(uadPlatform)) return 'ohos';
-    if (/iPhone|iPad|iPod/i.test(ua)) return 'ios';
+    if (/iPhone|iPad|iPod/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return 'ios';
     if (/Android/i.test(ua)) return 'android';
     if (/Macintosh|Mac OS X/i.test(ua)) return 'macos';
     if (/Linux/i.test(ua)) return 'linux';
     if (/Windows/i.test(ua)) return 'windows';
     return 'windows';
-  }
-
-  function getChannelFromUrlOrStorage() {
-    try {
-      var q = new URLSearchParams(location.search).get('channel');
-      if (q === 'canary' || q === 'stable') return q;
-    } catch (_) {}
-    if (window.MoriSite && typeof window.MoriSite.getChannel === 'function') {
-      return window.MoriSite.getChannel();
-    }
-    return 'stable';
-  }
-
-  function setChannelState(ch) {
-    var next = ch === 'canary' ? 'canary' : 'stable';
-    if (window.MoriSite && typeof window.MoriSite.setChannel === 'function') {
-      window.MoriSite.setChannel(next);
-    }
-    try {
-      var u = new URL(location.href);
-      if (next === 'canary') u.searchParams.set('channel', 'canary');
-      else u.searchParams.delete('channel');
-      history.replaceState(null, '', u.toString());
-    } catch (_) {}
-    return next;
   }
 
   function createEmptyBundle() {
@@ -98,123 +85,57 @@
   }
 
   function createInitialState() {
-    var stable = createEmptyBundle();
-    var multiRelUrl = RELEASES_PAGE + '/tag/' + MULTI_VER;
-    var relDlBase = 'https://github.com/' + REPO + '/releases/download/' + MULTI_VER + '/';
-    stable.releaseUrl = RELEASES_PAGE + '/tag/' + LATEST_VER;
-    stable.publishedAt = LATEST_DATE;
-    stable.winPortable = {
-      ver: LATEST_VER,
-      name: 'MoriTavern-v0.5.3-win64-portable.zip',
-      size: '12.57 MB',
-      time: LATEST_DATE,
-      sha: '6c3cb2e295155d38fb46f90687322b9092f2b3dc176da721e39a8fa075647dfe',
-      url: 'https://ota.huyasi.top/dl/Apps/MoriTavern-Windows/MoriTavern-v0.5.3-win64-portable.zip',
-      ghUrl: stable.releaseUrl,
-      source: 'Huyasi OTA'
-    };
-    stable.macArm = {
-      ver: MULTI_VER,
-      name: 'MoriTavern-v0.4.12-macos-arm64.dmg',
-      size: '26.99 MB',
-      time: MULTI_DATE,
-      sha: '6365de931ec9ba37cac4d32ee0d788a62625437c1a5be3ff41a9bae5097807bb',
-      url: relDlBase + 'MoriTavern-v0.4.12-macos-arm64.dmg',
-      ghUrl: multiRelUrl,
-      source: 'GitHub Releases'
-    };
-    stable.macX64 = {
-      ver: MULTI_VER,
-      name: 'MoriTavern-v0.4.12-macos-x64.dmg',
-      size: '28.30 MB',
-      time: MULTI_DATE,
-      sha: '346adc8d6d7149870899f8deff0970d062569678ac9a88d888016a74bdf891b6',
-      url: relDlBase + 'MoriTavern-v0.4.12-macos-x64.dmg',
-      ghUrl: multiRelUrl,
-      source: 'GitHub Releases'
-    };
-    stable.linuxAppImage = {
-      ver: MULTI_VER,
-      name: 'MoriTavern-v0.4.12-linux-x64.AppImage',
-      size: '99.43 MB',
-      time: MULTI_DATE,
-      sha: 'ee73ebb93563154927046ebbfc074e74c4981f7ad42a662820dfe63e50b31d0d',
-      url: relDlBase + 'MoriTavern-v0.4.12-linux-x64.AppImage',
-      ghUrl: multiRelUrl,
-      source: 'GitHub Releases'
-    };
-    stable.linuxDeb = {
-      ver: MULTI_VER,
-      name: 'MoriTavern-v0.4.12-linux-x64.deb',
-      size: '27.05 MB',
-      time: MULTI_DATE,
-      sha: 'e614c469dbff558b4f21024957152a990b8bf14bbcbacf13740f87c986ffe124',
-      url: relDlBase + 'MoriTavern-v0.4.12-linux-x64.deb',
-      ghUrl: multiRelUrl,
-      source: 'GitHub Releases'
-    };
-    stable.linuxRpm = {
-      ver: MULTI_VER,
-      name: 'MoriTavern-v0.4.12-linux-x64.rpm',
-      size: '27.05 MB',
-      time: MULTI_DATE,
-      sha: 'ae1facd4e4b41aa4918c935cc7ed68f2ece305abc35acb6fc9e7ac297e9ad531',
-      url: relDlBase + 'MoriTavern-v0.4.12-linux-x64.rpm',
-      ghUrl: multiRelUrl,
-      source: 'GitHub Releases'
-    };
-    stable.apk = {
-      ver: LATEST_VER,
-      name: 'MoriTavern-v0.5.3-android-arm64.apk',
-      size: '20.39 MB',
-      time: LATEST_DATE,
-      sha: 'e45e637cd40bf01ce256faa1a08a488bf82c4110607b96ca478aa87b85381c5b',
-      url: 'https://ota.huyasi.top/dl/Apps/MoriTavern-Android/MoriTavern-v0.5.3-android-arm64.apk',
-      ghUrl: stable.releaseUrl,
-      source: 'Huyasi OTA'
-    };
-    stable.ohos = {
-      ver: LATEST_VER,
-      name: 'MoriTavern-v0.5.3-ohos-arm64-v8a.hap',
-      size: '12.82 MB',
-      time: LATEST_DATE,
-      sha: '4adf8877958f0c9dfe4e013011ec734fc60b668f8d166a6ea22d97267a28791a',
-      url: 'https://ota.huyasi.top/dl/Apps/MoriTavern-HarmonyOS/MoriTavern-v0.5.3-ohos-arm64-v8a.hap',
-      ghUrl: stable.releaseUrl,
-      source: 'Huyasi OTA'
-    };
-
-    var canary = createEmptyBundle();
-    canary.available = false;
-    canary.checked = false;
+    var release = RELEASES_PAGE + '/tag/' + LATEST_VER;
+    var stable = extractReleaseAssets({
+      html_url: release, tag_name: LATEST_VER, published_at: LATEST_DATE,
+      assets: RELEASE_ASSETS.map(function (item) {
+        return Object.assign({ browser_download_url: RELEASES_PAGE + '/download/' + LATEST_VER + '/' + item.name }, item);
+      })
+    });
+    ['winPortable', 'apk', 'ohos'].forEach(function (slot, i) {
+      stable[slot] = withMirror(OTA_ASSETS[i], stable[slot]);
+    });
 
     return {
       repo: REPO,
       releasesPage: RELEASES_PAGE,
-      channel: getChannelFromUrlOrStorage(),
       os: detectPlatform(),
       otaSynced: 0,
-      ghChecked: false,
-      stable: stable,
-      canary: canary
+      stable: stable
+    };
+  }
+
+  // 同一文件名在各渠道可能对应不同的构建，不能跨来源借用校验值或大小。
+  function withMirror(item, github) {
+    if (!item || typeof item.name !== 'string' || !/^MoriTavern-v[0-9]+[.][0-9]+[.][0-9]+(?:[.]\d+)?-(?:win64-|android-|ohos-)[a-zA-Z0-9_.-]+$/.test(item.name) || !isHexSha(item.sha256) || !(item.size > 0) ||
+        !/^https:\/\/ota\.huyasi\.top\/dl\/Apps\/MoriTavern-(Windows|Android|HarmonyOS)\//.test(item.url) ||
+        !item.url.endsWith('/' + item.name)) return github;
+    var ver = parseVer(item.name);
+    return {
+      ver: ver, name: item.name, size: fmtBytes(item.size),
+      time: String(item.updated_at || (github && github.time) || LATEST_DATE).slice(0, 10),
+      sha: item.sha256, url: item.url, source: 'Huyasi OTA',
+      ghUrl: RELEASES_PAGE + '/tag/' + ver,
+      backup: github && github.name === item.name ? github : null
     };
   }
 
   function makeAssetInfo(rel, asset) {
-    if (!asset || !asset.browser_download_url) return null;
+    if (!asset || typeof asset.browser_download_url !== 'string' ||
+        !asset.browser_download_url.startsWith(RELEASES_PAGE + '/download/')) return null;
     var dateStr = (rel.published_at || rel.created_at || '').slice(0, 10);
     var sha = '';
     if (typeof asset.digest === 'string' && asset.digest.indexOf('sha256:') === 0) {
       sha = asset.digest.slice(7);
     }
     return {
-      ver: parseVer(rel.tag_name || asset.name, rel.tag_name || LATEST_VER),
+      ver: parseVer(asset.name, rel.tag_name || LATEST_VER),
       name: asset.name,
       size: fmtBytes(asset.size) || '在线获取',
       time: dateStr || LATEST_DATE,
       sha: sha,
       url: asset.browser_download_url,
-      ghUrl: rel.html_url || RELEASES_PAGE,
+      ghUrl: rel.html_url?.startsWith(RELEASES_PAGE + '/tag/') ? rel.html_url : RELEASES_PAGE,
       source: 'GitHub Releases'
     };
   }
@@ -236,7 +157,7 @@
     var linuxRpm = find(/linux.*\.rpm$/i) || find(/\.rpm$/i);
     var apk = assets.find(function (a) {
       return a && typeof a.name === 'string' && /\.apk$/i.test(a.name) && !/unsigned/i.test(a.name);
-    }) || find(/\.apk$/i);
+    });
     var ios = find(/ios.*arm64.*\.ipa$/i) || find(/\.ipa$/i);
     var ohos = find(/ohos.*arm64.*\.hap$/i) || find(/\.hap$/i);
 
@@ -257,261 +178,59 @@
     };
   }
 
-  function hasAnyAsset(bundle) {
-    if (!bundle) return false;
-    return Boolean(
-      bundle.winPortable || bundle.winSetup || bundle.winMsi ||
-      bundle.macArm || bundle.macX64 ||
-      bundle.linuxAppImage || bundle.linuxDeb || bundle.linuxRpm ||
-      bundle.apk || bundle.ios || bundle.ohos
-    );
-  }
-
-  var sharedState = null;
-  var hydrateSubscribers = [];
-  var hydrateStarted = false;
-
-  function getSharedState() {
-    if (!sharedState) sharedState = createInitialState();
-    return sharedState;
-  }
-
-  function hydrate(state, onUpdate) {
-    var notify = function () {
-      if (typeof onUpdate === 'function') onUpdate(state);
-    };
-    if (state === sharedState) {
-      if (typeof onUpdate === 'function' && hydrateSubscribers.indexOf(onUpdate) === -1) {
-        hydrateSubscribers.push(onUpdate);
-      }
-      if (hydrateStarted) {
-        notify();
-        return;
-      }
-      hydrateStarted = true;
-      notify = function () {
-        hydrateSubscribers.slice().forEach(function (fn) {
-          try { fn(state); } catch (_) {}
-        });
-      };
+  function hydrate(state, notify) {
+    // 同时加载两个来源，始终按来源与文件名匹配备用包。
+    var slots = ['winPortable', 'apk', 'ohos'];
+    var mirrors = slots.map(function (slot) { return state.stable[slot]; });
+    var github = slots.map(function (slot) { return state.stable[slot].backup; });
+    function updatePackages() {
+      slots.forEach(function (slot, i) {
+        var primary = mirrors[i];
+        var second = github[i];
+        primary.backup = second && primary.name === second.name ? second : null;
+        state.stable[slot] = primary;
+      });
+      notify();
     }
-
-    // 1. Huyasi OTA（Windows / Android / 鸿蒙 国内高速直链 + SHA256，免限流）
-    Promise.all([
-      fetch(META_ORIGIN + '/meta/apps/MoriTavern-Windows.json', { cache: 'no-cache' })
-        .then(function (r) { return r.ok ? r.json() : null; })
-        .catch(function () { return null; }),
-      fetch(META_ORIGIN + '/meta/apps/MoriTavern-Android.json', { cache: 'no-cache' })
-        .then(function (r) { return r.ok ? r.json() : null; })
-        .catch(function () { return null; }),
-      fetch(META_ORIGIN + '/meta/apps/MoriTavern-HarmonyOS.json', { cache: 'no-cache' })
+    function request(url) {
+      var controller = new AbortController();
+      var timer = setTimeout(function () { controller.abort(); }, 8000);
+      return fetch(url, { cache: 'no-cache', signal: controller.signal })
         .then(function (r) { return r.ok ? r.json() : null; })
         .catch(function () { return null; })
-    ]).then(function (res) {
-      var synced = 0;
-      if (res[0] && res[0].latest) {
-        var w = res[0].latest;
-        state.stable.winPortable = {
-          ver: parseVer(w.name, state.stable.winPortable.ver),
-          name: w.name || state.stable.winPortable.name,
-          size: fmtBytes(w.size) || state.stable.winPortable.size,
-          time: (w.updated_at || state.stable.winPortable.time).slice(0, 10),
-          sha: w.sha256 || state.stable.winPortable.sha,
-          url: w.url || state.stable.winPortable.url,
-          ghUrl: state.stable.releaseUrl,
-          source: 'Huyasi OTA'
-        };
-        synced++;
-      }
-      if (res[1] && res[1].latest) {
-        var a = res[1].latest;
-        state.stable.apk = {
-          ver: parseVer(a.name, state.stable.apk.ver),
-          name: a.name || state.stable.apk.name,
-          size: fmtBytes(a.size) || state.stable.apk.size,
-          time: (a.updated_at || state.stable.apk.time).slice(0, 10),
-          sha: a.sha256 || state.stable.apk.sha,
-          url: a.url || state.stable.apk.url,
-          ghUrl: state.stable.releaseUrl,
-          source: 'Huyasi OTA'
-        };
-        synced++;
-      }
-      if (res[2] && res[2].latest) {
-        var h = res[2].latest;
-        state.stable.ohos = {
-          ver: parseVer(h.name, state.stable.ohos ? state.stable.ohos.ver : LATEST_VER),
-          name: h.name || (state.stable.ohos && state.stable.ohos.name) || 'MoriTavern-v0.4.12-ohos-arm64-v8a.hap',
-          size: fmtBytes(h.size) || (state.stable.ohos && state.stable.ohos.size) || '12.41 MB',
-          time: (h.updated_at || LATEST_DATE).slice(0, 10),
-          sha: h.sha256 || (state.stable.ohos && state.stable.ohos.sha) || '',
-          url: h.url || (state.stable.ohos && state.stable.ohos.url) || '',
-          ghUrl: state.stable.releaseUrl,
-          source: 'Huyasi OTA'
-        };
-      }
-      state.otaSynced = synced;
-      notify();
+        .finally(function () { clearTimeout(timer); });
+    }
+    ['Windows', 'Android', 'HarmonyOS'].forEach(function (os, i) {
+      request(META_ORIGIN + '/meta/apps/MoriTavern-' + os + '.json').then(function (res) {
+        var item = res && res.latest;
+        if (!item || typeof item.url !== 'string' || !item.url.includes('/MoriTavern-' + os + '/')) return;
+        var candidate = withMirror(item, null);
+        if (!candidate) return;
+        mirrors[i] = candidate;
+        state.otaSynced++;
+        updatePackages();
+      });
     });
 
-    // 2. 单次 GitHub Releases API 请求水合全 6 平台 + 金丝雀通道（仅用非空产物覆盖，不冲掉 OTA 直链）
-    fetch('https://api.github.com/repos/' + REPO + '/releases?per_page=10', {
-      headers: { Accept: 'application/vnd.github+json' }
-    })
-      .then(function (r) { return r.ok ? r.json() : null; })
-      .catch(function () { return null; })
-      .then(function (releases) {
-        if (Array.isArray(releases)) {
-          var stableRels = releases.filter(function (rel) {
-            return rel && !rel.draft && !rel.prerelease && !/canary/i.test(rel.tag_name || '');
-          });
-          if (stableRels.length) {
-            var latestRel = stableRels[0];
-            var latestRelUrl = latestRel.html_url || RELEASES_PAGE;
-            var latestRelDate = (latestRel.published_at || latestRel.created_at || '').slice(0, 10);
-            state.stable.releaseUrl = latestRelUrl;
-            state.stable.publishedAt = latestRelDate || state.stable.publishedAt;
-            if (state.stable.winPortable) state.stable.winPortable.ghUrl = latestRelUrl;
-            if (state.stable.apk) state.stable.apk.ghUrl = latestRelUrl;
-            if (state.stable.ohos) state.stable.ohos.ghUrl = latestRelUrl;
-
-            // 从最新正式版向前逐项回填各端产物：当新版本仅构建 Windows + Android 时，
-            // macOS / Linux / iOS / 鸿蒙 自动沿用最近一次包含该端产物的正式版，不出现断链或空白
-            var picked = {};
-            var ghSlots = ['winSetup', 'winMsi', 'macArm', 'macX64', 'linuxAppImage', 'linuxDeb', 'linuxRpm', 'ios'];
-            stableRels.forEach(function (rel) {
-              var a = extractReleaseAssets(rel);
-              if (!a) return;
-              ghSlots.forEach(function (slot) {
-                if (!picked[slot] && a[slot]) {
-                  state.stable[slot] = a[slot];
-                  picked[slot] = true;
-                }
-              });
-              if (!picked.ohos && a.ohos && (!state.stable.ohos || state.stable.ohos.source !== 'Huyasi OTA')) {
-                state.stable.ohos = a.ohos;
-                picked.ohos = true;
-              }
-            });
-          }
-
-          var canaryRel = releases.find(function (rel) {
-            return rel && !rel.draft && (rel.prerelease || /canary/i.test(rel.tag_name || ''));
-          });
-          var canaryAssets = extractReleaseAssets(canaryRel);
-          if (canaryAssets && hasAnyAsset(canaryAssets)) {
-            state.canary = Object.assign(createEmptyBundle(), canaryAssets, {
-              available: true,
-              checked: true
-            });
-          } else {
-            state.canary.checked = true;
-          }
-        } else {
-          state.canary.checked = true;
-        }
-        state.ghChecked = true;
-        notify();
+    request('https://api.github.com/repos/' + REPO + '/releases?per_page=10').then(function (releases) {
+      if (!Array.isArray(releases)) { notify(); return; }
+      var stable = releases.filter(function (r) {
+        return r && !r.draft && !r.prerelease && /^v?\d+\.\d+\.\d+(?:\.\d+)?$/.test(r.tag_name || '');
       });
-  }
-
-  function getRecommendedForOS(state) {
-    var isCanary = state.channel === 'canary';
-    var os = state.os;
-    var bundle = isCanary ? state.canary : state.stable;
-
-    var osLabelMap = {
-      windows: 'Windows',
-      macos: 'macOS',
-      linux: 'Linux',
-      android: 'Android',
-      ios: 'iOS',
-      ohos: '鸿蒙'
-    };
-    var osLabel = osLabelMap[os] || 'Windows';
-
-    if (isCanary && !state.canary.available) {
-      return {
-        ready: false,
-        canaryEmpty: true,
-        osLabel: osLabel,
-        formatLabel: '待发布',
-        asset: null,
-        ver: state.stable.winPortable.ver,
-        date: state.stable.winPortable.time
-      };
-    }
-
-    if (os === 'android') {
-      return {
-        ready: Boolean(bundle.apk),
-        osLabel: 'Android',
-        formatLabel: 'ARM64 APK',
-        asset: bundle.apk,
-        fallbackFormat: 'ARM64 签名版',
-        ver: (bundle.apk && bundle.apk.ver) || LATEST_VER,
-        date: (bundle.apk && bundle.apk.time) || LATEST_DATE
-      };
-    }
-    if (os === 'macos') {
-      var macAsset = bundle.macArm || bundle.macX64;
-      return {
-        ready: Boolean(macAsset),
-        osLabel: 'macOS',
-        formatLabel: bundle.macArm ? 'Apple Silicon' : (bundle.macX64 ? 'Intel DMG' : 'DMG'),
-        asset: macAsset,
-        fallbackFormat: 'Apple Silicon / Intel',
-        ver: (macAsset && macAsset.ver) || state.stable.winPortable.ver,
-        date: (macAsset && macAsset.time) || state.stable.winPortable.time
-      };
-    }
-    if (os === 'linux') {
-      var linAsset = bundle.linuxAppImage || bundle.linuxDeb || bundle.linuxRpm;
-      return {
-        ready: Boolean(linAsset),
-        osLabel: 'Linux',
-        formatLabel: bundle.linuxAppImage ? 'AppImage' : (bundle.linuxDeb ? 'DEB' : (bundle.linuxRpm ? 'RPM' : 'AppImage')),
-        asset: linAsset,
-        fallbackFormat: 'AppImage / .deb / .rpm',
-        ver: (linAsset && linAsset.ver) || state.stable.winPortable.ver,
-        date: (linAsset && linAsset.time) || state.stable.winPortable.time
-      };
-    }
-    if (os === 'ios') {
-      return {
-        ready: Boolean(bundle.ios),
-        osLabel: 'iOS',
-        formatLabel: '侧载 IPA',
-        asset: bundle.ios,
-        fallbackFormat: 'Beta 侧载 IPA',
-        ver: (bundle.ios && bundle.ios.ver) || state.stable.winPortable.ver,
-        date: (bundle.ios && bundle.ios.time) || state.stable.winPortable.time
-      };
-    }
-    if (os === 'ohos') {
-      return {
-        ready: Boolean(bundle.ohos),
-        osLabel: '鸿蒙',
-        formatLabel: '原生 HAP',
-        asset: bundle.ohos,
-        fallbackFormat: 'HarmonyOS NEXT',
-        ver: (bundle.ohos && bundle.ohos.ver) || state.stable.winPortable.ver,
-        date: (bundle.ohos && bundle.ohos.time) || state.stable.winPortable.time
-      };
-    }
-
-    // Windows 默认：优先便携版（当前主力 12.51 MB），如仅存在安装版则自动切换
-    var winAsset = bundle.winPortable || bundle.winSetup || bundle.winMsi;
-    var winFmt = bundle.winPortable ? '便携版' : (bundle.winSetup ? '安装版' : '便携版');
-    return {
-      ready: Boolean(winAsset),
-      osLabel: 'Windows',
-      formatLabel: winFmt,
-      asset: winAsset,
-      fallbackFormat: '便携版',
-      ver: (winAsset && winAsset.ver) || LATEST_VER,
-      date: (winAsset && winAsset.time) || LATEST_DATE
-    };
+      var picked = {};
+      stable.forEach(function (rel) {
+        var bundle = extractReleaseAssets(rel);
+        if (!bundle) return;
+        Object.keys(createEmptyBundle()).forEach(function (slot) {
+          if (picked[slot] || !bundle[slot]) return;
+          var i = slots.indexOf(slot);
+          if (i >= 0) github[i] = bundle[slot];
+          else state.stable[slot] = bundle[slot];
+          picked[slot] = true;
+        });
+      });
+      updatePackages();
+    });
   }
 
   window.MoriDownloads = {
@@ -524,11 +243,7 @@
     parseVer: parseVer,
     isHexSha: isHexSha,
     detectPlatform: detectPlatform,
-    getChannel: getChannelFromUrlOrStorage,
-    setChannel: setChannelState,
     createInitialState: createInitialState,
-    getSharedState: getSharedState,
-    hydrate: hydrate,
-    getRecommendedForOS: getRecommendedForOS
+    hydrate: hydrate
   };
 })();

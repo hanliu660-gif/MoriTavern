@@ -2,15 +2,14 @@
 //
 // 职责：
 // - 管理用户可开关、可排序、可显隐、可自由添加的快捷栏按钮配置（localStorage 按设备独立存储，不改动后端）；
-// - 统一抽象 4 类按钮来源：
+// - 统一抽象 3 类按钮来源：
 //     1. builtin    — 森屿酒馆内置高频面板/动作（小手机、世界书、记忆表、作者注、画廊、透视镜等）；
 //     2. prompt     — 自定义常用语 / 斜杠命令（支持填入输入框或点击直发）；
-//     3. widget     — 扩展工坊已安装的沙箱前端小挂件（点击直接弹出 ExtensionWidgetModal）；
-//     4. runtime    — 第三方脚本/扩展通过 window.MoriTavern.quickBar.register() 动态注册的按钮。
+//     3. runtime    — 酒馆脚本和已启用插件的运行时按钮。
 // - 支持两种展示形态：
 //     - 'always'      常驻单行横滑胶囊条（输入框正上方）
 //     - 'collapsible' 折叠按需弹出（输入条旁小按钮一键展合，点完自动收起）
-import { computed, ref, type ComputedRef } from 'vue';
+import { computed, ref, toRaw, type ComputedRef } from 'vue';
 
 export const QUICK_BAR_STORAGE_KEY = 'mori.quick-bar.v1';
 export const QUICK_BAR_OPEN_MANAGER_EVENT = 'kedai:open-quickbar-manager';
@@ -36,7 +35,7 @@ export type BuiltinQuickBarActionId =
   | 'newSession'
   | 'settings';
 
-export type QuickBarItemKind = 'builtin' | 'prompt' | 'widget';
+export type QuickBarItemKind = 'builtin' | 'prompt';
 
 export interface QuickBarItem {
   id: string;
@@ -50,8 +49,6 @@ export interface QuickBarItem {
   payload?: string;
   /** kind === 'prompt' 时是否点击直接发送（false 则填入输入框） */
   autoSend?: boolean;
-  /** kind === 'widget' 时指向已安装挂件扩展 id */
-  widgetId?: string;
 }
 
 export interface QuickBarConfig {
@@ -93,10 +90,10 @@ export const BUILTIN_QUICK_BAR_CATALOG: readonly BuiltinQuickBarMeta[] = [
   { id: 'attachFile', label: '上传附件', icon: '📎', description: '选择图片或文本文件随消息发送' },
   { id: 'scripts', label: '脚本与正则', icon: '⚙️', description: '酒馆正则与 MVU 变量' },
   { id: 'promptInspector', label: '请求透视镜', icon: '🔍', description: '查看真实发往模型的消息树', requiresSession: true },
-  { id: 'quickReplies', label: '快速回复管理', icon: '💬', description: '编辑常用快捷语清单' },
+  { id: 'quickReplies', label: '快速回复', icon: '💬', description: '使用或编辑常用回复' },
   { id: 'groupChat', label: '多角色群聊', icon: '👥', description: '建群与点将策略' },
   { id: 'branchTree', label: '剧情分支树', icon: '🌿', description: '浏览与切换当前角色所有分支' },
-  { id: 'assets', label: '扩展与挂件', icon: '🧩', description: '皮肤、挂件与工坊管理' },
+  { id: 'assets', label: '扩展管理', icon: '🧩', description: '安装、配置和制作酒馆插件' },
   { id: 'audio', label: '音频播放器', icon: '🎵', description: '开关 BGM 与音效悬浮窗' },
   { id: 'toggleTheme', label: '切黑夜/浅色', icon: '🌓', description: '一键切换夜间与浅色模式' },
   { id: 'newSession', label: '新建会话', icon: '✨', description: '为当前角色开启新剧情线' },
@@ -140,11 +137,6 @@ function sanitizeItem(raw: unknown): QuickBarItem | null {
     if (!payload.trim()) return null;
     return { id, kind: 'prompt', label, icon, visible, payload, autoSend: Boolean(o.autoSend) };
   }
-  if (kind === 'widget') {
-    const widgetId = typeof o.widgetId === 'string' ? o.widgetId.trim() : '';
-    if (!widgetId) return null;
-    return { id, kind: 'widget', label, icon, visible, widgetId };
-  }
   return null;
 }
 
@@ -182,17 +174,38 @@ export function saveQuickBarConfig(cfg: QuickBarConfig, storage?: StorageLike | 
   }
 }
 
-// ===== 单例响应式状态（跨组件共享：QuickBar / QuickBarManagerModal / UiSection / SDK） =====
+// ===== 单例响应式状态（跨组件共享：QuickBar / QuickBarManagerModal / SDK） =====
 const configRef = ref<QuickBarConfig>(loadQuickBarConfig());
 const runtimeActionsRef = ref<QuickBarRuntimeAction[]>([]);
 
+// 首次遇到主动注册的入口时临时合并到常驻栏，不把自动选择写入用户偏好。
+function hasQuickBarPreference(storage?: StorageLike | null): boolean {
+  try {
+    const source = storage === undefined ? localStorage : storage;
+    return Boolean(source?.getItem(QUICK_BAR_STORAGE_KEY));
+  } catch {
+    return false;
+  }
+}
+let hasPreference = hasQuickBarPreference();
+
+export function syncDefaultScriptBar(hasScripts: boolean, illustrated = false): void {
+  const hasEntries = illustrated || hasScripts;
+  if (hasPreference || configRef.value.enabled === hasEntries) return;
+  configRef.value = {
+    ...configRef.value, enabled: hasEntries, displayMode: hasEntries ? 'always' : 'collapsible',
+  };
+}
+
 function commit(next: QuickBarConfig): void {
+  hasPreference = true;
   configRef.value = next;
   saveQuickBarConfig(next);
 }
 
 /** 从存储重新载入（主要用于单测隔离与恢复） */
 export function reloadQuickBarConfig(storage?: StorageLike | null): void {
+  hasPreference = hasQuickBarPreference(storage);
   configRef.value = loadQuickBarConfig(storage);
 }
 
@@ -267,7 +280,9 @@ export function registerQuickBarAction(action: QuickBarRuntimeAction): () => voi
   const rest = runtimeActionsRef.value.filter((a) => a.id !== id);
   runtimeActionsRef.value = [...rest, entry];
   return () => {
-    unregisterQuickBarAction(id);
+    // 卸载旧版本只清理这一次注册，保留已重载的同名按钮。
+    const current = runtimeActionsRef.value.find(item => item.id === id);
+    if (current && toRaw(current) === entry) unregisterQuickBarAction(id);
   };
 }
 

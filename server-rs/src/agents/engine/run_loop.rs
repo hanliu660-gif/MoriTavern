@@ -1,13 +1,9 @@
-// 主状态机循环:step_loop(规划步骤的 direct/tool/reflect 执行、反思回退重生成、
-// custom 模式即时补丁应用)。自 engine/mod.rs 拆分迁入,纯代码移动,逻辑不变。
 // 依赖经 `use super::*` 取自 engine/mod.rs(与 executor/mvu 等子模块同一约定)。
-use super::run_loop_steps::{current_inject_requirements, current_pov_anchor, step_messages};
+use super::run_loop_steps::step_messages;
 use super::*;
 
 impl AgentEngine {
     /// 阶段 3「步骤循环」:按计划顺序执行每个步骤(反思判定 / 工具循环 / 生成),
-    /// 维护 attempt 与反思重试计数、custom 模式变量基线、mergeUsage 累计。
-    /// 返回 (content, custom_vars_snapshot);中断时提前结束循环。
     /// 对应 run_body 内「2. 执行阶段」段;L2 中层定位:计划 → 生成内容的推进循环。
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn step_loop(
@@ -25,30 +21,13 @@ impl AgentEngine {
         session_id: &str,
         run_id: &uuid::Uuid,
         rctx: &mut RunContext<'_>,
-    ) -> Result<
-        (
-            String,
-            Option<Value>,
-            Vec<crate::contracts::ChangelogEntry>,
-            Vec<crate::contracts::PatchOp>,
-        ),
-        EngineError,
-    > {
+    ) -> Result<(String, Option<Value>), EngineError> {
         let mut content = String::new();
-        // custom 模式:每步生成后立即应用的变量树快照(收尾据此落库 extra.mvu,
-        // 避免内容已剥离后无法再解析出补丁)
-        let mut custom_vars_snapshot: Option<Value> = None;
-        // P5:custom 模式各步即时应用产生的契约 changelog 条目与 pending(收尾统一
-        // commit 到 kaleido_state/kaleido_changelog;无契约时两者恒空)
-        let mut custom_contract_entries: Vec<crate::contracts::ChangelogEntry> = Vec::new();
-        let mut custom_contract_pending: Vec<crate::contracts::PatchOp> = Vec::new();
-        // custom 模式:各生成步骤开始前的变量树基线——反思回退重生成时恢复基线,
-        // 避免 delta 等非幂等补丁被重复应用导致数值翻倍(回退步骤已应用的补丁随内容一并丢弃)
-        let mut step_vars_baseline: HashMap<usize, AssistantVars> = HashMap::new();
+        let mut tool_vars_snapshot: Option<Value> = None;
         let mut attempt: usize = 0;
         // 反思重试独立计数(兜底防护:即使回退路径存在缺陷,反思重试也有硬上限,绝不无限循环)
         let mut reflect_retries: usize = 0;
-        let max_attempts = if req.mode == "deep" || req.mode == "agent" || req.mode == "custom" {
+        let max_attempts = if req.mode == "deep" || req.mode == "agent" {
             3
         } else {
             1
@@ -62,25 +41,11 @@ impl AgentEngine {
         while idx < plan.steps.len() {
             check_aborted(abort)?;
             let step = &plan.steps[idx];
-            // 自定义流程步骤进度(SSE Step 事件的 index/total;其余模式不携带)
-            let progress = if req.mode == "custom" {
-                (Some(idx + 1), Some(plan.steps.len()))
-            } else {
-                (None, None)
-            };
+            let progress = (None, None);
 
             if step.action == "reflect" {
                 // ===== 反思阶段 =====
-                // 简单模式字数要求(如「输出约 1200 字」):机械规则按此校验明显偏短,
-                // 与 LLM 反思提示词(用户可配)互补;未启用时无字数约束
-                let min_chars = if ctx.inject_snapshot.mode == InjectMode::Simple
-                    && ctx.inject_snapshot.simple.word_count_enabled
-                    && ctx.inject_snapshot.simple.word_count > 0
-                {
-                    Some(ctx.inject_snapshot.simple.word_count as usize)
-                } else {
-                    None
-                };
+                let min_chars = None;
                 state_machine.transition(AgentState::Reflecting, session_id)?;
                 self.agent_sessions
                     .update(&agent_session.id, Some("reflecting"), None, None, None)
@@ -101,33 +66,18 @@ impl AgentEngine {
                 // 含补丁时视为有效输出(纯变量更新响应不再被规则 1/3 误判而白重试)。
                 let (mut reflect_text, reflect_patches) = parse_update_variable(&content);
                 let has_updates = !reflect_patches.is_empty();
-                // 反思双轨(RPFLOW-1 扩展为三档):deep/agent → 强制批判 + 定点修改
-                // (上限 deep 2 / agent 4,critique_and_revise);custom/其余 → 既有
                 // 「LLM 判定或机械规则」二轨。禁词的机械空替换删除已废除(观感不自然,
                 // 同义改写由反思模型经 revise_passage 承担,纪律段见 critique_and_revise)。
                 let reflect_tool_ctx = ToolContext {
                     session_id: session_id.to_string(),
                     character_id: req.character_id.clone(),
-                    agent_depth: 0,
-                    // 反思阶段的文本修正工具不触达文件系统,无工作区语义
-                    scope: None,
-                    budget: None,
                 };
                 // deep/agent 的修改轮上限(RPFLOW-1):deep 2 次、agent 4 次;
-                // custom 与其余模式保持既有二轨(custom 流程语义冻结)。
                 let revise_cap = match req.mode.as_str() {
                     "deep" => Some(2usize),
                     "agent" => Some(4usize),
                     _ => None,
                 };
-                // 禁词纪律素材(RPFLOW-2):禁词库启用时把用户的提示词(或显式词表)交给反思
-                // 模型,由它在上下文中用 revise_passage/censor_text 做同义改写;引擎不再做
-                // 任何机械空替换删除(旧实现即实测投诉的「暴力去除」)。
-                let banned_hint = ctx.inject_snapshot.simple.banned_words_hint();
-                // POV-1:反思判定基准——简单模式四项(宏展开;不含禁词)+ 本轮人称锚定。
-                // 复杂模式楼层要求由用户自负(登记 POV-L6),只给锚定。
-                let inject_requirements = current_inject_requirements(rctx, ctx);
-                let pov_anchor_text = current_pov_anchor(ctx);
                 // 达修改上限后采纳(不再整篇重生成)的标记与已用修改轮数
                 let mut accept_capped = false;
                 let mut revisions_used = 0usize;
@@ -139,9 +89,9 @@ impl AgentEngine {
                         if let Some(mut outcome) = critique_and_revise(
                             self,
                             &ctx.reflect_prompt,
-                            &banned_hint,
-                            &inject_requirements,
-                            &pov_anchor_text,
+                            "",
+                            "",
+                            "",
                             user_input,
                             &reflect_text,
                             &reflect_tool_ctx,
@@ -231,9 +181,9 @@ impl AgentEngine {
                     match reflect_with_tools(
                         self,
                         &ctx.reflect_prompt,
-                        &banned_hint,
-                        &inject_requirements,
-                        &pov_anchor_text,
+                        "",
+                        "",
+                        "",
                         user_input,
                         &reflect_text,
                         &reflect_tool_ctx,
@@ -364,7 +314,6 @@ impl AgentEngine {
                 )
                 .await?;
                 // 放弃条件:retry_action=stop(规则在 attempt 达上限时返回 stop)或反思重试达硬上限。
-                // 不再检查 attempt >= max_attempts:多生成步骤流程(如 custom 多步)中 attempt 被
                 // 生成步骤累计,反思重试次数应独立由 reflect_retries 限制(有界性不变)。
                 if verdict.retry_action == Some("stop") || reflect_retries >= max_attempts {
                     // 达到重试上限:放弃反思,继续后续步骤(保证任何路径下有界)。
@@ -423,20 +372,6 @@ impl AgentEngine {
                 // 反思失败进入无限紧密循环(日志佐证:同一会话每毫秒一条 reflect)。
                 match retreat_to_generating_step(&plan.steps, idx) {
                     Some(target) => {
-                        // custom 模式即时应用语义:回退重生成会丢弃该步骤起的内容,
-                        // 一并回滚其已应用的变量补丁(基线恢复 + Vars 事件同步前端);
-                        // 否则 delta 补丁会被重生成重复应用,变量值翻倍。
-                        if req.mode == "custom" {
-                            if let Some(baseline) = step_vars_baseline.get(&target).cloned() {
-                                *rctx.assistant_vars = baseline;
-                                custom_vars_snapshot = None;
-                                let tree = rctx.assistant_vars.tree().clone();
-                                let _ =
-                                    send_event(SseEvent::Vars { stat_data: tree }, tx, abort, flag)
-                                        .await;
-                                step_vars_baseline.retain(|&k, _| k <= target);
-                            }
-                        }
                         idx = target;
                     }
                     None => {
@@ -618,9 +553,12 @@ impl AgentEngine {
 
             // ===== 归档步(Phase 2 · P1-3:延后至 Finish 后异步后台执行,不再阻塞前端)=====
             if step.action == "archive" {
-                let budget = self.settings_snapshot().session_token_budget;
+                let settings = self.settings_snapshot();
+                let budget = settings.session_token_budget;
                 let used = rctx.total_usage.prompt_tokens + rctx.total_usage.completion_tokens;
-                if !content.trim().is_empty()
+                if (settings.worldbook_sync_character_enabled
+                    || settings.worldbook_sync_global_enabled)
+                    && !content.trim().is_empty()
                     && !rctx.budget_stopped
                     && !budget_reached(used, budget)
                 {
@@ -633,7 +571,6 @@ impl AgentEngine {
                     rctx.deferred_archive = Some(DeferredArchive {
                         session_id: session_id.to_string(),
                         agent_session: agent_session.clone(),
-                        step: step.clone(),
                         step_msgs,
                         step_params,
                         tool_ctx: tool_ctx.clone(),
@@ -666,7 +603,7 @@ impl AgentEngine {
             .await?;
 
             // 非 AGENT/CUSTOM 模式:工具步骤与计算启发式保留原行为
-            if req.mode != "agent" && req.mode != "custom" {
+            if req.mode != "agent" {
                 if step.generates == Some(false) {
                     maybe_run_tool(
                         self,
@@ -707,11 +644,6 @@ impl AgentEngine {
                 continue;
             }
             attempt += 1;
-            // custom 模式:记录该生成步骤开始前的变量树基线(反思回退时恢复用)
-            if req.mode == "custom" {
-                step_vars_baseline.insert(idx, rctx.assistant_vars.clone());
-            }
-            // 步骤级消息视图(agent/deep/custom 统一,装配语义见 `step_messages`):
             // 步骤 system_prompt 宏展开后以「[本步指令]」追加到 system 末尾,下方再按
             // mode 追加动态工具指南。独立视图不污染共享 llm_messages,反思回退后
             // 按步骤重建、无中间消息残留。
@@ -722,27 +654,13 @@ impl AgentEngine {
             if req.mode == "agent" && step.tools.is_none() && step_params.tools.is_empty() {
                 step_params.tools = req.params.tools.clone();
             }
-            if matches!(req.mode.as_str(), "agent" | "custom") && !step_params.tools.is_empty() {
+            if req.mode == "agent" && !step_params.tools.is_empty() {
                 if let Some(s) = step_msgs.first_mut() {
                     if s.role == "system" {
                         s.content.push_str(&format!(
                             "\n\n【可用工具】\n{}",
                             self.tool_registry.tool_guidance_for(&step_params.tools)
                         ));
-                        // 技能渐进披露(落地项 3):system 只注入「技能名:一句话用途」紧凑清单,
-                        // 正文按需 read(type=skill) 加载;清单按 name 排序,跨轮字节稳定(前缀缓存)。
-                        // skill_progressive_disclosure = false 时回退旧行为(完全不注入清单)。
-                        // (设置快照:不留锁跨 await)
-                        if self.settings_snapshot().skill_progressive_disclosure {
-                            let manifest = crate::services::skill_service::skill_manifest(
-                                &self.skills.list(true),
-                            );
-                            if !manifest.is_empty() {
-                                s.content.push_str(&format!(
-                                    "\n\n【可用技能】(需要时用 read 工具 type=skill 按名读取正文)\n{manifest}"
-                                ));
-                            }
-                        }
                     }
                 }
             }
@@ -758,27 +676,17 @@ impl AgentEngine {
                 flag,
             )
             .await?;
-            // AGENT 模式:完整 function calling 工具循环;custom 模式:按步骤派生参数
             // (温度/输出上限/工具白名单);三者统一使用上方构造的步骤级消息视图 step_msgs
             // (含 [本步指令] 与 agent 模式的动态工具指南),反思回退后按步骤重建。
             let result = if req.mode == "agent" {
                 // agent 兼容旧行为:planner 未配步骤 tools 时使用请求级工具。
                 // 聊天路径保留「未放行即等待授权」语义(有 UI 授权上下文)。
                 let effective = step_params.clone();
-                let gate = match step.tools.as_deref() {
-                    // planner 显式配了步骤白名单:名单内自动放行,名单外回到等待授权
-                    Some(list) if !list.is_empty() => crate::agents::engine::executor::ToolGate {
-                        whitelist: Some(list),
-                        no_ui_authorization: false,
-                        hard_exclude_outside: false,
-                    },
-                    _ => crate::agents::engine::executor::ToolGate::wait(),
-                };
+                let gate = crate::agents::engine::executor::ToolGate::chat(&effective.tools);
                 run_tool_loop(ToolLoopRequest {
                     engine: self,
                     state_machine,
-                    // 聊天路径恒有 agent_sessions 行,包 Some(行为不变;任务模式传 None)
-                    agent_session: Some(agent_session),
+                    agent_session,
                     session_id,
                     llm_messages: &mut step_msgs,
                     params: &effective,
@@ -787,73 +695,13 @@ impl AgentEngine {
                     abort,
                     flag,
                     total_usage: rctx.total_usage,
-                    self_heals: &mut Vec::new(),
                     run_id: &run_id.to_string(),
                     gate,
                     // 聊天路径无节点级超时(A 批 A1):恒走宿主既有判定(聊天侧本无总时长上限)
-                    call_timeout: None,
                     emit_tokens: true,
                     emit_reasoning: self.settings_snapshot().emit_reasoning,
                 })
                 .await?
-            } else if req.mode == "custom" {
-                let emit_reasoning = self.settings_snapshot().emit_reasoning;
-                let r = if step_params.tools.is_empty() {
-                    execute_generation(
-                        self,
-                        session_id,
-                        &run_id.to_string(),
-                        &step_msgs,
-                        &step_params,
-                        tx,
-                        abort,
-                        flag,
-                        true,
-                        emit_reasoning,
-                        None,
-                    )
-                    .await?
-                } else {
-                    // custom 模式白名单:步骤配置了 tools 白名单时,名单内工具自动放行;
-                    // 名单外工具回到等待授权(聊天有 UI 授权上下文)
-                    let gate = match step.tools.as_deref() {
-                        Some(list) if !list.is_empty() => {
-                            crate::agents::engine::executor::ToolGate {
-                                whitelist: Some(list),
-                                no_ui_authorization: false,
-                                hard_exclude_outside: false,
-                            }
-                        }
-                        _ => crate::agents::engine::executor::ToolGate::wait(),
-                    };
-                    run_tool_loop(ToolLoopRequest {
-                        engine: self,
-                        state_machine,
-                        // 聊天路径恒有 agent_sessions 行,包 Some(行为不变;任务模式传 None)
-                        agent_session: Some(agent_session),
-                        session_id,
-                        llm_messages: &mut step_msgs,
-                        params: &step_params,
-                        tool_ctx,
-                        tx,
-                        abort,
-                        flag,
-                        total_usage: rctx.total_usage,
-                        self_heals: &mut Vec::new(),
-                        run_id: &run_id.to_string(),
-                        gate,
-                        // 聊天 custom 步骤无节点级超时(A 批 A1:该字段只服务任务侧的
-                        // `PlanStep`);恒走宿主既有判定
-                        call_timeout: None,
-                        emit_tokens: true,
-                        emit_reasoning,
-                    })
-                    .await?
-                };
-                // 步骤提示词展开可能产生新变量:执行后写回持久化(与构建阶段一致)
-                self.sessions
-                    .save_session_vars(session_id, rctx.session_vars);
-                r
             } else {
                 // deep / fast:应用步骤级消息视图([本步指令])与步骤级温度/输出上限(无工具)
                 let emit_reasoning = self.settings_snapshot().emit_reasoning;
@@ -870,6 +718,17 @@ impl AgentEngine {
                         );
                     }
                 }
+                self.prepare_final_step(
+                    req,
+                    ctx,
+                    user_input,
+                    session_id,
+                    rctx,
+                    &step_params,
+                    &mut final_msgs,
+                    attempt == 1,
+                )
+                .await?;
                 execute_generation_with_overrides(
                     self,
                     session_id,
@@ -898,12 +757,15 @@ impl AgentEngine {
                 rctx.total_usage.prompt_cache_miss_tokens += result.usage.prompt_cache_miss_tokens;
                 break;
             }
-            if req.mode == "custom" && !step_params.tools.is_empty() {
+            if !step_params.tools.is_empty() {
                 let persisted_vars = self.sessions.load_assistant_vars(session_id);
                 if persisted_vars.tree() != rctx.assistant_vars.tree() {
                     *rctx.assistant_vars = persisted_vars;
-                    custom_vars_snapshot = Some(rctx.assistant_vars.tree().clone());
+                    tool_vars_snapshot = Some(rctx.assistant_vars.tree().clone());
                 }
+            }
+            if let Some(reason) = result.guard_stopped() {
+                tracing::info!(reason, "酒馆工具循环为避免重复而停止");
             }
             content = result.content;
             rctx.last_thinking = result.reasoning.trim().to_string();
@@ -911,66 +773,6 @@ impl AgentEngine {
             rctx.budget_stopped = result.budget_stopped;
             if result.route_health.is_some() {
                 rctx.last_route_health = result.route_health;
-            }
-            // custom 模式:每步生成后立即解析并应用 mvu <UpdateVariable> 补丁。
-            // 中间步骤的内容不保留(循环内被覆盖、不在收尾解析),延迟应用会丢;
-            // 即时语义与 MagVarUpdate 原版一致(反思回退时已应用的补丁不回滚)。
-            // P5:有契约时补丁先经契约门控(与收尾正文路径同构),被拒/低置信仅计
-            // 数告警,applied 生效并生成 changelog 条目(收尾统一 commit)。
-            if req.mode == "custom" {
-                let (clean, patches) = parse_update_variable(&content);
-                content = clean;
-                let contract = self.load_character_contract(&req.character_id);
-                let gated = crate::contracts::gate_assistant_patches_detailed(
-                    contract.as_ref(),
-                    &patches,
-                    "agent",
-                );
-                if !gated.rejected.is_empty() || !gated.pending.is_empty() {
-                    tracing::warn!(
-                        rejected = gated.rejected.len(),
-                        pending = gated.pending.len(),
-                        "契约门控过滤了部分自定义模式正文补丁"
-                    );
-                }
-                custom_contract_pending.extend(gated.pending);
-                if contract.is_some() && !gated.applied.is_empty() {
-                    let tree_before = rctx.assistant_vars.tree().clone();
-                    if let Some(tree) = apply_mvu_patches(
-                        self,
-                        session_id,
-                        rctx.assistant_vars,
-                        &gated.applied,
-                        tx,
-                        abort,
-                        flag,
-                    )
-                    .await
-                    {
-                        custom_vars_snapshot = Some(tree.clone());
-                        custom_contract_entries.extend(crate::contracts::entries_from_applied(
-                            &tree_before,
-                            &tree,
-                            ctx.history.len() as u64,
-                            &gated.applied_ops,
-                            crate::contracts::ChangelogSource::Agent,
-                        ));
-                    }
-                } else {
-                    if let Some(tree) = apply_mvu_patches(
-                        self,
-                        session_id,
-                        rctx.assistant_vars,
-                        &gated.applied,
-                        tx,
-                        abort,
-                        flag,
-                    )
-                    .await
-                    {
-                        custom_vars_snapshot = Some(tree);
-                    }
-                }
             }
             // mergeUsage:累加三个字段;context_tokens 固定为该轮上下文值
             rctx.total_usage.prompt_tokens += result.usage.prompt_tokens;
@@ -980,11 +782,6 @@ impl AgentEngine {
             rctx.total_usage.prompt_cache_miss_tokens += result.usage.prompt_cache_miss_tokens;
             idx += 1;
         }
-        Ok((
-            content,
-            custom_vars_snapshot,
-            custom_contract_entries,
-            custom_contract_pending,
-        ))
+        Ok((content, tool_vars_snapshot))
     }
 }

@@ -3,7 +3,7 @@ name = "mori-core"
 version = "0.4.5+st.1"
 edition = "2021"
 description = "Kedai L1 基石层独立编译单元(utils / models / parsing / migration)"
-license = "MIT"
+license-file = "../../LICENSE"
 
 [dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }

@@ -25,28 +25,11 @@ use std::sync::{Mutex, OnceLock};
 
 /// 需要按名调用的桥接类(Kotlin object,静态方法入参/出参均为 String)。
 ///
-/// **类名常量的单一出处**:调用方(`keystore_android` / `native_bridge_android` /
-/// `exec/android` / `screen_capture_android`)一律 `use` 本处的常量,`BRIDGE_CLASSES`
-/// 亦由同一批常量组装——
-/// 「给类起名」与「登记缓存」因此是同一个动作,新增桥类时不可能只做一半。
-///
-/// 历史教训(2026-09-17 实测):`ShellExecutorBridge` 曾被漏登记,后果是 Android 端
-/// 命令执行档位恒为 `disabled`(JNI 取不到类引用 → 探测失败 → 回退禁用),
-/// bash 工具在 Android 上**永久不可用**,而错误文案指向「设置里没开开关」,
-/// 把排查引向用户配置而非代码。现由 `tools/check-arch.mjs` 规则 L 三重锁定:
-/// 调用方↔注册表、注册表↔Kotlin 源(含方法名)、注册表↔proguard keep。
+/// 保留密钥存储和酒馆原生操作两类桥接，JNI 初始化时一次性登记。
 pub const KEYSTORE_CLASS: &str = "com/kedai/app/KeystoreBridge";
 pub const NATIVE_CLASS: &str = "com/kedai/app/KedaiNative";
-pub const EXEC_CLASS: &str = "com/kedai/app/ShellExecutorBridge";
-pub const SCREEN_CAPTURE_CLASS: &str = "com/kedai/app/ScreenCaptureBridge";
 
-/// 全部桥接类(组装自上方常量,勿另起字面量)
-const BRIDGE_CLASSES: &[&str] = &[
-    KEYSTORE_CLASS,
-    NATIVE_CLASS,
-    EXEC_CLASS,
-    SCREEN_CAPTURE_CLASS,
-];
+const BRIDGE_CLASSES: &[&str] = &[KEYSTORE_CLASS, NATIVE_CLASS];
 
 /// 桥接方法签名:入参 String,返回 String
 const BRIDGE_SIG_STR_IN: &str = "(Ljava/lang/String;)Ljava/lang/String;";
@@ -115,13 +98,7 @@ pub fn call_string_static(
 
 /// 调用指定桥接类的**无参**静态方法(Kotlin `fun f(): String`),出参 String。
 ///
-/// 为什么必须有这个入口:JNI 的 `CallStaticMethod` 按**签名**查找方法,签名写错时
-/// 报 `NoSuchMethodError` 而非「参数不匹配」,极易误判。2026-09-17 实测:此前统一用
-/// `(Ljava/lang/String;)Ljava/lang/String;` 调所有桥接方法,而 `detectTier` /
-/// `requestShizukuPermission` / `startKeepAlive` / `stopKeepAlive` 在 Kotlin 侧
-/// **不接参数**,四个方法全部调用失败——其中 `detectTier` 失败使 Android 命令执行
-/// 恒回退 `disabled`。该缺陷此前被「ShellExecutorBridge 未登记」掩盖(类都找不到,
-/// 走不到方法查找这一层),修好登记后才暴露。规则 L 现已校验两侧方法名与参数个数一致。
+/// JNI 必须按入参数量匹配签名。无参方法不能传入空字符串。
 pub fn call_string_static_no_arg(class: &'static str, method: &str) -> Result<String, String> {
     invoke(class, method, None)
 }
@@ -136,8 +113,6 @@ fn invoke(class: &'static str, method: &str, input: Option<&str>) -> Result<Stri
         let map = bridges().lock().unwrap();
         map.get(class).cloned().ok_or_else(|| {
             // 该类的类引用只在 JNI_OnLoad 期缓存,故「不在表里」等价于「永远取不到」。
-            // 历史案例:ShellExecutorBridge 漏登记致 Android 命令执行恒 disabled,
-            // 而调用方错误文案指向设置项——此处必须把真因说清楚,别让排查走偏。
             format!(
                 "{class} 类引用未缓存:该类未登记在 services/jni_bridge.rs 的 BRIDGE_CLASSES\
                  (JNI 类引用仅在 JNI_OnLoad 期缓存,未登记者永远取不到)"

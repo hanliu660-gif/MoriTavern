@@ -1,7 +1,6 @@
 // 首屏就绪协调器（双端统一启动规范）：
-// 1) App.vue 在 P0 核心数据（角色列表 + 设置）落地并完成首帧绘制后调用 markFirstScreenReady()；
-// 2) SplashScreen.vue 等待「主题 CSS + 最短柔和时长 + 首屏就绪（带上限兜底）」后平滑淡出；
-// 3) 首帧绘制后通知原生壳（Windows 隐藏窗口展示 / Android SplashScreen 释放），彻底消除白屏闪切。
+// App.vue 在核心数据落地并更新 DOM 后标记就绪。电脑端还要等主题和阅读框架，
+// 由 SplashScreen.vue 通知桌面窗口显示。安卓端按阅读页动效进度释放系统启动窗。
 
 let resolved = false;
 let resolveFn: (() => void) | null = null;
@@ -32,7 +31,7 @@ export function __resetFirstScreenReadyForTest(): void {
 
 let nativeNotified = false;
 
-/** 通知原生壳（Android SplashScreen / 桌面隐藏窗口）前端首帧已绘制完成。 */
+/** 通知原生壳（Android SplashScreen / 桌面隐藏窗口）首屏已经可以展示。 */
 export function notifyNativeFirstFrame(): void {
   if (nativeNotified || typeof window === 'undefined') return;
   nativeNotified = true;

@@ -46,3 +46,25 @@ describe('auxApi & connection fallbacks client', () => {
     expect(saved.c1).toHaveLength(2);
   });
 });
+
+describe('副模型与备用地址回执', () => {
+  const config = { connection_id: 'demo', model_override: 'test' };
+  it('拒绝失败或不完整的副模型回执', async () => {
+    vi.mocked(client.request).mockResolvedValueOnce({ ok: false, config });
+    await expect(saveAuxApiConfig(config)).rejects.toThrow();
+    vi.mocked(client.request).mockResolvedValueOnce({ ok: true, config: {} });
+    await expect(getAuxApiConfig()).rejects.toThrow();
+    vi.mocked(client.request).mockResolvedValueOnce({ ok: true, config });
+    await expect(saveAuxApiConfig(config)).resolves.toEqual(config);
+  });
+  it('缺失、错误或不完整的备用地址不得当成清空成功', async () => {
+    vi.mocked(client.request).mockResolvedValueOnce({ ok: true });
+    await expect(saveConnectionFallbacks({})).rejects.toThrow();
+    vi.mocked(client.request).mockResolvedValueOnce({ ok: false, fallbacks: {} });
+    await expect(getConnectionFallbacks()).rejects.toThrow();
+    vi.mocked(client.request).mockResolvedValueOnce({ ok: true, fallbacks: { demo: [7] } });
+    await expect(getConnectionFallbacks()).rejects.toThrow();
+    vi.mocked(client.request).mockResolvedValueOnce({ ok: true, fallbacks: {} });
+    await expect(saveConnectionFallbacks({})).resolves.toEqual({});
+  });
+});

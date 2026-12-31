@@ -123,6 +123,10 @@ async fn grant_card_scripts(app: &axum::Router, cid: &str) {
         json!(false),
         "初始应为未授权(fail-closed)"
     );
+    let generation = &got["script_authorization_generation"];
+    assert_eq!(generation, "");
+    let (_, detail) = send_json(app, "GET", &format!("/api/characters/{cid}"), json!({})).await;
+    assert_eq!(generation, &detail["script_authorization_generation"]);
     let hash = got["current_hash"].as_str().expect("应返回 current_hash");
     assert_eq!(hash.len(), 64, "SHA-256 hex 应为 64 字符");
 
@@ -134,6 +138,27 @@ async fn grant_card_scripts(app: &axum::Router, cid: &str) {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "授权应 200: {granted}");
+    assert_eq!(&granted["script_authorization_generation"], generation);
+    let (stale, _) = send_json(
+        app,
+        "DELETE",
+        &format!(
+            "/api/script-authorizations?character_id={cid}&script_authorization_generation=prior"
+        ),
+        json!({}),
+    )
+    .await;
+    assert_eq!(stale, StatusCode::CONFLICT);
+    let (stale, _) = send_json(
+        app,
+        "PUT",
+        "/api/script-authorizations",
+        json!({
+            "character_id":cid,"script_hash":hash,"script_authorization_generation":"prior"
+        }),
+    )
+    .await;
+    assert_eq!(stale, StatusCode::CONFLICT);
 
     // 授权后状态应为已授权
     let (_, after) = send_json(

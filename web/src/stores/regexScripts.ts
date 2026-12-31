@@ -23,22 +23,38 @@ export const useRegexScriptsStore = defineStore('app.regexScripts', () => {
   /** 显示层渲染版本号:全局或预设正则变化后递增,驱动主聊天缓存即时失效而不误吊销 JS 授权 */
   const renderScriptVersion = ref(0);
 
-  /** 拉取当前生效 ST 预设专属作用域正则；失败静默降级为空，不阻断聊天 */
+  const presetRegexStatus = ref<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  const presetRegexName = ref<string | null>(null);
+  let presetRequest = 0;
+  /** 即使角色没变，当前预设也可能已经切换。新结果到达前撤下原规则，防止旧规则误处理新内容。 */
   async function loadPresetRegexScripts(characterId?: string | null): Promise<void> {
+    const request = ++presetRequest;
+    presetRegexStatus.value = 'loading';
+    presetRegexName.value = null;
+    if (presetRegexScripts.value.length) {
+      presetRegexScripts.value = [];
+      renderScriptVersion.value += 1;
+    }
     try {
-      const next = await api.getActivePresetRegexScripts(characterId);
-      const prevSig = JSON.stringify(presetRegexScripts.value);
-      const nextSig = JSON.stringify(next);
+      let name: string | null = null;
+      const next = await api.getActivePresetRegexScripts(characterId, scope => { name = scope; });
+      if (request !== presetRequest) return;
       presetRegexScripts.value = next;
-      if (prevSig !== nextSig) renderScriptVersion.value += 1;
+      presetRegexName.value = name;
+      presetRegexStatus.value = 'ready';
+      if (next.length) renderScriptVersion.value += 1;
     } catch {
-      /* 单测 mock 或网络瞬断时静默保持原值 */
+      if (request === presetRequest) presetRegexStatus.value = 'error';
     }
   }
 
+  let globalRequest = 0;
   /** 拉取全局正则库(整体替换);失败抛错由调用方决定提示方式,且不置 loaded(可重试) */
   async function loadRegexScripts(): Promise<void> {
-    regexScripts.value = await api.getRegexScripts();
+    const request = ++globalRequest;
+    const next = await api.getRegexScripts();
+    if (request !== globalRequest) return;
+    regexScripts.value = next;
     regexScriptsLoaded.value = true;
     renderScriptVersion.value += 1;
   }
@@ -61,6 +77,7 @@ export const useRegexScriptsStore = defineStore('app.regexScripts', () => {
   /** 整体保存(启停/删除/导入后回填;`skipped` 为后端宽进跳过的条目数) */
   async function saveRegexScripts(next: unknown[]): Promise<{ count: number; skipped: number }> {
     const res = await api.saveRegexScripts(next);
+    globalRequest++;
     regexScripts.value = res.scripts;
     regexScriptsLoaded.value = true;
     renderScriptVersion.value += 1;
@@ -70,6 +87,8 @@ export const useRegexScriptsStore = defineStore('app.regexScripts', () => {
   return {
     regexScripts,
     presetRegexScripts,
+    presetRegexStatus,
+    presetRegexName,
     regexScriptsLoaded,
     renderScriptVersion,
     loadRegexScripts,

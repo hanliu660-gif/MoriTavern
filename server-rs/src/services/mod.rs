@@ -1,26 +1,11 @@
-// 业务服务层
-//
-// 代际: L2(中层·干 / Orchestration)——业务编排与协议翻译,**日常开发主战场**。
-// 判据: 依赖 L1 契约完成业务流程(角色/会话/世界书/注入/设置/密钥/任务/undo),
-//       自身不被 L1 感知;是「经验 → 实现」的桥梁。
-// 纪律: 不得绕过 L1 契约直接改数据层语义;协议翻译集中在本层;
-//       不得依赖 L3(scripts/mcp/plugins/exec)——青层能力经显式接缝注入
-//       (先例:task_core::TaskBackend 断开 task_engine→task_service)。
-// 子域: task_service/(任务宿主)· task_engine/(六模式引擎)· task_core/(共享契约)·
-//       settings_service/ · exec/(命令执行,默认关) · script_authorization_service/(脚本授权门)。
-// 详见 docs/契约-架构与数据.md §2.2、§3。
-pub mod agent_flow_service;
 pub mod agent_session_service;
-pub mod agent_subtask_service;
 // 应用内手动触发的下载校验与双端覆盖升级服务
 pub mod app_update_service;
 // 轻量化前端热补丁（Web Patch）校验、激活与回滚服务
-pub mod web_patch_service;
-// 产物提交服务(submit 工具):把最终产物写成设备文件交付(仅 Android 沙箱档可用)
-pub mod artifact_submit;
 pub mod audio_service;
 pub mod aux_api_service;
 pub mod background_llm;
+pub mod web_patch_service;
 pub use mori_media::branch_meta_service;
 pub mod cache_diagnostics;
 pub mod cache_guard;
@@ -31,20 +16,10 @@ pub mod character_service;
 pub mod character_stats_service;
 pub mod compaction_prefs;
 pub mod connection_fallback_service;
-pub mod contract_changelog_service;
 // 数据位置(盘符选择,2026-11):状态汇总/目录创建/旧数据迁移/指针写入
 pub mod data_location_service;
-// 电脑操作(computer use)运行期治理(CU-1,2026-10-06):急停开关 + 操作审计(cu_audit)。
-// 当前消费点:既有 screenshot 工具(读屏通道);GUI 工具族随 CU 提交 3/4 引入。
-pub mod computer_use;
 // 向量化服务(Phase 3):OpenAI 兼容 /embeddings 客户端 + 余弦/归一化工具
 pub mod embedding_service;
-// 命令执行抽象层(阶段 C):bash 工具与 Android 执行层共用的单一入口
-pub mod exec;
-// 开放生态：扩展与皮肤工坊持久化/免 Git 仓库安装/安全模式服务
-pub mod extension_hub;
-// 任务执行者库:任务模式的执行者与角色扮演角色卡解耦(独立实体 + 指令段注入)
-pub mod executor_service;
 pub mod group_chat_service;
 // 图像通道落盘/校验/data URL 组装(2026-10-02 视觉能力包 D2；已拆至独立 crate mori-media)
 pub use mori_media::image_service;
@@ -74,38 +49,23 @@ pub mod memory_table_service;
 pub mod route_guard_service;
 // 多端增量同步引擎(LAN/WebDAV/E2EE Cloud；已拆至独立 crate mori-sync)
 pub use mori_sync::sync_service;
-pub mod runtime_prompt_service;
 // 平台凭据加密存储(DPAPI/Keystore；已拆至独立 crate mori-secrets)
 pub use mori_secrets::secret_store;
 pub mod session_fork;
 pub mod session_mvu;
 pub mod session_service;
 pub mod settings_service;
-pub mod skill_service;
 // SillyTavern 一键扫描与迁入(只读扫描本地目录/官方备份 ZIP + 7 类有序落库)
 pub mod st_migrate;
-pub mod task_service;
-// 任务核心契约(批次 B 依赖倒置):执行器终态值类型,先于 task_engine 定义
-pub(crate) mod task_core;
-// 任务引擎(批次 4 六模式):模式执行器底座 + solo/plan;设计见 docs/功能.md
-pub mod task_engine;
 pub mod token_service;
 pub use mori_media::tts_service;
 // 角色卡脚本授权台账(2026-09-14):后端脚本执行门(fail-closed),补 known-limitations L12
 pub mod script_authorization_service;
-// 安卓无障碍截图桥(Rust 侧字符串进出;status 解析/PNG 魔数等纯函数跨平台可宿主单测,
-// 2026-10-02 移动端视觉能力包 A3)
-pub mod screen_capture_android;
-// 任务文件变更台账(2026-09-30 批次 4,PRODCAP-4):任务改了什么、能否看 diff、能否回滚
-pub mod task_change_service;
-pub mod task_context;
 // 回退快照(批次 6.1「undo」):写工具执行前逆操作负载落 undo_snapshots 表
 pub mod undo_service;
 pub mod user_persona_service;
 pub mod user_script_service;
 pub mod variable_apply;
-// 工作区画像(2026-09-30 编码能力包 CODE-4):项目类型探测,只读展示
-pub mod workspace_profile;
 pub mod world_book_service;
 
 /// DB 列表查询失败兜底(2026-08 裸 unwrap 审计):记 warn 并回退空列表。

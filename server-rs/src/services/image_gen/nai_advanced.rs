@@ -60,7 +60,8 @@ pub fn estimate_anlas(
     }
     AnlasEstimate {
         estimated_anlas: cost,
-        requires_confirmation: confirm_enabled && cost > 0,
+        // 本机只估算超出 Opus 免费档的消耗，不知道当前账号是否享有免费额度。
+        requires_confirmation: confirm_enabled,
         reasons,
     }
 }

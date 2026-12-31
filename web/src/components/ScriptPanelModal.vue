@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ScriptPanelIcon from './ScriptPanelIcon.vue';
 // 独立可见酒馆脚本控制面板弹窗（Route B）：
 // 在隔离沙箱（/resource-frame.html，无 allow-same-origin、无宿主 token）的真实可见视口中运行
 // 含悬浮球 / Shadow DOM / 设置面板的酒馆助手脚本，接通持久化 localStorage 桥与 TavernHelper
@@ -6,6 +7,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue';
 import type { CharacterRecord, RegexScript } from '../api/types';
 import { useDialogFocus } from '../composables/useDialogFocus';
+import { savePanelSwitches } from '../composables/presetSwitches';
 import { showToast } from '../composables/useFeedback';
 import type { ScriptPanelTarget } from '../composables/useGlobalTavernScripts';
 import {
@@ -56,9 +58,53 @@ const modalMask = ref<HTMLElement | null>(null);
 const frameRef = ref<HTMLIFrameElement | null>(null);
 const reloadSeq = ref(0);
 const frameError = ref('');
-const booted = ref(false);
+const shortcut = computed(() => props.target?.fromShortcut === true);
+const frameButtons = ref<Array<{ name: string }> | null>(null);
+const declared = computed(() => props.target?.buttons?.filter(b => b.visible !== false) ?? []);
+const buttons = computed(() => frameButtons.value ?? declared.value);
+const selected = computed(() => declared.value.find(b => b.name.trim() === props.target?.initialButton?.trim()));
+const stage = ref<'waiting' | 'open' | 'manual'>('waiting');
+const waiting = computed(() => shortcut.value && stage.value === 'waiting');
+const manual = computed(() => shortcut.value && stage.value === 'manual');
+let fallbackTimer = 0;
+let mounted = false;
+let failed = false;
 
-const storeKey = computed(() => (props.target ? `script-panel:${props.target.id}` : 'script-panel:none'));
+function panelFailed(message: string): void {
+  if (failed) return;
+  failed = true;
+  window.clearTimeout(fallbackTimer);
+  frameError.value = message;
+  if (shortcut.value) {
+    close();
+    showToast(message, 'error');
+  }
+}
+
+function offerManual(delay: number): void {
+  window.clearTimeout(fallbackTimer);
+  if (!waiting.value) return;
+  fallbackTimer = window.setTimeout(() => {
+    if (waiting.value) stage.value = 'manual';
+  }, delay);
+}
+
+watch(frameRef, frame => {
+  stage.value = 'waiting';
+  mounted = false;
+  failed = false;
+  frameButtons.value = null;
+  frameError.value = '';
+  // 资源加载失败时仍可关闭或重试，保留同一帧以兼容慢启动脚本。
+  if (frame) offerManual(4000);
+});
+
+const storeKey = computed(() => {
+  const target = props.target;
+  if (!target) return 'script-panel:none';
+  const namespace = target.scope === 'global' ? '' : target.scope + ':';
+  return 'script-panel:' + namespace + target.id;
+});
 
 let storageDirty = false;
 let reloadDebounceTimer: number | null = null;
@@ -83,6 +129,7 @@ function flushSandboxReload(immediate = false): void {
 }
 
 const close = (): void => {
+  window.clearTimeout(fallbackTimer);
   flushResourceStore(storeKey.value);
   flushSandboxReload(true);
   emit('close');
@@ -94,6 +141,12 @@ const capabilities = computed(() =>
     ? analyzeTavernScriptCapabilities(props.target.content, props.target.buttons?.length ?? 0)
     : null,
 );
+
+const hasPresetSwitches = computed(() => props.target?.scope === 'preset' &&
+  props.target.content.includes('chatCompletionSettings') && props.target.content.includes('saveSettingsDebounced'));
+function explainSwitches() {
+  showToast('点击预设条目并确认后，所有共用角色的下一次回复都会使用新开关。面板里的缓存、思考、总结设置和小纸条由脚本处理，森屿不会自动把它们加入请求。', 'info', 8000);
+}
 
 const scopeLabel = computed(() => {
   if (!props.target) return '';
@@ -122,6 +175,7 @@ type TavernRpcInstance = ReturnType<typeof import('../composables/useTavernFrame
 let rpcInst: TavernRpcInstance | null = null;
 let rpcPromise: Promise<TavernRpcInstance> | null = null;
 let currentEntry: ResourceEntry | null = null;
+let savingSwitches = false;
 
 function ensureRpc(): Promise<TavernRpcInstance> {
   if (!rpcPromise) {
@@ -145,6 +199,20 @@ function ensureRpc(): Promise<TavernRpcInstance> {
         onContinue: props.onContinue,
         onSaveGlobalRegex: props.onSaveGlobalRegex,
         onPresetChanged: props.onPresetChanged,
+        onPresetSwitches: async (entry, request) => {
+          const target = props.target;
+          const character = props.currentCharacterId;
+          if (target?.scope !== 'preset' || savingSwitches) return false;
+          const current = () => currentEntry === entry && entry.frame.isConnected &&
+            props.target === target && props.currentCharacterId === character && !failed
+            ? props.runtimeHub.currentScriptPreset() : null;
+          savingSwitches = true;
+          try {
+            return await savePanelSwitches(request, current, character ?? '', props.onPresetChanged);
+          } finally {
+            savingSwitches = false;
+          }
+        },
       });
       return rpcInst;
     });
@@ -157,7 +225,7 @@ function unregisterCurrent(): void {
     props.runtimeHub.unregisterFrame('kedai-resource-frame-v1', currentEntry.nonce);
     currentEntry = null;
   }
-  booted.value = false;
+  window.clearTimeout(fallbackTimer);
 }
 
 async function bootPanelFrame(): Promise<void> {
@@ -177,6 +245,10 @@ async function bootPanelFrame(): Promise<void> {
       content: target.content,
       info: target.info,
       dark: isDark,
+      shortcut: shortcut.value,
+      buttons: target.buttons,
+      actionButton: target.actionOnly && shortcut.value ? selected.value?.name : undefined,
+      autoOpen: shortcut.value && !target.buttons?.length && !target.initialButton,
     });
     const rawSnapshot = await loadResourceSnapshot(key);
     const sharedLocal = readScriptLocalStorage();
@@ -253,19 +325,9 @@ async function bootPanelFrame(): Promise<void> {
       frame,
       messageId: lastId,
     });
-    booted.value = true;
-    const autoBtn =
-      target.initialButton?.trim() ||
-      (target.buttons && target.buttons.length === 1 ? target.buttons[0].name : '');
-    if (autoBtn) {
-      window.setTimeout(() => {
-        if (nonce.value === activeNonce && frame.isConnected) {
-          triggerButton(autoBtn);
-        }
-      }, 450);
-    }
-  } catch (err) {
-    frameError.value = `面板初始化失败：${err instanceof Error ? err.message : String(err)}`;
+  } catch {
+    if (nonce.value !== activeNonce || !frame.isConnected) return;
+    panelFailed('面板初始化失败，请关闭后重新打开。');
   }
 }
 
@@ -274,16 +336,6 @@ function triggerButton(btnName: string): void {
   const scopedEv = props.target?.id ? `script_button_${props.target.id}_${btnName}` : '';
   const win = frameRef.value?.contentWindow;
   if (win && nonce.value) {
-    win.postMessage(
-      {
-        channel: 'kedai-resource-frame-v1',
-        nonce: nonce.value,
-        type: 'cross-event',
-        name: evName,
-        args: [],
-      },
-      '*',
-    );
     if (scopedEv && scopedEv !== evName) {
       win.postMessage(
         {
@@ -297,6 +349,7 @@ function triggerButton(btnName: string): void {
       );
     }
   }
+  // 广播已包含当前注册帧，再单发一次会把开关型菜单立即关掉。
   props.runtimeHub.broadcastLifecycleEvent(evName);
 }
 
@@ -311,11 +364,44 @@ function onWindowMessage(ev: MessageEvent): void {
   if (!props.target || !frame || ev.source !== frame.contentWindow) return;
   const m = ev.data as Record<string, unknown> | null;
   if (!m || m.channel !== 'kedai-resource-frame-v1') return;
+  if (failed) return;
   if (m.type === 'ready' && m.nonce === nonce.value) {
     void bootPanelFrame();
     return;
   }
   if (m.nonce !== nonce.value) return;
+  if (m.type === 'kd-error' && m.kind === 'panel-module') {
+    panelFailed('此脚本的依赖不可用或初始化失败，请检查脚本版本。');
+    return;
+  }
+  if (m.type === 'script-buttons' && currentEntry?.frame === frame && Array.isArray(m.buttons)) {
+    frameButtons.value = m.buttons.filter(b => b && b.visible !== false && typeof b.name === 'string' && b.name.trim())
+      .map(b => ({ name: b.name }));
+    return;
+  }
+  if (shortcut.value && currentEntry?.frame === frame) {
+    if (m.type === 'panel-action-done' && props.target.actionOnly && mounted && selected.value && stage.value !== 'open') {
+      close();
+      return;
+    }
+    if (m.type === 'panel-mounted') {
+      if (mounted) return;
+      mounted = true;
+      // 只有用户明确选择的可见按钮才触发。单个声明也可能是发送或删除。
+      if (selected.value) triggerButton(selected.value.name);
+      offerManual(!selected.value && buttons.value.length ? 160 : 1300);
+      return;
+    }
+    if (m.type === 'panel-open') {
+      window.clearTimeout(fallbackTimer);
+      stage.value = 'open';
+      return;
+    }
+    if (m.type === 'panel-close') {
+      close();
+      return;
+    }
+  }
   if (
     props.runtimeHub.handleFrameMessage(m, {
       channel: 'kedai-resource-frame-v1',
@@ -371,9 +457,9 @@ function onWindowMessage(ev: MessageEvent): void {
 }
 
 watch(
-  () => props.target?.id ?? null,
-  (_next, prevId) => {
-    if (prevId) flushResourceStore(`script-panel:${prevId}`);
+  storeKey,
+  (_next, prevKey) => {
+    if (prevKey) flushResourceStore(prevKey);
     unregisterCurrent();
     frameError.value = '';
     reloadSeq.value += 1;
@@ -395,21 +481,40 @@ onBeforeUnmount(() => {
       v-if="props.target"
       ref="modalMask"
       class="sv-modal-mask sv-script-panel-mask"
+      :class="{ 'panel-shortcut': shortcut, 'panel-waiting': waiting }"
       role="dialog"
       aria-modal="true"
+      :aria-busy="waiting"
       :aria-label="props.target.name"
       @click.self="close"
     >
-      <div class="sv-modal sv-script-panel-modal">
-        <div class="sv-modal-head sv-script-panel-head">
+      <div :class="shortcut ? 'panel-viewport' : 'sv-modal sv-script-panel-modal'">
+        <div v-if="shortcut" class="panel-controls" @click.self="close">
+          <template v-if="manual && !selected">
+            <span v-if="!buttons.length" class="sv-script-panel-title">{{ props.target.name }}</span>
+            <div v-else class="panel-choices">
+              <button v-for="btn in buttons" :key="btn.name" type="button" class="sv-btn" @click="triggerButton(btn.name)">
+                {{ btn.name }}
+              </button>
+            </div>
+            <button type="button" class="sv-btn ghost" @click="reloadPanel">重载</button>
+          </template>
+          <span v-else-if="manual && selected && !frameError" class="panel-status" role="status">
+            {{ mounted ? '已发送操作，尚未检测到界面。' : '正在等待脚本加载…' }}
+          </span>
+          <button v-if="hasPresetSwitches && !waiting && !manual" class="switch-help" type="button" @click="explainSwitches">预设开关需确认保存</button>
+          <button type="button" class="panel-close" aria-label="关闭脚本控制面板" @click="close">✕</button>
+        </div>
+        <div v-else class="sv-modal-head sv-script-panel-head">
           <div class="sv-script-panel-title-wrap">
-            <span class="sv-supreme pink" aria-hidden="true" />
+            <ScriptPanelIcon v-if="props.target.icon" :icon="props.target.icon" />
+            <span v-else class="sv-supreme pink" aria-hidden="true" />
             <h3 class="sv-script-panel-title">{{ props.target.name }}</h3>
             <span class="sv-tag">{{ scopeLabel }}</span>
           </div>
           <div class="sv-script-panel-actions">
             <button
-              v-for="btn in props.target.buttons ?? []"
+              v-for="btn in buttons"
               :key="btn.name"
               type="button"
               class="sv-btn ghost sv-btn-sm"
@@ -425,10 +530,13 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <div v-if="capabilities?.hasFetchHook" class="sv-script-panel-notice">
+        <div v-if="!shortcut && hasPresetSwitches" class="sv-script-panel-notice">
+          确认保存后，所有共用此预设的角色都会使用新开关。脚本的其他选项需由脚本自行应用。
+        </div>
+        <div v-else-if="!shortcut && capabilities?.hasFetchHook" class="sv-script-panel-notice">
           说明：本脚本包含 ST 浏览器发包劫持（拦截 chat-completions），已接入森屿「零密钥出站发包钩子桥」——仅在隔离沙箱内改写请求体与参数，脚本绝不接触 API Key 或直连外网；下方可正常调节面板配置并实时同步。
         </div>
-        <div v-if="frameError" class="sv-script-panel-error">{{ frameError }}</div>
+        <div v-if="frameError && (!shortcut || manual)" class="sv-script-panel-error">{{ frameError }}</div>
 
         <div class="sv-script-panel-body">
           <iframe
@@ -437,6 +545,8 @@ onBeforeUnmount(() => {
             class="sv-script-panel-frame"
             :src="frameSrc"
             sandbox="allow-scripts"
+            :inert="waiting"
+            :tabindex="waiting ? -1 : 0"
             referrerpolicy="no-referrer"
             :title="props.target.name"
           />
@@ -449,6 +559,82 @@ onBeforeUnmount(() => {
 <style scoped>
 .sv-script-panel-mask {
   z-index: 120;
+}
+.sv-script-panel-mask.panel-shortcut {
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+           env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  box-sizing: border-box;
+}
+.sv-script-panel-mask.panel-waiting {
+  background: transparent;
+  backdrop-filter: none;
+}
+.panel-viewport {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.panel-viewport .sv-script-panel-body {
+  background: transparent;
+}
+.panel-waiting .sv-script-panel-body {
+  opacity: 0;
+  pointer-events: none;
+}
+.panel-controls {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 2px 8px;
+}
+.panel-controls:has(.sv-btn, .panel-status) {
+  background: var(--sv-surface);
+  color: var(--sv-ink);
+  padding-block: 6px;
+}
+.panel-controls .sv-script-panel-title,
+.panel-status,
+.panel-choices {
+  flex: 1;
+  min-width: 0;
+}
+.panel-choices {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+}
+.panel-choices .sv-btn {
+  white-space: nowrap;
+  flex: none;
+}
+.switch-help {
+  padding: 0 12px;
+  min-height: 36px;
+  border: 0;
+  border-radius: 18px;
+  color: var(--sv-ink);
+  background: var(--sv-surface);
+  font-size: 13px;
+  cursor: pointer;
+}
+.panel-close {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: 50%;
+  color: var(--sv-ink);
+  background: var(--sv-surface);
+  cursor: pointer;
+}
+.panel-waiting .panel-close:not(:focus-visible) {
+  animation: panel-cancel 350ms step-end;
+}
+@keyframes panel-cancel {
+  from { opacity: 0 }
+  to { opacity: 1 }
 }
 .sv-script-panel-modal {
   width: min(920px, 96vw);

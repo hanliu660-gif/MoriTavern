@@ -1,38 +1,34 @@
 <script setup lang="ts">
-// 退出确认弹窗(2026-09-16 批次 5 自绘;2026-09-17 视觉重做 + 二次退出提示)。
-//
-// 为什么自绘:Tauri 原生对话框是 Windows MessageBox,外观不受前端 CSS 影响,做不出
-// 应用统一的至上主义/构成主义语言。现在由壳 prevent_close + 下发 kedai://close-requested
-// 打开本弹窗,用户确认才发 kedai://exit-app 真正退出。
-//
-// 三个入口共用本弹窗(2026-09-17 补齐前两个):
-//   - 侧栏底部「退出 Kedai」按钮(新增:此前界面上没有退出入口);
-//   - 设置 → 界面 → 退出应用(新增);
-//   - 桌面:点窗口关闭 → 壳下发事件;
-//   - Android:返回键无处可退时由 App.vue 打开。
-// 取消时额外发 kedai://close-cancelled:桌面壳据此复位「二次关闭兜底」标记,
-// 否则取消一次之后,下一次单击关闭会被兜底逻辑直接放行(不再询问)。
-//
-// 二次确认语义(两平台一致,2026-09-17 对齐):
-//   - 桌面:App 的 ExitGuard —— 已弹过确认时再点关闭 = 直接退;
-//   - Android:返回键已打开本弹窗时再按一次 = 直接退(App.vue::handleAndroidBack 第 0 步)。
-//   故文案里明确写出「再按一次返回键即退出」,否则用户不知道有这条捷径。
-//
-// 样式纪律:只复用 style.css 既有 .sv-modal/.sv-btn/.sv-note 等类与 :root token,
-// 不往全局样式表新增类(MAINTENANCE D-5);本组件专有的排版写在 <style scoped> 内。
-import { computed } from 'vue';
+// 阅读菜单、设置、桌面窗口关闭和 Android 返回共用一个显式确认。
+import { useComposerDraftsStore } from '../stores/composerDrafts';
+import { computed, ref } from 'vue';
+import { useDialogFocus } from '../composables/useDialogFocus';
 import { useAppStore } from '../store';
 import { isAndroidTauri } from '../platform';
 import { showToast } from '../composables/useFeedback';
 
 const store = useAppStore();
+const dialog = ref<HTMLElement | null>(null);
+const confirming = ref(false);
+useDialogFocus(dialog, cancel);
+const drafts = useComposerDraftsStore();
+const draftHint = computed(() => {
+  const { text, attachments } = drafts.exitDrafts();
+  const notes = [];
+  if (text === 'saved') notes.push('聊天草稿文字已保存在本机。');
+  if (text === 'unsafe') notes.push('部分聊天草稿未能确认保存，请先复制文字。');
+  if (attachments) notes.push('未发送的附件需要重新添加。');
+  notes.push('请先保存还在编辑的设置和表单。');
+  return notes.join('');
+});
 
-/** 是否展示「再按一次返回键即退出」提示(仅 Android 有返回键语义) */
+/** 是否展示返回取消提示(仅 Android 有返回键语义) */
 const showBackHint = computed(() => isAndroidTauri);
 
 /** 取消退出:关弹窗并通知壳复位兜底标记(失败仅记日志,不阻断关闭弹窗) */
 async function cancel(): Promise<void> {
-  store.exitConfirmOpen = false;
+  if (confirming.value) return;
+  store.cancelExit();
   try {
     const { emit } = await import('@tauri-apps/api/event');
     await emit('kedai://close-cancelled');
@@ -43,10 +39,13 @@ async function cancel(): Promise<void> {
 
 /** 确认退出:壳收到后清理端口残留并结束进程(本弹窗随进程一同消失,无需自关) */
 async function confirm(): Promise<void> {
+  if (confirming.value) return;
+  confirming.value = true;
   try {
     const { emit } = await import('@tauri-apps/api/event');
     await emit('kedai://exit-app');
   } catch (e) {
+    confirming.value = false;
     // 事件送不出去时明确告知用户,而不是留一个点了没反应的按钮
     console.warn('[kedai] 退出请求发送失败', e);
     showToast('退出请求发送失败，请手动关闭窗口', 'error');
@@ -56,40 +55,43 @@ async function confirm(): Promise<void> {
 
 <template>
   <div class="sv-modal-mask" @click.self="cancel">
-    <div class="sv-modal exit-modal">
+    <div
+      ref="dialog" class="sv-modal exit-modal" role="alertdialog" aria-modal="true"
+      aria-labelledby="exit-title" aria-describedby="exit-details" tabindex="-1"
+    >
       <div class="sv-modal-head">
-        <h2 class="sv-head-title">
+        <h2 id="exit-title" class="sv-head-title">
           <span class="sv-supreme red" />
-          退出 MoriTavern
+          退出酒馆
         </h2>
-        <button class="sv-btn ghost sv-btn-square" title="取消" @click="cancel">✕</button>
+        <button class="sv-btn ghost sv-btn-square" title="取消" aria-label="取消退出" :disabled="confirming" @click="cancel">✕</button>
       </div>
 
       <div class="sv-modal-body">
         <!-- 提问做主标题:比普通说明文字更重,用户一眼看到要决定什么 -->
-        <p class="exit-question">确定要退出 MoriTavern 吗？</p>
-        <p class="exit-sub">退出会结束整个应用进程，以下内容会受影响：</p>
+        <p class="exit-question">确定要退出酒馆吗？</p>
+        <p class="exit-sub">退出前，请检查生成进度和未保存的改动。</p>
 
-        <ul class="exit-warn">
+        <ul id="exit-details" class="exit-warn">
           <li>
             <span class="exit-warn-mark" aria-hidden="true" />
             <span class="exit-warn-text">
-              <b>正在生成或执行中的任务会被中断</b>
-              <em>已产出的内容保留在任务记录里，可稍后继续追加指令</em>
+              <b>正在生成的回复或图片会中断</b>
+              <em>已保存的消息和图片仍可查看。</em>
             </span>
           </li>
           <li>
             <span class="exit-warn-mark" aria-hidden="true" />
             <span class="exit-warn-text">
               <b>未保存的编辑内容将丢失</b>
-              <em>输入框草稿、弹窗里未提交的改动均不会自动保存</em>
+              <em>{{ draftHint }}</em>
             </span>
           </li>
         </ul>
 
-        <!-- Android 的二次返回键快捷退出(与桌面二次关闭同语义) -->
+        <!-- 返回键只取消确认 -->
         <p v-if="showBackHint" class="exit-tip">
-          提示：按返回键打开本确认后，<b>再按一次返回键即直接退出</b>。
+          <b>再次按返回键会取消退出。</b>
         </p>
 
         <!-- 构成主义签名:红斜线 + 黑方块,与全站装饰语言一致(纯装饰,不参与交互) -->
@@ -100,8 +102,8 @@ async function confirm(): Promise<void> {
       </div>
 
       <div class="sv-modal-foot exit-foot">
-        <button class="sv-btn primary exit-cancel" @click="cancel">取消</button>
-        <button class="sv-btn danger exit-confirm" @click="confirm">退出 MoriTavern</button>
+        <button class="sv-btn primary exit-cancel" data-dialog-initial :disabled="confirming" @click="cancel">取消</button>
+        <button class="sv-btn danger exit-confirm" :disabled="confirming" @click="confirm">退出酒馆</button>
       </div>
     </div>
   </div>
@@ -175,7 +177,7 @@ async function confirm(): Promise<void> {
 
 .exit-warn-text em {
   font-style: normal;
-  color: var(--sv-ink-faint);
+  color: var(--sv-ink-soft);
 }
 
 /* 二次返回键提示:描边小条,与后果清单区分层级(这是操作提示,不是后果) */

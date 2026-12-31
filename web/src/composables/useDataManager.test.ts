@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { useAppStore } from '../store';
-import { TASK_PARAM_TIERS } from '../stores/genSettings';
 import { useDataManager, useGenerationParams } from './useDataManager';
 
 // useDataManager / useGenerationParams 装配测试(批次 6.1b undo_enabled):
@@ -26,6 +25,7 @@ const h = vi.hoisted(() => ({
   /** saveSettings 收到的 patch 序列(保存链路断言用) */
   savedPatches: [] as Array<Record<string, unknown>>,
   /** true 时 saveSettings 抛错(保存失败回滚场景) */
+  confirmed: true,
   saveFail: false,
 }));
 
@@ -37,7 +37,7 @@ vi.mock('../api', async (importOriginal) => {
     saveSettings: vi.fn(async (patch: Record<string, unknown>) => {
       h.savedPatches.push(patch);
       if (h.saveFail) throw new Error('服务端错误,请查看日志');
-      return { settings: h.settingsBody };
+      return { ok: h.confirmed, settings: h.settingsBody };
     }),
   };
 });
@@ -48,6 +48,7 @@ beforeEach(() => {
   h.settingsBody = {};
   h.savedPatches = [];
   h.saveFail = false;
+  h.confirmed = true;
 });
 
 /** 取最后一次保存的 patch(不存在即断言失败并回退空对象——避免非空断言,ratchet 只降不升) */
@@ -57,7 +58,34 @@ function lastSavedPatch(): Record<string, unknown> {
   return patch ?? {};
 }
 
-describe('批量保存按模式过滤(TM-SET-3)', () => {
+describe('生成参数与酒馆工具', () => {
+  it('生成参数只编辑本地草稿，服务端确认前不启用世界书写入，失败保留重试', async () => {
+    const store = useAppStore();
+    const { draft, saveParamsNow } = useGenerationParams();
+    draft.worldbookSyncGlobalEnabled = true;
+    expect(store.worldbookSyncGlobalEnabled).toBe(false);
+    h.confirmed = false;
+    await saveParamsNow();
+    expect(lastSavedPatch().worldbook_sync_global_enabled).toBe(true);
+    expect(store.worldbookSyncGlobalEnabled).toBe(false);
+    expect(draft.worldbookSyncGlobalEnabled).toBe(true);
+    h.confirmed = true;
+    h.settingsBody = { worldbook_sync_global_enabled: true };
+    await saveParamsNow();
+    expect(store.worldbookSyncGlobalEnabled).toBe(true);
+  });
+
+  it('别处加载的新配置会刷新未改动的参数，保留尚未提交的输入', async () => {
+    const store = useAppStore();
+    const { draft } = useGenerationParams();
+    draft.temperature = 0.27;
+    h.settingsBody = { default_temperature: 0.36, default_top_p: 0.75 };
+    await store.loadSettings();
+    expect(draft.temperature).toBe(0.27);
+    expect(store.temperature).toBe(0.36);
+    expect(draft.topP).toBe(0.75);
+  });
+
   it('角色扮演模式:patch 含聊天专属项(最大上下文窗口/压缩/记忆)与全局项', async () => {
     const { saveParamsNow } = useGenerationParams();
     await saveParamsNow();
@@ -68,8 +96,7 @@ describe('批量保存按模式过滤(TM-SET-3)', () => {
     // 剧情推演词条同步两档(RPFLOW-2):deep/agent 流程专属,同随记忆组保留
     expect(patch.worldbook_sync_character_enabled, '角色扮演保留角色词条同步开关').toBeDefined();
     expect(patch.worldbook_sync_global_enabled, '角色扮演保留全局词条同步开关').toBeDefined();
-    // 全局字段(直写扁平)两模式都携带
-    expect(patch.subagent_max_depth).toBeDefined();
+    expect(patch.subagent_max_depth).toBeUndefined();
     expect(patch.undo_enabled).toBeDefined();
     // P1-2:角色扮演侧不再写入任务专属流程/墙钟预算字段
     expect(patch.max_tool_rounds).toBeDefined();
@@ -77,95 +104,6 @@ describe('批量保存按模式过滤(TM-SET-3)', () => {
     expect(patch.max_flow_call_depth).toBeUndefined();
     expect(patch.task_step_budget_secs).toBeUndefined();
     expect(patch.task_team_budget_secs).toBeUndefined();
-  });
-
-  it('任务模式:patch 不含聊天专属项(隐藏项不写覆盖层),全局与任务项照常', async () => {
-    const store = useAppStore();
-    store.appMode = 'task';
-    const { saveParamsNow } = useGenerationParams();
-    await saveParamsNow();
-    const patch = lastSavedPatch();
-    expect(patch.max_context_tokens, '任务模式不得写最大上下文窗口').toBeUndefined();
-    expect(patch.max_tool_rounds, '任务模式不得写聊天轮次上限').toBeUndefined();
-    expect(patch.tool_history_keep_rounds, '任务模式不得写聊天历史保留轮数').toBeUndefined();
-    expect(patch.compaction_mode, '任务模式不得写压缩模式').toBeUndefined();
-    expect(patch.compaction_snip_bytes).toBeUndefined();
-    expect(patch.memory_inject_limit, '任务模式不得写记忆注入条数').toBeUndefined();
-    expect(patch.memory_distill_enabled).toBeUndefined();
-    expect(patch.worldbook_sync_character_enabled, '任务模式不得写词条同步开关').toBeUndefined();
-    expect(patch.worldbook_sync_global_enabled, '任务模式不得写词条同步开关').toBeUndefined();
-    // 全局字段与任务侧项保留
-    expect(patch.subagent_max_depth).toBeDefined();
-    expect(patch.undo_enabled).toBeDefined();
-    expect(patch.default_temperature).toBeDefined();
-    expect(patch.task_step_budget_secs).toBeDefined();
-    // 任务级总预算(PRODCAP-2):装配漏一处即类型/UI 断裂,在此钉住
-    expect(patch.task_total_budget_secs).toBeDefined();
-    // 团队任务总预算(TMR3-4 / TPROF-1):同款装配钉住;默认 = 0(不限)
-    expect(patch.task_team_budget_secs).toBe(0);
-  });
-
-  it('团队预算保存前归一:>1200 写 0(不限),1..599 写 600', async () => {
-    const store = useAppStore();
-    store.appMode = 'task';
-    const { saveParamsNow } = useGenerationParams();
-
-    store.taskTeamBudgetSecs = 1300;
-    await saveParamsNow();
-    expect(lastSavedPatch().task_team_budget_secs, '超过 1200 = 不限').toBe(0);
-
-    store.taskTeamBudgetSecs = 300;
-    await saveParamsNow();
-    expect(lastSavedPatch().task_team_budget_secs, '低于 600 抬到下限').toBe(600);
-  });
-});
-
-describe('任务参数档位应用(TPROF-2)', () => {
-  it('任务模式:一次 patch 写入完整档位,响应回填后识别为极限档', async () => {
-    const store = useAppStore();
-    store.appMode = 'task';
-    const extreme = TASK_PARAM_TIERS.extreme;
-    h.settingsBody = {
-      default_temperature: extreme.temperature,
-      default_top_p: extreme.topP,
-      default_max_tokens: extreme.maxTokens,
-      max_flow_call_depth: extreme.maxFlowCallDepth,
-      max_flow_calls_per_task: extreme.maxFlowCallsPerTask,
-      default_node_max_context: extreme.defaultNodeMaxContext,
-      tool_history_budget_tokens: extreme.toolHistoryBudgetTokens,
-      subagent_max_depth: extreme.subagentMaxDepth,
-      subagent_max_concurrency: extreme.subagentMaxConcurrency,
-      subagent_result_max_chars: extreme.subagentResultMaxChars,
-      task_step_budget_secs: extreme.taskStepBudgetSecs,
-      task_total_budget_secs: extreme.taskTotalBudgetSecs,
-      task_team_budget_secs: extreme.taskTeamBudgetSecs,
-      task_idle_timeout_secs: extreme.taskIdleTimeoutSecs,
-    };
-    const { applyTaskTier, currentTaskTier } = useGenerationParams();
-    await applyTaskTier('extreme');
-    const patch = lastSavedPatch();
-    expect(patch.default_temperature).toBe(1.0);
-    expect(patch.default_max_tokens).toBe(131072);
-    expect(patch.max_flow_call_depth).toBe(5);
-    expect(patch.max_flow_calls_per_task).toBe(64);
-    expect(patch.tool_history_keep_rounds, 'P1-2:应用任务档位不得改写聊天侧工具历史保留轮数').toBeUndefined();
-    expect(patch.tool_history_budget_tokens).toBe(1048576);
-    expect(patch.subagent_max_depth).toBe(4);
-    expect(patch.subagent_max_concurrency).toBe(16);
-    expect(patch.task_step_budget_secs).toBe(3600);
-    expect(patch.task_total_budget_secs).toBe(0);
-    expect(patch.task_team_budget_secs).toBe(0);
-    expect(patch.task_idle_timeout_secs).toBe(2400);
-    expect(currentTaskTier.value).toBe('extreme');
-  });
-
-  it('角色扮演模式拒绝应用档位且不发保存请求', async () => {
-    const store = useAppStore();
-    store.appMode = 'roleplay';
-    const { applyTaskTier, taskRecMsg } = useGenerationParams();
-    await applyTaskTier('task');
-    expect(h.savedPatches).toHaveLength(0);
-    expect(taskRecMsg.value).toContain('仅任务模式');
   });
 });
 
@@ -186,7 +124,7 @@ describe('undo_enabled 装配(批次 6.1b)', () => {
     await saveParamsNow();
     const last = h.savedPatches.at(-1);
     expect(last).toBeDefined();
-    expect(last!.undo_enabled, '保存 patch 应携带当前 undo_enabled').toBe(false);
+    expect(last?.undo_enabled, '保存 patch 应携带当前 undo_enabled').toBe(false);
   });
 
   it('数据管理开关:saveUndoEnabled 立即保存;失败回滚本地开关', async () => {
@@ -207,6 +145,15 @@ describe('undo_enabled 装配(批次 6.1b)', () => {
     undoEnabled.value = true;
     await saveUndoEnabled();
     expect(undoEnabled.value, '保存失败应回滚本地开关').toBe(false);
+    expect(undoMsg.value).toContain('保存失败');
+  });
+  it('未获成功回执也回滚，不能显示保存成功', async () => {
+    const { undoEnabled, undoMsg, saveUndoEnabled } = useDataManager();
+    h.confirmed = false;
+    h.settingsBody = { undo_enabled: false };
+    undoEnabled.value = false;
+    await saveUndoEnabled();
+    expect(undoEnabled.value).toBe(true);
     expect(undoMsg.value).toContain('保存失败');
   });
 });

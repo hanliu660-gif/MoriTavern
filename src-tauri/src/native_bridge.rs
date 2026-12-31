@@ -13,18 +13,12 @@ use serde::Deserialize;
 pub const OPEN_EXTERNAL_EVENT: &str = "kedai://open-external";
 /// 在系统文件管理器中打开并高亮已导出的本地文件（仅桌面端）
 pub const REVEAL_FILE_EVENT: &str = "kedai://reveal-file";
-/// 分享文本为文件(Android:写缓存 + 分享选单)
-pub const SHARE_FILE_EVENT: &str = "kedai://share-file";
-/// 启动长任务前台服务保活(仅 Android 有效)
+/// 启动回复生成期间的前台服务保活(仅 Android 有效)
 pub const KEEPALIVE_START_EVENT: &str = "kedai://keepalive-start";
-/// 停止长任务前台服务保活(仅 Android 有效)
+/// 停止回复生成期间的前台服务保活(仅 Android 有效)
 pub const KEEPALIVE_STOP_EVENT: &str = "kedai://keepalive-stop";
 /// 后台生成完成系统通知(Android 弹原生通知 / 桌面端任务栏温和闪烁提醒)
 pub const NOTIFY_REPLY_EVENT: &str = "kedai://notify-reply";
-/// 请求 Shizuku 权限(阶段 E;仅 Android 有效)。首次触发系统授权弹窗。
-pub const SHIZUKU_REQUEST_EVENT: &str = "kedai://shizuku-request";
-/// 请求「所有文件访问」权限(仅 Android 有效):默认数据根在公共 Download 目录。
-pub const ALL_FILES_ACCESS_EVENT: &str = "kedai://all-files-access";
 
 #[derive(Debug, Deserialize)]
 pub struct OpenExternalPayload {
@@ -37,12 +31,6 @@ pub struct RevealFilePayload {
 }
 
 #[derive(Debug, Deserialize)]
-pub struct ShareFilePayload {
-    pub name: String,
-    pub content: String,
-}
-
-#[derive(Debug, Deserialize)]
 pub struct NotifyReplyPayload {
     pub title: String,
     #[serde(default)]
@@ -50,11 +38,10 @@ pub struct NotifyReplyPayload {
 }
 
 /// 校验外链是否允许交给系统浏览器打开:仅放行 http/https,且拒绝含控制字符/空字节的载荷。
-#[cfg(not(target_os = "android"))]
 fn validate_external_url(url: &str) -> Result<&str, String> {
     let trimmed = url.trim();
     if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
-        return Err(format!("拒绝打开非 http(s) 链接: {url}"));
+        return Err("仅允许打开 http(s) 链接。".into());
     }
     if trimmed.bytes().any(|b| b < 0x20 || b == 0x7f) {
         return Err("外链包含非法控制字符".into());
@@ -139,7 +126,7 @@ fn open_url_with_os(url: &str) -> std::io::Result<()> {
 
 #[cfg(target_os = "android")]
 pub fn open_external(url: &str) -> Result<(), String> {
-    mori_server::services::native_bridge_android::open_external(url)
+    mori_server::services::native_bridge_android::open_external(validate_external_url(url)?)
 }
 
 /// 校验本地文件路径是否允许交给系统文件管理器高亮展示：
@@ -216,18 +203,7 @@ pub fn reveal_file(_raw_path: &str) -> Result<(), String> {
     Err("打开所在目录仅在桌面端可用".into())
 }
 
-/// 分享文本为文件。桌面端不使用(导出走保存对话框),仅记录提示。
-#[cfg(not(target_os = "android"))]
-pub fn share_file(_name: &str, _content: &str) -> Result<(), String> {
-    Err("分享导出仅在 Android 上可用(桌面端请使用保存对话框)".into())
-}
-
-#[cfg(target_os = "android")]
-pub fn share_file(name: &str, content: &str) -> Result<(), String> {
-    mori_server::services::native_bridge_android::share_file(name, content)
-}
-
-/// 启动长任务保活前台服务(仅 Android 有意义;桌面端 no-op)
+/// 启动回复生成期间的保活前台服务(仅 Android 有意义;桌面端 no-op)
 #[cfg(not(target_os = "android"))]
 pub fn keepalive_start() -> Result<(), String> {
     Ok(())
@@ -238,7 +214,7 @@ pub fn keepalive_start() -> Result<(), String> {
     mori_server::services::native_bridge_android::keepalive_start()
 }
 
-/// 停止长任务保活前台服务(仅 Android 有意义;桌面端 no-op)
+/// 停止回复生成期间的保活前台服务(仅 Android 有意义;桌面端 no-op)
 #[cfg(not(target_os = "android"))]
 pub fn keepalive_stop() -> Result<(), String> {
     Ok(())
@@ -259,28 +235,6 @@ pub fn notify_reply(_title: &str, _body: &str) -> Result<(), String> {
 #[cfg(target_os = "android")]
 pub fn notify_reply(title: &str, body: &str) -> Result<(), String> {
     mori_server::services::native_bridge_android::notify_reply(title, body)
-}
-
-/// 请求 Shizuku 授权(仅 Android 有意义;桌面端明确报错,便于前端提示)。
-#[cfg(not(target_os = "android"))]
-pub fn request_shizuku_permission() -> Result<(), String> {
-    Err("Shizuku 仅在 Android 上可用".into())
-}
-
-#[cfg(target_os = "android")]
-pub fn request_shizuku_permission() -> Result<(), String> {
-    mori_server::services::exec::android::request_shizuku_permission()
-}
-
-/// 请求「所有文件访问」权限(仅 Android 有意义;桌面端明确报错,便于前端提示)。
-#[cfg(not(target_os = "android"))]
-pub fn request_all_files_access() -> Result<(), String> {
-    Err("「所有文件访问」授权仅在 Android 上可用".into())
-}
-
-#[cfg(target_os = "android")]
-pub fn request_all_files_access() -> Result<(), String> {
-    mori_server::services::native_bridge_android::request_all_files_access()
 }
 
 /// 显示启动失败对话框(仅 Android;桌面端由调用方直接退出)。

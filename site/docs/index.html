@@ -1,155 +1,129 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-palette="mori">
+<html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="color-scheme" content="light dark" />
   <script>
-    (function () {
-      try {
-        var r = document.documentElement;
-        var p = localStorage.getItem('mori_site_palette');
-        if (p && ['mori','synth','clay','aqua','glass'].indexOf(p) !== -1) r.setAttribute('data-palette', p);
-        var s = localStorage.getItem('mori_site_color_scheme');
-        if (s !== 'dark' && s !== 'light') {
-          var leg = localStorage.getItem('mori_site_dark');
-          if (leg === '1') s = 'dark';
-          else if (leg === '0') s = 'light';
-        }
-        var m = document.querySelector('meta[name="color-scheme"]');
-        if (m) m.content = s || 'light dark';
-        var dark = s === 'dark' || (!s && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
-        if (dark) r.setAttribute('data-theme', 'dark');
-        else r.removeAttribute('data-theme');
-      } catch (_) {}
-    })();
+    try {
+      const scheme = localStorage.getItem('mori_site_color_scheme');
+      if (scheme === 'dark' || (scheme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches)) document.documentElement.dataset.theme = 'dark';
+    } catch {}
   </script>
-  <title>森屿酒馆官方文档 — MoriTavern 官方文档</title>
-  <meta name="description" content="MoriTavern（森屿酒馆）玩家指南、Agent 工作台、自建零知识同步、创作者适配规范与开放生态 SDK 文档。" />
-  <link rel="icon" href="../favicon.ico" />
+  <title>森屿酒馆使用指南 · 森屿酒馆使用指南</title>
+  <meta name="description" content="从第一张角色卡开始，找到模型、预设、面具、存档和同步的入口。" />
+  <link rel="icon" href="../assets/sail.svg" />
   <link rel="stylesheet" href="../assets/site-common.css" />
   <link rel="stylesheet" href="../assets/docs-page.css" data-page-css="docs" />
 </head>
 <body data-mori-page="docs">
   <header class="site-header">
     <div class="site-header-inner">
-      <a class="site-brand" href="../index.html">
-        <img src="../logo.png" alt="MoriTavern 图标" width="32" height="32" />
-        <span class="site-brand-name">
-          <span>MoriTavern<span class="site-brand-extra"> · 森屿酒馆</span></span>
-          <span id="nav-ver" class="ver-pill">v0.5.3</span>
-        </span>
-      </a>
-
-      <nav class="site-nav" aria-label="主导航">
-        <button type="button" class="site-menu-btn" popovertarget="site-menu" popovertargetaction="toggle" aria-controls="site-menu">
-          <span aria-hidden="true">☰</span>
-          <span>菜单</span>
-        </button>
-        <ul id="site-menu" class="site-menu" popover="auto">
-          <li><a href="../index.html">首页</a></li>
-          <li><a href="../downloads.html">下载</a></li>
-          <li><a href="./index.html" aria-current="page">文档</a></li>
-          <li><a href="./agent-workspace.html">Agent</a></li>
-          <li><a href="./sync-server.html">多端同步</a></li>
-          <li><a href="./widget-plugin-sdk.html">API</a></li>
-          <li><a href="./changelog.html">更新日志</a></li>
-          <li class="menu-mobile-only"><a href="https://github.com/hanliu660-gif/MoriTavern" target="_blank" rel="noopener">GitHub ↗</a></li>
-        </ul>
+      <a class="site-brand" href="../index.html"><svg viewBox="0 0 44 44" width="39" height="39" fill="none" aria-hidden="true">
+  <path d="M22 4C12 13 8 19 5 27l13-3L22 4Zm2 5-2 15 13 4L24 9Z" fill="currentColor"/>
+  <path d="M3 31c14-9 24 7 38-2C32 46 16 28 3 35zM32 2l1.4 4.6L38 8l-4.6 1.4L32 14l-1.4-4.6L26 8l4.6-1.4L32 2Z" fill="var(--gilt)"/>
+</svg><span>森屿酒馆</span></a>
+      <nav class="site-links" id="site-menu" aria-label="主导航">
+        <a href="../index.html">首页</a>
+        <a href="../downloads.html">下载中心</a>
+        <a href="../docs/index.html" aria-current="page">使用指南</a>
+        <a href="../docs/changelog.html">更新日志</a>
+        <a class="nav-small" href="../platforms.html">所有平台</a>
       </nav>
-
       <div class="site-tools">
-        <div class="palette-dots" role="group" aria-label="切换站点皮肤">
-          <button type="button" class="palette-dot active" data-set-palette="mori" title="森屿木屋" aria-label="森屿木屋皮肤" style="background:#c69638"></button>
-          <button type="button" class="palette-dot" data-set-palette="synth" title="实体合成器" aria-label="实体合成器皮肤" style="background:#ef5a08"></button>
-          <button type="button" class="palette-dot" data-set-palette="clay" title="重浮雕陶瓷" aria-label="重浮雕陶瓷皮肤" style="background:#24614b"></button>
-          <button type="button" class="palette-dot" data-set-palette="aqua" title="晨露晶透" aria-label="晨露晶透皮肤" style="background:#33b07f"></button>
-          <button type="button" class="palette-dot" data-set-palette="glass" title="深海液态玻璃" aria-label="深海液态玻璃皮肤" style="background:#38bdf8"></button>
-        </div>
-        <button type="button" class="t-pill" data-theme-toggle aria-pressed="false">🌙 黑夜</button>
-        <a class="t-pill nav-gh-desktop" href="https://github.com/hanliu660-gif/MoriTavern" target="_blank" rel="noopener">GitHub ↗</a>
+        <button class="scheme" type="button" data-theme-toggle aria-label="切换明暗主题"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.7 13.4A9 9 0 0 1 10.6 3.3a9 9 0 1 0 10.1 10.1Z"/><path d="M17.5 3v5M15 5.5h5"/></svg><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg></button>
+        <a class="git-link" href="https://github.com/hanliu660-gif/MoriTavern" aria-label="GitHub 项目" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .9a11.3 11.3 0 0 0-3.6 22c.6.1.8-.2.8-.5v-2.2c-3.2.7-3.9-1.3-3.9-1.3-.5-1.3-1.2-1.6-1.2-1.6-1-.7.1-.7.1-.7 1.1 0 1.7 1.2 1.7 1.2 1 1.8 2.8 1.3 3.4 1 .1-.7.4-1.2.7-1.5-2.5-.3-5.2-1.3-5.2-5.6 0-1.2.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2a11 11 0 0 1 5.8 0c2.2-1.5 3.2-1.2 3.2-1.2.6 1.6.2 2.8.1 3.1.7.8 1.2 1.9 1.2 3.1 0 4.3-2.7 5.3-5.2 5.6.4.4.8 1.1.8 2.2v2.9c0 .3.2.6.8.5A11.3 11.3 0 0 0 12 .9Z"/></svg><span>GitHub</span></a>
+        <button type="button" class="menu-toggle" aria-controls="site-menu" aria-expanded="false" aria-label="打开导航"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
       </div>
     </div>
   </header>
-
   <div class="docs-layout">
     <aside class="sidebar" aria-label="文档导航">
       <div class="search-box">
-        <input id="doc-search" class="search-input" type="search" placeholder="搜索文档与 API…" autocomplete="off" aria-label="搜索全部文档" />
+        <input id="doc-search" class="search-input" type="search" placeholder="搜索使用指南…" autocomplete="off" aria-label="搜索全部文档" />
         <span class="search-kbd" aria-hidden="true">/</span>
         <div id="search-results" class="search-results" role="region" aria-label="搜索结果"></div>
       </div>
-      <div class="nav-group"><div class="nav-group-title">指南</div><a class="nav-link active" href="./index.html" aria-current="page">森屿酒馆官方文档</a><a class="nav-link" href="./quickstart.html">30 秒极速上手</a><a class="nav-link" href="./prompt-inspector.html">请求透视镜与四协议直连</a><a class="nav-link" href="./channels.html">正式版与金丝雀渠道</a></div><div class="nav-group"><div class="nav-group-title">Agent 与架构</div><a class="nav-link" href="./agent-workspace.html">任务模式与 Agent 工作台</a><a class="nav-link" href="./sync-server.html">多端同步与自建 MoriSync</a><a class="nav-link" href="./architecture.html">系统架构与安全模型</a></div><div class="nav-group"><div class="nav-group-title">创作者与 API</div><a class="nav-link" href="./card-compat.html">写卡作者兼容规范</a><a class="nav-link" href="./theme-sdk.html">5 分钟制作森屿皮肤包</a><a class="nav-link" href="./widget-plugin-sdk.html">开放 API 与挂件/插件开发</a></div><div class="nav-group"><div class="nav-group-title">版本与更新</div><a class="nav-link" href="./changelog.html">版本更新日志</a></div>
+      <details id="guide-directory" open><summary>文档目录</summary><div class="nav-group"><div class="nav-group-title">开始使用</div><a class="nav-link active" href="./index.html" aria-current="page">森屿酒馆使用指南</a><a class="nav-link" href="./quickstart.html">从导卡到第一条回复</a><a class="nav-link" href="./reader.html">角色库、会话与剧情分支</a><a class="nav-link" href="./appearance.html">阅读主题与排版</a></div><div class="nav-group"><div class="nav-group-title">模型与创作</div><a class="nav-link" href="./prompt-inspector.html">模型与请求预览</a><a class="nav-link" href="./card-compat.html">互动卡、脚本与变量</a><a class="nav-link" href="./extensions.html">扩展管理与插件工作台</a></div><div class="nav-group"><div class="nav-group-title">资料与设备</div><a class="nav-link" href="./sync-server.html">备份与多端同步</a><a class="nav-link" href="./architecture.html">本机资料与服务连接</a></div><div class="nav-group"><div class="nav-group-title">版本与更新</div><a class="nav-link" href="./channels.html">下载与更新</a><a class="nav-link" href="./changelog.html">版本更新日志</a></div></details>
     </aside>
 
     <main class="article">
       <div class="article-toolbar">
-        <span class="article-sec-pill">指南</span>
+        <span class="article-sec-pill">开始使用</span>
         <div class="md-actions">
-          <button type="button" id="copy-page-md" class="md-btn">📋 复制 Markdown</button>
-          <a class="md-btn" href="./raw/index.md" target="_blank" rel="noopener">查看 .md 原文 ↗</a>
+          <button type="button" id="copy-page-md" class="md-btn">复制 Markdown</button>
+          <a class="md-btn" href="./raw/index.md" target="_blank" rel="noopener">查看原文</a>
         </div>
       </div>
 
-      <h1 id="森屿酒馆（moritavern）官方文档">森屿酒馆（MoriTavern）官方文档</h1>
-<p>欢迎来到 <strong>MoriTavern（森屿酒馆）</strong> 的官方文档与创作者指南。</p>
-<p>森屿酒馆是一款基于 <strong>Rust + Vue 3 + Tauri 2</strong> 构建的开源免费（MIT）本地 AI 角色扮演客户端与智能体工作台，正在持续扩展全平台覆盖：<strong>Windows（约 12.5 MB 便携版）</strong> 与 <strong>Android（约 15.6 MB 原生 APK，免装 Termux）</strong> 现已正式发布，<strong>Linux / macOS</strong> 云端构建就绪，<strong>iOS / 鸿蒙</strong> Beta 持续推进。</p>
-<blockquote><p><strong>小提示</strong>：每篇文档右上角都提供 <strong>「复制 Markdown」</strong> 按钮，写卡、做皮肤或开发插件时可直接复制全文喂给 AI 作为上下文；按下键盘 <code>/</code> 键可随时调出全站即时搜索。</p></blockquote>
-<h2 id="为什么选择森屿酒馆？">为什么选择森屿酒馆？<a class="heading-anchor" href="#为什么选择森屿酒馆？" aria-label="链接到此节">#</a></h2>
-<ul><li><strong>新手 30 秒起飞</strong>：开箱内置酒馆四件套（酒馆助手垫片、真 V8 EJS &amp; MVU 容错抢救、百楼结构化记忆表格、剧情小手机）与 5 套双色实体皮肤。</li><li><strong>老玩家完全透明</strong>：顶栏一键打开 <strong>「请求透视镜（Prompt Inspector）」</strong>，实时查看拼接消息树、世界书命中、Token 分布与自动脱敏 JSON；原生支持 <strong>OpenAI / Responses / Claude / Gemini</strong> 四大协议。</li><li><strong>隐私与多端可控</strong>：支持同 Wi-Fi 局域网配对、WebDAV 端到端加密，以及 1 分钟 Docker 自建零知识 <strong>MoriSync</strong> 服务端。</li><li><strong>创作者友好开放</strong>：提供冻结版本的 <strong><code>window.MoriTavern</code> v1 宿主 API</strong>、声明式皮肤包规范、沙箱前端小挂件运行时，以及<strong>免装 Git</strong> 的「扩展与皮肤工坊」（直接粘贴 GitHub / Gitee 仓库链接或拖入 <code>.zip</code> / <code>.json</code> 即可安装，Windows 与安卓 100% 通用）。</li></ul>
-<h2 id="文档导航">文档导航<a class="heading-anchor" href="#文档导航" aria-label="链接到此节">#</a></h2>
-<div class="table-wrap" tabindex="0" role="region" aria-label="文档数据表格"><table><thead><tr><th>面向人群</th><th>推荐阅读</th></tr></thead><tbody><tr><td><strong>第一次上手的玩家</strong></td><td><a href="./quickstart.html">30 秒极速上手与 ST/TT 搬家</a></td></tr><tr><td><strong>调预设 / 接公益站的玩家</strong></td><td><a href="./prompt-inspector.html">请求透视镜与四协议直连指南</a></td></tr><tr><td><strong>想了解正式版与金丝雀区别</strong></td><td><a href="./channels.html">正式版与金丝雀渠道说明</a></td></tr><tr><td><strong>用任务模式 / 画布流 / MCP 的用户</strong></td><td><a href="./agent-workspace.html">任务模式与 Agent 工作台</a></td></tr><tr><td><strong>想把电脑和手机数据安全同步</strong></td><td><a href="./sync-server.html">多端同步与自建 MoriSync 服务端</a></td></tr><tr><td><strong>关注工程分层与安全机制</strong></td><td><a href="./architecture.html">系统架构与安全模型</a></td></tr><tr><td><strong>角色卡 / 状态栏作者</strong></td><td><a href="./card-compat.html">写卡作者兼容规范（MVU / TH / ST）</a></td></tr><tr><td><strong>界面美化 / 皮肤作者</strong></td><td><a href="./theme-sdk.html">5 分钟制作森屿皮肤包（Theme SDK）</a></td></tr><tr><td><strong>挂件 / 插件 / Skill 开发者</strong></td><td><a href="./widget-plugin-sdk.html">开放 API 与挂件/插件开发</a></td></tr><tr><td><strong>查看各版本新增与修复</strong></td><td><a href="./changelog.html">版本更新日志（Changelog）</a></td></tr></tbody></table></div>
-<h2 id="官方下载与开源仓库">官方下载与开源仓库<a class="heading-anchor" href="#官方下载与开源仓库" aria-label="链接到此节">#</a></h2>
-<ul><li><strong>独立下载中心（支持正式版 / 金丝雀切换）</strong>：<a href="../downloads.html">打开下载中心</a></li><li><strong>国内高速直链发布页（Huyasi OTA）</strong>：<a href="https://ota.huyasi.top/mori/" target="_blank" rel="noopener">https://ota.huyasi.top/mori/</a></li><li><strong>GitHub 开源仓库（MIT）</strong>：<a href="https://github.com/hanliu660-gif/MoriTavern" target="_blank" rel="noopener">https://github.com/hanliu660-gif/MoriTavern</a></li><li><strong>GitHub Releases</strong>：<a href="https://github.com/hanliu660-gif/MoriTavern/releases/latest" target="_blank" rel="noopener">https://github.com/hanliu660-gif/MoriTavern/releases/latest</a></li></ul>
+      <h1 id="森屿酒馆使用指南">森屿酒馆使用指南</h1>
+<p>森屿酒馆（MoriTavern）把角色、会话和剧情资料放在同一个阅读器里。你可以从一张角色卡开始，也可以接着已有存档往下写。</p>
+<blockquote><p>本指南按当前开发源码编写。已安装版本的菜单可能不同，具体功能请对照<a href="./changelog.html">版本记录</a>。<a href="../downloads.html">下载中心</a>只列已发布的安装包。</p></blockquote>
+<h2 id="想先做什么？">想先做什么？<a class="heading-anchor" href="#想先做什么？" aria-label="链接到此节">#</a></h2>
+<div class="table-wrap" tabindex="0" role="region" aria-label="文档数据表格"><table><thead><tr><th>我想做的事</th><th>可以从这里开始</th></tr></thead><tbody><tr><td>第一次使用，导入一张角色卡</td><td><a href="./quickstart.html">从导卡到第一条回复</a></td></tr><tr><td>继续上次的故事，尝试另一个选择</td><td><a href="./reader.html">角色库、会话与剧情分支</a></td></tr><tr><td>调字号、夜间阅读或恢复快捷栏</td><td><a href="./appearance.html">阅读主题与排版</a></td></tr><tr><td>让预设只对某张卡生效，检查模型上下文</td><td><a href="./prompt-inspector.html">模型与请求预览</a></td></tr><tr><td>看卡片里的状态栏和按钮</td><td><a href="./card-compat.html">互动卡、脚本与变量</a></td></tr><tr><td>找插件入口，分清插件和卡内脚本</td><td><a href="./extensions.html">扩展管理</a></td></tr><tr><td>备份旧资料，换设备接着玩</td><td><a href="./sync-server.html">备份与多端同步</a></td></tr><tr><td>了解文件位置和数据去向</td><td><a href="./architecture.html">本机资料与服务连接</a></td></tr><tr><td>选择安装包，查看本机版本</td><td><a href="./channels.html">下载与更新</a></td></tr></tbody></table></div>
+<h2 id="找不到某个入口">找不到某个入口<a class="heading-anchor" href="#找不到某个入口" aria-label="链接到此节">#</a></h2>
+<p>在阅读器打开「酒馆工具箱」，点「搜索功能」，输入「面具」「记忆」或「备份」。也可以从侧栏打开「设置」。手机上先点左上角「角色库和会话」展开侧栏。</p>
+<p>文档页可用搜索框查关键词。想离线保存说明，点文章上方的「复制 Markdown」。</p>
+<h2 id="许可">许可<a class="heading-anchor" href="#许可" aria-label="链接到此节">#</a></h2>
+<p>森屿自有部分采用 <a href="./license.txt">MIT + NO CLAUDE（MITNC-1.0）</a>。源码公开，应用免费使用。该许可对 Anthropic 等特定主体设有限制。上游 Kedai 保留 MIT 许可，第三方材料沿用各自许可，已按 MIT 发布的副本继续适用 MIT。</p>
+<h2 id="官方下载与源码">官方下载与源码<a class="heading-anchor" href="#官方下载与源码" aria-label="链接到此节">#</a></h2>
+<ul><li><strong>已发布版本</strong>：<a href="../downloads.html">打开下载中心</a></li><li><strong>下载页（Huyasi OTA）</strong>：<a href="https://ota.huyasi.top/mori/" target="_blank" rel="noopener">https://ota.huyasi.top/mori/</a></li><li><strong>GitHub 源码仓库</strong>：<a href="https://github.com/hanliu660-gif/MoriTavern" target="_blank" rel="noopener">https://github.com/hanliu660-gif/MoriTavern</a></li><li><strong>GitHub Releases</strong>：<a href="https://github.com/hanliu660-gif/MoriTavern/releases/latest" target="_blank" rel="noopener">https://github.com/hanliu660-gif/MoriTavern/releases/latest</a></li></ul>
 
       <div class="doc-meta-bar">
-        <span>最后更新于 2026-12-08 · MIT 开源文档</span>
-        <a href="https://github.com/hanliu660-gif/MoriTavern/blob/main/docs-site/content/index.md" target="_blank" rel="noopener">在 GitHub 上编辑此页 ↗</a>
+        <span>最后更新于 2026-12-13 · <a href="license.txt">许可与上游声明（MITNC-1.0）</a></span>
+        <a href="https://github.com/hanliu660-gif/MoriTavern/issues" target="_blank" rel="noopener">反馈文档问题</a>
       </div>
-      <nav class="pager" aria-label="文档翻页"><span></span><a class="pager-card next" href="./quickstart.html"><small>下一篇 →</small><strong>30 秒极速上手</strong></a></nav>
+      <nav class="pager" aria-label="文档翻页"><span></span><a class="pager-card next" href="./quickstart.html"><small>下一篇</small><strong>从导卡到第一条回复</strong></a></nav>
     </main>
 
     <aside class="toc" aria-label="本页目录">
       <div class="toc-title">本页目录</div>
-      <a class="toc-link lvl-2" href="#为什么选择森屿酒馆？" data-toc-target="为什么选择森屿酒馆？">为什么选择森屿酒馆？</a><a class="toc-link lvl-2" href="#文档导航" data-toc-target="文档导航">文档导航</a><a class="toc-link lvl-2" href="#官方下载与开源仓库" data-toc-target="官方下载与开源仓库">官方下载与开源仓库</a>
+      <a class="toc-link lvl-2" href="#想先做什么？" data-toc-target="想先做什么？">想先做什么？</a><a class="toc-link lvl-2" href="#找不到某个入口" data-toc-target="找不到某个入口">找不到某个入口</a><a class="toc-link lvl-2" href="#许可" data-toc-target="许可">许可</a><a class="toc-link lvl-2" href="#官方下载与源码" data-toc-target="官方下载与源码">官方下载与源码</a>
     </aside>
   </div>
 
-  <script type="text/plain" id="raw-md"># 森屿酒馆（MoriTavern）官方文档
+  <footer class="site-footer"><div><a href="../index.html" class="site-brand"><svg viewBox="0 0 44 44" width="39" height="39" fill="none" aria-hidden="true">
+  <path d="M22 4C12 13 8 19 5 27l13-3L22 4Zm2 5-2 15 13 4L24 9Z" fill="currentColor"/>
+  <path d="M3 31c14-9 24 7 38-2C32 46 16 28 3 35zM32 2l1.4 4.6L38 8l-4.6 1.4L32 14l-1.4-4.6L26 8l4.6-1.4L32 2Z" fill="var(--gilt)"/>
+</svg><span>森屿酒馆</span></a>
+    <nav aria-label="页脚"><a href="../docs/quickstart.html">快速开始</a><a href="../platforms.html">所有平台</a><a href="https://github.com/hanliu660-gif/MoriTavern/issues">问题反馈</a><a href="../docs/license.txt">许可协议</a></nav>
+    <p>© 千飞夏 · MoriTavern 基于 <a href="https://github.com/Sata1949/kedai">Kedai</a> 开发，森屿原创部分采用 MITNC-1.0 许可。</p>
+  </div></footer>
+  <script type="text/plain" id="raw-md"># 森屿酒馆使用指南
 
-欢迎来到 **MoriTavern（森屿酒馆）** 的官方文档与创作者指南。
+森屿酒馆（MoriTavern）把角色、会话和剧情资料放在同一个阅读器里。你可以从一张角色卡开始，也可以接着已有存档往下写。
 
-森屿酒馆是一款基于 **Rust + Vue 3 + Tauri 2** 构建的开源免费（MIT）本地 AI 角色扮演客户端与智能体工作台，正在持续扩展全平台覆盖：**Windows（约 12.5 MB 便携版）** 与 **Android（约 15.6 MB 原生 APK，免装 Termux）** 现已正式发布，**Linux / macOS** 云端构建就绪，**iOS / 鸿蒙** Beta 持续推进。
+> 本指南按当前开发源码编写。已安装版本的菜单可能不同，具体功能请对照[版本记录](./changelog.md)。[下载中心](../../downloads.html)只列已发布的安装包。
 
-> **小提示**：每篇文档右上角都提供 **「复制 Markdown」** 按钮，写卡、做皮肤或开发插件时可直接复制全文喂给 AI 作为上下文；按下键盘 `/` 键可随时调出全站即时搜索。
+## 想先做什么？
 
-## 为什么选择森屿酒馆？
-
-- **新手 30 秒起飞**：开箱内置酒馆四件套（酒馆助手垫片、真 V8 EJS & MVU 容错抢救、百楼结构化记忆表格、剧情小手机）与 5 套双色实体皮肤。
-- **老玩家完全透明**：顶栏一键打开 **「请求透视镜（Prompt Inspector）」**，实时查看拼接消息树、世界书命中、Token 分布与自动脱敏 JSON；原生支持 **OpenAI / Responses / Claude / Gemini** 四大协议。
-- **隐私与多端可控**：支持同 Wi-Fi 局域网配对、WebDAV 端到端加密，以及 1 分钟 Docker 自建零知识 **MoriSync** 服务端。
-- **创作者友好开放**：提供冻结版本的 **`window.MoriTavern` v1 宿主 API**、声明式皮肤包规范、沙箱前端小挂件运行时，以及**免装 Git** 的「扩展与皮肤工坊」（直接粘贴 GitHub / Gitee 仓库链接或拖入 `.zip` / `.json` 即可安装，Windows 与安卓 100% 通用）。
-
-## 文档导航
-
-| 面向人群 | 推荐阅读 |
+| 我想做的事 | 可以从这里开始 |
 | --- | --- |
-| **第一次上手的玩家** | [30 秒极速上手与 ST/TT 搬家](./quickstart.html) |
-| **调预设 / 接公益站的玩家** | [请求透视镜与四协议直连指南](./prompt-inspector.html) |
-| **想了解正式版与金丝雀区别** | [正式版与金丝雀渠道说明](./channels.html) |
-| **用任务模式 / 画布流 / MCP 的用户** | [任务模式与 Agent 工作台](./agent-workspace.html) |
-| **想把电脑和手机数据安全同步** | [多端同步与自建 MoriSync 服务端](./sync-server.html) |
-| **关注工程分层与安全机制** | [系统架构与安全模型](./architecture.html) |
-| **角色卡 / 状态栏作者** | [写卡作者兼容规范（MVU / TH / ST）](./card-compat.html) |
-| **界面美化 / 皮肤作者** | [5 分钟制作森屿皮肤包（Theme SDK）](./theme-sdk.html) |
-| **挂件 / 插件 / Skill 开发者** | [开放 API 与挂件/插件开发](./widget-plugin-sdk.html) |
-| **查看各版本新增与修复** | [版本更新日志（Changelog）](./changelog.html) |
+| 第一次使用，导入一张角色卡 | [从导卡到第一条回复](./quickstart.md) |
+| 继续上次的故事，尝试另一个选择 | [角色库、会话与剧情分支](./reader.md) |
+| 调字号、夜间阅读或恢复快捷栏 | [阅读主题与排版](./appearance.md) |
+| 让预设只对某张卡生效，检查模型上下文 | [模型与请求预览](./prompt-inspector.md) |
+| 看卡片里的状态栏和按钮 | [互动卡、脚本与变量](./card-compat.md) |
+| 找插件入口，分清插件和卡内脚本 | [扩展管理](./extensions.md) |
+| 备份旧资料，换设备接着玩 | [备份与多端同步](./sync-server.md) |
+| 了解文件位置和数据去向 | [本机资料与服务连接](./architecture.md) |
+| 选择安装包，查看本机版本 | [下载与更新](./channels.md) |
 
-## 官方下载与开源仓库
+## 找不到某个入口
 
-- **独立下载中心（支持正式版 / 金丝雀切换）**：[打开下载中心](../downloads.html)
-- **国内高速直链发布页（Huyasi OTA）**：[https://ota.huyasi.top/mori/](https://ota.huyasi.top/mori/)
-- **GitHub 开源仓库（MIT）**：[https://github.com/hanliu660-gif/MoriTavern](https://github.com/hanliu660-gif/MoriTavern)
+在阅读器打开「酒馆工具箱」，点「搜索功能」，输入「面具」「记忆」或「备份」。也可以从侧栏打开「设置」。手机上先点左上角「角色库和会话」展开侧栏。
+
+文档页可用搜索框查关键词。想离线保存说明，点文章上方的「复制 Markdown」。
+
+## 许可
+
+森屿自有部分采用 [MIT + NO CLAUDE（MITNC-1.0）](../license.txt)。源码公开，应用免费使用。该许可对 Anthropic 等特定主体设有限制。上游 Kedai 保留 MIT 许可，第三方材料沿用各自许可，已按 MIT 发布的副本继续适用 MIT。
+
+## 官方下载与源码
+
+- **已发布版本**：[打开下载中心](../../downloads.html)
+- **下载页（Huyasi OTA）**：[https://ota.huyasi.top/mori/](https://ota.huyasi.top/mori/)
+- **GitHub 源码仓库**：[https://github.com/hanliu660-gif/MoriTavern](https://github.com/hanliu660-gif/MoriTavern)
 - **GitHub Releases**：[https://github.com/hanliu660-gif/MoriTavern/releases/latest](https://github.com/hanliu660-gif/MoriTavern/releases/latest)
 </script>
   <script src="../assets/site-pages.js"></script>

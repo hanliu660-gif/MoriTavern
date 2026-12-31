@@ -11,8 +11,8 @@ fn fixture(dir: &TempDataDir) -> (Arc<AppState>, Router) {
     config.data_dir = dir.join("source");
     config.images_dir = config.data_dir.join("images");
     config.imports_dir = config.data_dir.join("imports");
-    config.task_scratch_dir = dir.join("scratch");
     config.data_root = None;
+    config.data_location_managed = true;
     config.auth_required = false;
     let mut state = AppState::new(config.clone()).unwrap();
     let activity = state.db.data_activity.clone();
@@ -34,6 +34,25 @@ fn request(path: &str, body: serde_json::Value) -> axum::http::Request<Body> {
         .header("content-type", "application/json")
         .body(Body::from(body.to_string()))
         .unwrap()
+}
+
+#[tokio::test]
+async fn api_refuses_custom_paths_even_when_a_drive_is_provided() {
+    let dir = TempDataDir::new("drive-only");
+    let (_state, router) = fixture(&dir);
+    for body in [
+        serde_json::json!({"root":dir.join("Kedai-Data")}),
+        serde_json::json!({"drive": "D", "root":dir.join("Kedai-Data")}),
+    ] {
+        let result = router
+            .clone()
+            .oneshot(request("/api/data-location", body))
+            .await
+            .unwrap();
+        assert!(result.status().is_client_error());
+        assert!(!dir.join("Kedai-Data").exists());
+        assert!(!dir.join("data-location.json").exists());
+    }
 }
 
 #[tokio::test]
@@ -62,7 +81,7 @@ async fn migration_rejects_inflight_settings_write() {
     let response = router
         .oneshot(request(
             "/api/data-location",
-            serde_json::json!({"root":dir.join("Kedai-Data")}),
+            serde_json::json!({"drive":"D"}),
         ))
         .await
         .unwrap();
@@ -90,7 +109,7 @@ async fn migration_freezes_old_instance_until_restart() {
         .clone()
         .oneshot(request(
             "/api/data-location",
-            serde_json::json!({"root":dir.join("Kedai-Data")}),
+            serde_json::json!({"drive":"D"}),
         ))
         .await
         .unwrap();
@@ -136,7 +155,7 @@ async fn migration_pointer_failure_reopens_source_without_migrated_marker() {
         .clone()
         .oneshot(request(
             "/api/data-location",
-            serde_json::json!({"root":dir.join("Kedai-Data")}),
+            serde_json::json!({"drive":"D"}),
         ))
         .await
         .unwrap();

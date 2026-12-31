@@ -5,6 +5,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { runInNewContext } from 'node:vm';
 
 /** jsdom 环境下 import.meta.url 是 http 基址,读文件只能走 cwd(web 包根 / 仓库根两种跑法都认)。 */
 function readRepoFile(rel: string): string {
@@ -143,5 +144,87 @@ describe('theme-boot.js 与 theme.ts 不许漂移', () => {
     const mainAt = indexHtml.indexOf('/src/main.ts');
     expect(bootAt).toBeGreaterThan(-1);
     expect(mainAt).toBeGreaterThan(bootAt);
+  });
+});
+
+describe('下次冷启动沿用阅读配色和明暗偏好', () => {
+  // 重建文档，保留故意滞后的网页缓存，分别观察首帧、模块初始化以及向原生的回写。
+  function boot(getLaunchTheme: () => string) {
+    const doc = document.implementation.createHTMLDocument('');
+    runInNewContext(bootJs, {
+      window: { localStorage, matchMedia:window.matchMedia, KedaiSystemBars:{getLaunchTheme} },
+      document:doc,
+    });
+    return doc.documentElement.dataset;
+  }
+
+  it('启动、单独更换配色及切换明暗都同步，跟随系统不会固化成当前明暗', async () => {
+    mockSystemDark(true);
+    const setLaunchTheme = vi.fn();
+    vi.stubGlobal('KedaiSystemBars', { setLaunchTheme });
+    try {
+      const theme = await loadTheme();
+      await theme.applyTheme();
+      expect(setLaunchTheme).toHaveBeenLastCalledWith('dusk', 'system');
+      for (const palette of ['lagoon', 'lodge', 'celadon-matte', 'dusk']) {
+        theme.setPalette(palette);
+        expect(setLaunchTheme).toHaveBeenLastCalledWith(palette, 'system');
+        for (const mode of ['light', 'dark', 'system'] as const) {
+          theme.setThemeMode(mode);
+          expect(setLaunchTheme).toHaveBeenLastCalledWith(palette, mode);
+        }
+      }
+      expect(theme.isDark.value).toBe(true);
+
+      // 上一轮连续选档注册过异步样式任务，先等本轮任务结束再模拟重开。
+      await theme.applyTheme();
+      for (const [id,mode] of [['lodge','light'],['lagoon','dark'],['celadon-matte','system'],['dusk','system']] as const) {
+        const oldId = id === 'dusk' ? 'lodge' : 'dusk';
+        localStorage.setItem(theme.PALETTE_STORAGE_KEY,oldId);
+        localStorage.setItem(theme.THEME_STORAGE_KEY,mode === 'light' ? 'dark' : 'light');
+        const getLaunchTheme = () => id + '|' + mode;
+        const first = boot(getLaunchTheme);
+        expect(first.palette).toBe(id);
+        expect(first.theme).toBe(mode === 'light' ? undefined : 'dark');
+        setLaunchTheme.mockClear();
+        vi.stubGlobal('KedaiSystemBars', {getLaunchTheme,setLaunchTheme});
+        const fresh = await loadTheme();
+        const uninstall = fresh.installTheme();
+        await fresh.applyTheme();
+        expect([fresh.paletteId.value,fresh.themeMode.value]).toEqual([id,mode]);
+        expect(document.documentElement.dataset.palette).toBe(id);
+        expect(localStorage.getItem(theme.PALETTE_STORAGE_KEY)).toBe(id);
+        expect(localStorage.getItem(theme.THEME_STORAGE_KEY)).toBe(mode);
+        expect(setLaunchTheme.mock.calls).toEqual(setLaunchTheme.mock.calls.map(() => [id,mode]));
+        uninstall();
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('旧安卓壳或系统拒绝记忆开屏主题时，仍然可以切换网页配色', async () => {
+    mockSystemDark(false);
+    const theme = await loadTheme();
+    try {
+      vi.stubGlobal('KedaiSystemBars', {});
+      theme.setPalette('lodge');
+      vi.stubGlobal('KedaiSystemBars', { setLaunchTheme: () => { throw new Error('不可用'); } });
+      theme.setPalette('lagoon');
+      theme.setThemeMode('dark');
+      expect(document.documentElement.dataset.palette).toBe('lagoon');
+      expect(htmlTheme()).toBe('dark');
+
+      for (const getLaunchTheme of [() => '', () => 'bogus|light', () => 'lodge|bad',
+        () => 'lodge|light|extra', () => { throw new Error('不可用'); }]) {
+        vi.stubGlobal('KedaiSystemBars',{getLaunchTheme});
+        const first = boot(getLaunchTheme);
+        expect([first.palette,first.theme]).toEqual(['lagoon','dark']);
+        const fresh = await loadTheme();
+        expect([fresh.paletteId.value,fresh.themeMode.value]).toEqual(['lagoon','dark']);
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

@@ -10,6 +10,23 @@ import {
 } from './updateChecker';
 
 describe('updateChecker', () => {
+  it('安卓包名中的独立构建号不当成第四段版本号，仍可接收同基线补丁', async () => {
+    const filename = 'MoriTavern-0.5.4-5004-arm64-v8a-rescue.apk';
+    expect(parseVersionTuple(filename)).toEqual([0, 5, 4, 0]);
+    expect(formatVersionLabel(filename)).toBe('0.5.4');
+    expect(parseVersionTuple('MoriTavern-0.5.4.2-5006-arm64-v8a.apk')).toEqual([0, 5, 4, 2]);
+    expect(parseVersionTuple('MoriTavern-0.5.4-st.3-5006-arm64.apk')).toEqual([0, 5, 4, 3]);
+    const check = (version: string, patch: boolean) =>
+      checkForAppUpdate(version, { isAndroid: true, fetchImpl: async (url) => Response.json({
+        files: String(url).includes('WebPatch')
+          ? (patch ? [{ name: 'MoriTavern-0.5.4.1-webpatch.zip' }] : [])
+          : [{ name: filename }],
+      }) });
+    expect(await check('0.5.4', false)).toMatchObject({ status: 'up-to-date' });
+    expect(await check('0.5.3', false)).toMatchObject({ status: 'update-available', updateKind: 'full' });
+    expect(await check('0.5.4', true)).toMatchObject({ status: 'update-available', updateKind: 'web-patch' });
+  });
+
   it('parses and compares MoriTavern version tuples across +st.N and -st.N', () => {
     const v1 = parseVersionTuple('0.4.5+st.1');
     const v1File = parseVersionTuple('MoriTavern-v0.4.5-st.1-win64-portable.zip');
@@ -209,5 +226,28 @@ describe('updateChecker', () => {
     });
     expect(fallback.source).toBe('ota');
     expect(fallback.items[0].tag).toBe('热补丁 0.4.11.17');
+  });
+});
+
+describe('跨平台整包隔离', () => {
+  it('Linux 不请求 Windows 渠道，混合清单只选 Linux 整包', async () => {
+    vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (X11; Linux x86_64)' });
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => Response.json({ files:
+      String(input).includes('WebPatch') ? [] : [
+        { name: 'MoriTavern-v1.0.3-win64.zip' }, { name: 'MoriTavern-v1.0.2-linux.AppImage' },
+      ],
+    }));
+    try {
+      const result = await checkForAppUpdate('1.0.1', { fetchImpl });
+      expect(fetchImpl.mock.calls.some(([url]) => String(url).includes('Windows'))).toBe(false);
+      expect(result).toMatchObject({ status: 'update-available', file: { name: 'MoriTavern-v1.0.2-linux.AppImage' } });
+    } finally { vi.unstubAllGlobals(); }
+  });
+  it('无匹配整包时不跨平台回退，仍检查同一基础版本的界面补丁', async () => {
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => Response.json({
+      files: [{ name: String(input).includes('WebPatch') ? 'MoriTavern-v0.4.7.3-webpatch.zip' : 'MoriTavern-v0.4.9-win64.zip' }],
+    }));
+    const result = await checkForAppUpdate('0.4.7', { isAndroid: true, fetchImpl });
+    expect(result).toMatchObject({ status: 'update-available', updateKind: 'web-patch' });
   });
 });

@@ -78,12 +78,34 @@ fn needs_preupgrade_backup(conn: &Connection, db_version: i32) -> bool {
 
 impl Db {
     pub fn open(db_path: &Path, data_dir: &Path) -> Result<Self, String> {
+        Self::open_for_library(db_path, data_dir, false)
+    }
+
+    pub fn open_for_library(
+        db_path: &Path,
+        data_dir: &Path,
+        existing_only: bool,
+    ) -> Result<Self, String> {
         // 向量扩展必须最先注册:之后所有连接(写连接 + 池中只读连接)才能用 vec0
         register_sqlite_vec();
-        if let Err(e) = std::fs::create_dir_all(data_dir) {
-            return Err(format!("创建数据目录失败: {e}"));
-        }
-        let conn = Connection::open(db_path).map_err(|e| format!("打开数据库失败: {e}"))?;
+        let conn = if existing_only {
+            // 即使存储在检查后被移除，也不能创建空库或初始化无关的 SQLite 文件。
+            let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE
+                | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW;
+            let db = Connection::open_with_flags(db_path, flags)
+                .map_err(|_| "无法读写原资料库，请检查存储和文件访问权限。")?;
+            let valid: bool = db.query_row(
+                "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='characters')",
+                [], |row| row.get(0),
+            ).map_err(|_| "无法识别原资料库，已保留原文件。")?;
+            if !valid || db.is_readonly(rusqlite::MAIN_DB).unwrap_or(true) {
+                return Err("原资料库不可用，未新建或切换资料库。".into());
+            }
+            db
+        } else {
+            std::fs::create_dir_all(data_dir).map_err(|e| format!("创建数据目录失败: {e}"))?;
+            Connection::open(db_path).map_err(|e| format!("打开数据库失败: {e}"))?
+        };
         conn.pragma_update(None, "journal_mode", "WAL")
             .map_err(|e| format!("设置 WAL 失败: {e}"))?;
         conn.pragma_update(None, "foreign_keys", "ON")
@@ -96,8 +118,8 @@ impl Db {
         // ① synchronous:WAL 下默认仍是 FULL,即每次 commit 都 fsync。但 WAL 的
         //    FULL 与 DELETE 模式的 FULL 语义不同——WAL 里数据页在 commit 时已写入
         //    WAL 文件,**断电最坏只丢最近若干次已提交事务,数据库不会损坏**(完整性
-        //    由 WAL 校验与恢复保证)。本应用写点极密(每条消息、任务每步状态、
-        //    每次 usage 落库),FULL 的额外 fsync 直接压在生成与任务循环关键路径上,
+        //    由 WAL 校验与恢复保证)。本应用写点极密(每条消息、
+        //    每次 usage 落库),FULL 的额外 fsync 直接压在生成流程关键路径上,
         //    换来的只是「最后一条消息不丢」这一档收益,不值。
         //    **取舍显式记录**:掉电可能丢最近若干次提交(最坏丢最后一条消息/状态),
         //    但不损坏库;本机单用户应用接受此权衡。若需最强持久性,改回 FULL 即可
@@ -153,74 +175,10 @@ impl Db {
                 // 幂等 schema 升级(2026-08 缓存感知管线):旧库 llm_requests 补 usage 缓存列
                 crate::migration::ensure_llm_requests_usage_columns(&conn)
                     .map_err(|e| format!("升级 llm_requests 缓存列失败: {e}"))?;
-                // 幂等 schema 升级(落地项 3 技能渐进披露):旧库 skills 补 allowed_tools 等列
-                crate::migration::ensure_skills_progressive_columns(&conn)
-                    .map_err(|e| format!("升级 skills 渐进披露列失败: {e}"))?;
-                // 幂等 schema 升级(批次 4 六模式):旧库 tasks 补 task_mode 列
-                crate::migration::ensure_tasks_task_mode_column(&conn)
-                    .map_err(|e| format!("升级 tasks task_mode 列失败: {e}"))?;
-                // 幂等 schema 升级(执行者库):旧库 tasks 补 executor_id 列(可空,零回填)
-                crate::migration::ensure_tasks_executor_id_column(&conn)
-                    .map_err(|e| format!("升级 tasks executor_id 列失败: {e}"))?;
-                // 幂等 schema 升级(二维批次 5a):旧库 tasks 补 flow_id/flow_snapshot 列
-                //(均可空无 DEFAULT,零回填——未绑定任务到执行开始时才捕获快照)
-                crate::migration::ensure_tasks_flow_columns(&conn)
-                    .map_err(|e| format!("升级 tasks flow 列失败: {e}"))?;
-                // 幂等 schema 升级(编码通道批次):旧库 tasks 补 workspace 列
-                //(可空无 DEFAULT,零回填——NULL = 未绑定工作区)
-                crate::migration::ensure_tasks_workspace_column(&conn)
-                    .map_err(|e| format!("升级 tasks workspace 列失败: {e}"))?;
-                // 幂等 schema 升级(SKY-9-L1):旧库 tasks 补 runtime_issues 列
-                //(NOT NULL DEFAULT '[]',旧行零回填)
-                crate::migration::ensure_tasks_runtime_issues_column(&conn)
-                    .map_err(|e| format!("升级 tasks runtime_issues 列失败: {e}"))?;
-                // 幂等 schema 升级(2026-11-06 三档授权):旧库 tasks 补 tool_authorization 列
-                //(可空无 DEFAULT,零回填——NULL = 旧行为)
-                crate::migration::ensure_tasks_tool_authorization_column(&conn)
-                    .map_err(|e| format!("升级 tasks tool_authorization 列失败: {e}"))?;
-                // 幂等 schema 升级(可观测性问题①):旧库 task_llm_calls 补 finish_reason 列
-                crate::migration::ensure_task_llm_calls_finish_reason_column(&conn)
-                    .map_err(|e| format!("升级 task_llm_calls finish_reason 列失败: {e}"))?;
-                // 幂等 schema 升级(批次 4 子任务终态语义):两张子任务表补 finished_at 列
-                crate::migration::ensure_agent_subtasks_finished_at_column(&conn)
-                    .map_err(|e| format!("升级 agent_subtasks finished_at 列失败: {e}"))?;
-                crate::migration::ensure_task_subtasks_finished_at_column(&conn)
-                    .map_err(|e| format!("升级 task_subtasks finished_at 列失败: {e}"))?;
-                // 幂等 schema 升级(批次 R2 多轮用户输入):旧库补建 task_messages 表
-                crate::migration::ensure_task_messages_table(&conn)
-                    .map_err(|e| format!("升级 task_messages 表失败: {e}"))?;
                 // 幂等 schema 升级(升级工作流 B2):旧库 memory_entries 补 pinned 列
                 crate::migration::ensure_memory_entries_pinned_column(&conn)
                     .map_err(|e| format!("升级 memory_entries pinned 列失败: {e}"))?;
-                // 幂等 schema 升级(阶段 B/C):旧库补建 exec_audit 审计表
-                crate::migration::ensure_exec_audit_table(&conn)
-                    .map_err(|e| format!("升级 exec_audit 表失败: {e}"))?;
-                // 幂等 schema 升级(D1 审计增强):旧库 exec_audit 补 risk_flag 标记列
-                crate::migration::ensure_exec_audit_risk_flag_column(&conn)
-                    .map_err(|e| format!("升级 exec_audit risk_flag 列失败: {e}"))?;
-                // 幂等 schema 升级(批次 4 PRODCAP-4):旧库补建 task_file_changes 变更台账表
-                crate::migration::ensure_task_file_changes_table(&conn)
-                    .map_err(|e| format!("升级 task_file_changes 表失败: {e}"))?;
-                // 幂等 schema 升级(批次 4b):旧库补建 task_scan_marks 扫描标记表
-                crate::migration::ensure_task_scan_marks_table(&conn)
-                    .map_err(|e| format!("升级 task_scan_marks 表失败: {e}"))?;
-                // 幂等 schema 升级(PRODCAP-1):旧库补建 task_events 事件表(补拉与回放的地基)
-                crate::migration::ensure_task_events_table(&conn)
-                    .map_err(|e| format!("升级 task_events 表失败: {e}"))?;
-                // 幂等 schema 升级(TMSHOW-1):旧库补建 task_trace 轨迹表
-                // (任务模式中间过程:思考正文 / 工具入出参 / 节点产出)
-                crate::migration::ensure_task_trace_table(&conn)
-                    .map_err(|e| format!("升级 task_trace 表失败: {e}"))?;
-                // 幂等 schema 升级(ATTACH-1):旧库补建 task_attachments 附件元数据表
-                crate::migration::ensure_task_attachments_table(&conn)
-                    .map_err(|e| format!("升级 task_attachments 表失败: {e}"))?;
-                // 先建归档表再启动工具循环；旧库与新库共用同一回读能力。
-                crate::migration::ensure_task_context_packs_table(&conn)
-                    .map_err(|e| format!("升级 task_context_packs 表失败: {e}"))?;
-                // 幂等 schema 升级(CU-1):旧库补建 cu_audit 电脑操作审计表
-                crate::migration::ensure_cu_audit_table(&conn)
-                    .map_err(|e| format!("升级 cu_audit 表失败: {e}"))?;
-                // 幂等 schema 升级(批次 3 性能):旧库补建 sessions/tasks 列表查询索引
+                // 旧库仅补会话列表所需索引。退役表和历史数据原样保留。
                 crate::migration::ensure_perf_indexes(&conn)
                     .map_err(|e| format!("升级性能索引失败: {e}"))?;
                 // 幂等 schema 升级(2026-09-17 P-11):characters 补 derived_json 派生列,
@@ -392,8 +350,8 @@ mod tests {
 
     /// 写连接调优参数:此前只设 WAL/外键/busy_timeout,其余走 SQLite 默认值,
     /// 其中 synchronous=FULL 对 WAL 库属过度保守——WAL 已保证「断电不损坏库」,
-    /// FULL 只是让每次 commit 多一次 fsync,而本应用写点极密(每条消息/任务状态/usage),
-    /// 这笔开销直接压在生成与任务循环的关键路径上。
+    /// FULL 只是让每次 commit 多一次 fsync,而本应用写点极密(每条消息/usage),
+    /// 这笔开销直接压在生成流程的关键路径上。
     /// (2026-09-16 性能批次 P-1)
     #[test]
     fn writer_pragmas_configured_for_write_throughput() {

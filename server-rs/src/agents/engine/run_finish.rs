@@ -83,7 +83,7 @@ impl AgentEngine {
         continue_assistant_id: Option<i64>,
         content: &str,
         thinking: &str,
-        custom_vars_snapshot: Option<&Value>,
+        tool_vars_snapshot: Option<&Value>,
         total_usage: &TokenUsage,
     ) -> bool {
         let cleaned = strip_protocol_tags_lossy(content);
@@ -105,7 +105,7 @@ impl AgentEngine {
         if !thinking.is_empty() {
             extra["thinking"] = json!(thinking);
         }
-        if let Some(tree) = custom_vars_snapshot {
+        if let Some(tree) = tool_vars_snapshot {
             extra["mvu"] = json!({ "stat_data": tree });
         }
         let res = if let Some(continue_id) = continue_assistant_id {

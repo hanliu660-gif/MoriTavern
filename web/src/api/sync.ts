@@ -20,6 +20,8 @@ export const DEFAULT_SYNC_SCOPE: SyncScope = {
 };
 
 export interface SyncConfigView {
+  /** 旧后端没有修订号，仅允许普通合并。 */
+  revision?: string;
   webdav_url: string;
   webdav_username: string;
   has_password: boolean;
@@ -83,6 +85,8 @@ export interface CloudMediaClearResult {
 
 export interface LanHostStatus {
   active: boolean;
+  receiving?: boolean;
+  receive_revision?: number;
   lan_url: string;
   lan_urls?: string[];
   pair_code: string;
@@ -101,6 +105,12 @@ export interface DiscoveredLanPeer {
 export type SyncMode = 'merge' | 'mirror';
 
 export interface SyncReport {
+  script_authorization_reset_ids?: string[];
+  skipped_sessions?: number;
+  conflicts?: number;
+  remote_copies?: number;
+  configs_applied?: boolean;
+  forks?: number;
   direction: string;
   mode?: SyncMode | string;
   characters_merged: number;
@@ -122,6 +132,7 @@ export interface SyncReport {
 }
 
 export interface UpdateSyncConfigPayload {
+  expected_revision?: string;
   webdav_url?: string;
   webdav_username?: string;
   webdav_password?: string;
@@ -138,14 +149,63 @@ export interface UpdateSyncConfigPayload {
 
 export type SyncDirection = 'both' | 'push' | 'pull';
 
-export async function getSyncConfig(): Promise<{ config: SyncConfigView; lan: LanHostStatus }> {
-  const res = await request<{ ok: boolean; config: SyncConfigView; lan: LanHostStatus }>('/sync/config');
+export interface SyncConfirmation {
+  revision: string;
+  scope: SyncScope;
+}
+
+export interface SyncInventoryItem {
+  name: string;
+  scope: string;
+  archive: string;
+  note: string;
+}
+
+const scopeFields = Object.keys(DEFAULT_SYNC_SCOPE) as Array<keyof SyncScope>;
+
+function incompleteConfig(): Error {
+  return Object.assign(new Error('同步设置回执不完整，请重新读取并核对同步范围。'), { requiresSyncReload: true });
+}
+
+function checkedSyncConfig(
+  reply: { ok: boolean; config: SyncConfigView },
+  submitted?: UpdateSyncConfigPayload,
+): SyncConfigView {
+  const cfg = reply?.config;
+  if (reply?.ok !== true || !cfg) throw new Error('服务未确认同步设置，请重新读取。');
+  // 仅范围的保存回执可以不含连接字段。读取和写入目标时，缺字段与明确留空的含义不同。
+  const full = !submitted || submitted.webdav_url !== undefined || submitted.webdav_username !== undefined
+    || submitted.device_name !== undefined || submitted.webdav_e2ee_enabled !== undefined;
+  if (full) {
+    if (typeof cfg.webdav_url !== 'string' || typeof cfg.webdav_username !== 'string' ||
+        typeof cfg.device_name !== 'string' || typeof cfg.sync_media !== 'boolean') throw incompleteConfig();
+    if (cfg.cloud_logged_in && (typeof cfg.cloud_url !== 'string' || !cfg.cloud_url.trim())) throw incompleteConfig();
+    for (const field of ['auto_sync_enabled', 'cloud_logged_in', 'webdav_e2ee_enabled'] as const) {
+      const value = cfg[field];
+      if ((cfg.revision != null || value !== undefined) && typeof value !== 'boolean') throw incompleteConfig();
+    }
+  }
+  if (submitted?.expected_revision || cfg.revision != null) {
+    if (typeof cfg.revision !== 'string' || !cfg.revision ||
+        typeof cfg.sync_media !== 'boolean' ||
+        scopeFields.some(key => typeof cfg.scope?.[key] !== 'boolean')) {
+      throw incompleteConfig();
+    }
+  }
+  if ((submitted?.scope && scopeFields.some(key => submitted.scope?.[key] !== cfg.scope?.[key])) ||
+      (submitted?.sync_media != null && cfg.sync_media !== submitted.sync_media) ||
+      (submitted?.auto_sync_enabled != null && cfg.auto_sync_enabled !== submitted.auto_sync_enabled)) {
+    throw new Error('同步设置与本次选择不符，请重新读取并核对同步范围。');
+  }
+  return { ...cfg, scope: { ...DEFAULT_SYNC_SCOPE, ...cfg.scope } };
+}
+
+export async function getSyncConfig(): Promise<{ config: SyncConfigView; lan: LanHostStatus; inventory?: SyncInventoryItem[] }> {
+  const res = await request<{ ok: boolean; config: SyncConfigView; lan: LanHostStatus; inventory?: SyncInventoryItem[] }>('/sync/config');
   return {
-    config: {
-      ...res.config,
-      scope: { ...DEFAULT_SYNC_SCOPE, ...(res.config.scope ?? {}) },
-    },
+    config: checkedSyncConfig(res),
     lan: res.lan,
+    inventory: res.inventory,
   };
 }
 
@@ -154,10 +214,7 @@ export async function saveSyncConfig(payload: UpdateSyncConfigPayload): Promise<
     method: 'PUT',
     body: JSON.stringify(payload),
   });
-  const cfg = {
-    ...res.config,
-    scope: { ...DEFAULT_SYNC_SCOPE, ...(res.config.scope ?? {}) },
-  };
+  const cfg = checkedSyncConfig(res, payload);
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('mori:sync-config-updated', { detail: cfg }));
   }
@@ -236,10 +293,11 @@ export async function getCloudMeta(): Promise<CloudVaultMeta> {
 export async function runCloudSync(
   direction: SyncDirection,
   mode: SyncMode = 'merge',
+  confirmation?: SyncConfirmation,
 ): Promise<{ report: SyncReport; meta: CloudVaultMeta }> {
   const res = await request<{ ok: boolean; report: SyncReport; meta: CloudVaultMeta }>('/sync/cloud/run', {
     method: 'POST',
-    body: JSON.stringify({ direction, mode }),
+    body: JSON.stringify({ direction, mode, confirmation }),
   });
   return { report: res.report, meta: res.meta };
 }
@@ -262,12 +320,28 @@ export async function testWebdavSync(): Promise<string> {
 export async function runWebdavSync(
   direction: SyncDirection,
   mode: SyncMode = 'merge',
+  confirmation?: SyncConfirmation,
 ): Promise<SyncReport> {
   const res = await request<{ ok: boolean; report: SyncReport }>('/sync/webdav/run', {
     method: 'POST',
-    body: JSON.stringify({ direction, mode }),
+    body: JSON.stringify({ direction, mode, confirmation }),
   });
   return res.report;
+}
+
+export interface LanReceiveState {
+  active: boolean;
+  receiving: boolean;
+  receive_revision: number;
+}
+
+export async function getLanReceiveState(): Promise<LanReceiveState> {
+  const state = await request<LanReceiveState>('/sync/config?lan_status_only=true', { cache: 'no-store' });
+  if (!state || typeof state.active !== 'boolean' || typeof state.receiving !== 'boolean' ||
+      !Number.isSafeInteger(state.receive_revision) || state.receive_revision < 0) {
+    throw new Error('局域网接收状态不可用');
+  }
+  return state;
 }
 
 export async function startLanSyncHost(): Promise<LanHostStatus> {
@@ -296,6 +370,7 @@ export async function runLanSync(payload: {
   pair_code: string;
   direction: SyncDirection;
   mode?: SyncMode;
+  confirmation?: SyncConfirmation;
   sync_media: boolean;
 }): Promise<SyncReport> {
   const res = await request<{ ok: boolean; report: SyncReport }>('/sync/lan/sync', {

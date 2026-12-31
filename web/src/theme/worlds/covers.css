@@ -1,0 +1,5 @@
+.sv-scene-thumb { display:block; width:100%; height:clamp(70px,11vh,112px); background:center 48% / cover; border-radius:10px; }
+.sv-scene-thumb[data-art=dusk] { background-image:url('./art/dusk.webp'); }
+.sv-scene-thumb[data-art=glass] { background-image:url('./art/glass.webp'); }
+.sv-scene-thumb[data-art=wood] { background-image:url('./art/wood.webp'); }
+.sv-scene-thumb[data-art=sage] { background-image:url('./art/sage.webp'); }

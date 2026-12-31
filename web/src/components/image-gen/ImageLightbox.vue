@@ -136,7 +136,7 @@ function step(delta: number): void {
 async function applyPromptRegenerate(): Promise<void> {
   const t = target.value;
   const item = currentItem.value;
-  if (!t || !item || !editPrompt.value.trim()) return;
+  if (busyAction.value || !t || !item || !editPrompt.value.trim()) return;
   busyAction.value = true;
   try {
     await imgStore.generateForMessage({
@@ -158,7 +158,7 @@ async function applyPromptRegenerate(): Promise<void> {
 async function applyAiRewrite(): Promise<void> {
   const t = target.value;
   const item = currentItem.value;
-  if (!t || !item || !aiInstruction.value.trim()) return;
+  if (busyAction.value || !t || !item || !aiInstruction.value.trim()) return;
   busyAction.value = true;
   try {
     const res = await imgStore.rewriteSlot({
@@ -188,21 +188,28 @@ async function copyPrompt(): Promise<void> {
 
 async function addAsNaiReference(): Promise<void> {
   const item = currentItem.value;
-  if (!item) return;
-  const cfg = await imgStore.ensureLoaded();
-  if (!cfg) return;
-  const next = JSON.parse(JSON.stringify(cfg));
-  next.nai_references.push({
-    id: `ref-${Date.now()}`,
-    name: item.caption || `参考图 ${next.nai_references.length + 1}`,
-    enabled: true,
-    image_id: item.id,
-    ref_type: 'character',
-    strength: 0.8,
-    prefer_same_outfit: true,
-  });
-  await imgStore.saveConfig(next);
-  showToast('已加入 NovelAI V5 Precise Reference 参考图库', 'success');
+  if (!item || busyAction.value || imgStore.savingConfig) return;
+  busyAction.value = true;
+  try {
+    const cfg = await imgStore.ensureLoaded(true);
+    if (!cfg) throw new Error('生图配置加载失败，请重试。');
+    const next = JSON.parse(JSON.stringify(cfg));
+    next.nai_references.push({
+      id: `ref-${Date.now()}`,
+      name: item.caption || `参考图 ${next.nai_references.length + 1}`,
+      enabled: true,
+      image_id: item.id,
+      ref_type: 'character',
+      strength: 0.8,
+      prefer_same_outfit: true,
+    });
+    await imgStore.saveConfig(next);
+    showToast('已加入 NovelAI V5 Precise Reference 参考图库', 'success');
+  } catch {
+    showToast('未能保存参考图，请检查生图设置后重试。', 'error');
+  } finally {
+    busyAction.value = false;
+  }
 }
 
 function launchInpaint(): void {
@@ -388,7 +395,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
             >{{ busyAction ? '重绘中…' : '用当前提示词重绘新版本' }}</button>
             <div class="kd-lb-sub-actions">
               <button type="button" class="kd-lb-btn" @click="launchInpaint">局部涂抹重绘</button>
-              <button type="button" class="kd-lb-btn" @click="addAsNaiReference">设为参考图</button>
+              <button type="button" class="kd-lb-btn" :disabled="busyAction || imgStore.savingConfig" @click="addAsNaiReference">设为参考图</button>
               <button
                 type="button"
                 class="kd-lb-btn"

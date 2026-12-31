@@ -5,14 +5,11 @@
 //   util.rs       辅助小函数:SSE 事件构造与发送、错误分类、变量标签查找与内容重建
 //   plan.rs       规划阶段(plan_phase)
 //   messages/     LLM 消息构建(build/inject/trim/context/prepare)
-//   run_loop.rs   主状态机循环 step_loop(步骤执行 / 反思回退 / custom 即时补丁)
 //   run_scripts.rs 角色脚本执行(run_character_scripts 与 generate/import 处理器)
 //   run_finish.rs 收尾落库(收/发统计、swipes 重生成更新、record_usage、run 登记清理)
 //   executor.rs / mvu.rs / worldbook.rs / compaction.rs / reflector_integration.rs 见各自文件头
 //   tool_loop/     工具循环(C-2C):mod.rs 编排、round.rs 单轮执行、guard.rs 停止判定
-use crate::agents::planner::{
-    extract_expression, looks_like_calculation, make_custom_plan, make_plan,
-};
+use crate::agents::planner::{extract_expression, looks_like_calculation, make_plan};
 use crate::agents::reflector::{parse_reflect_verdict, reflect, ReflectionResult};
 use crate::agents::state_machine::{AgentState, StateMachine};
 use crate::connectors::Connector;
@@ -25,9 +22,8 @@ use crate::parsing::assistant::{parse_patch_array, parse_update_variable, Assist
 use crate::parsing::macros::MacroCtx;
 use crate::services::agent_session_service::AgentSessionService;
 use crate::services::character_service::CharacterService;
-use crate::services::prompt_inject_service::{InjectMode, PromptInjectService};
+use crate::services::prompt_inject_service::PromptInjectService;
 use crate::services::quick_reply_service::QuickReplyService;
-use crate::services::runtime_prompt_service::RuntimePromptService;
 use crate::services::session_service::SessionService;
 use crate::services::settings_service::RuntimeSettings;
 use crate::services::token_service::TokenService;
@@ -73,7 +69,7 @@ use self::messages::{
     with_step_prompt, CollectedCtx, TOOL_HISTORY_SUMMARY_PREFIX,
 };
 // 归档与摘要占位必须复用同一锚点口径，不在服务侧复制路径/命令提取逻辑。
-pub(crate) use self::messages::anchor_of;
+
 use self::mvu::{apply_mvu_patches, generate_mvu_status, strip_status_bar_tag};
 use self::reflector_integration::{build_reflect_advice, critique_and_revise, reflect_with_tools};
 pub use self::types::{AbortFlag, AgentRunRequest, EngineError, OutboundOverride};
@@ -86,7 +82,6 @@ pub struct EngineCore {
     /// LLM 连接器(内层 RwLock,支持运行期热切换)
     pub connector: Arc<RwLock<Connector>>,
     /// 连接器池(二维批次 5b):节点/请求级 `connection_id` 的连接器解析与缓存。
-    /// **单一出处**——`TaskService` 不另建一份(计划改动点 1 明令),它复用引擎上的这一份。
     pub connector_pool: Arc<crate::services::settings_service::ConnectorPool>,
     /// 运行时设置(agent 系统提示词、搜索端点等)
     pub settings: Arc<Mutex<RuntimeSettings>>,
@@ -114,7 +109,6 @@ pub struct EngineStorage {
     pub images: Arc<crate::services::image_service::ImageService>,
 }
 
-/// AgentEngine 构造依赖分组三:提示词与上下文(注入配置 / 快速回复 / 运行提示词 / 记忆 / 技能)。
 pub struct EnginePrompt {
     /// 提示词注入配置(简单模式 + 楼层系统)
     pub prompt_inject: Arc<Mutex<PromptInjectService>>,
@@ -122,12 +116,10 @@ pub struct EnginePrompt {
     pub user_persona: Arc<Mutex<UserPersonaService>>,
     /// 快速回复(Quick Replies):getqr 的渲染数据源
     pub quick_replies: Arc<QuickReplyService>,
-    /// 与 settings API 共用的 DATA_DIR 运行时提示词文件服务
-    pub runtime_prompt: Arc<RuntimePromptService>,
+    /// 与设置接口共用的数据目录，独立于可覆盖的运行时提示词路径。
+    pub data_dir: std::path::PathBuf,
     /// 跨会话记忆蒸馏:记忆槽注入与 touch 衰减回写
     pub memory: Arc<crate::services::memory_service::MemoryService>,
-    /// 技能库(渐进披露):system 注入「name:description」紧凑清单
-    pub skills: Arc<crate::services::skill_service::SkillService>,
 }
 
 /// AgentEngine 构造依赖分组四:工具与扩展(工具注册表 / 用户脚本 / slash 命令)。
@@ -149,6 +141,7 @@ pub struct AgentEngine {
     pub(crate) connector_pool: Arc<crate::services::settings_service::ConnectorPool>,
     current_model: Mutex<String>,
     characters: Arc<CharacterService>,
+    compaction_tasks: compaction::progress::Tasks,
     sessions: Arc<SessionService>,
     agent_sessions: Arc<AgentSessionService>,
     world_books: Arc<WorldBookService>,
@@ -164,8 +157,8 @@ pub struct AgentEngine {
     user_persona: Arc<Mutex<UserPersonaService>>,
     /// 快速回复(Quick Replies):getqr 的渲染数据源
     quick_replies: Arc<QuickReplyService>,
-    /// 与 settings API 共用的 DATA_DIR 运行时提示词文件服务
-    runtime_prompt: Arc<RuntimePromptService>,
+    /// 独立于运行时提示词目录的设置根目录。
+    data_dir: std::path::PathBuf,
     /// 用户脚本服务(阶段三 3b-3):角色卡 extensions.tavern_helper 脚本树读取
     user_scripts: Arc<UserScriptService>,
     /// 脚本授权台账(2026-09-14):角色卡脚本执行门(fail-closed)
@@ -177,8 +170,6 @@ pub struct AgentEngine {
     db: Arc<Db>,
     /// 跨会话记忆蒸馏(落地项 2):记忆槽注入与 touch 衰减回写
     memory: Arc<crate::services::memory_service::MemoryService>,
-    /// 技能库(落地项 3 渐进披露):system 注入「name:description」紧凑清单
-    skills: Arc<crate::services::skill_service::SkillService>,
     /// 契约注册表(character_id → Contract):与多步工具/API 写路径共享同一实例
     /// (AppState 构造注入),保证「改卡 → invalidate → 下轮重提取」的缓存一致性。
     pub(crate) contract_registry: Arc<crate::contracts::ContractRegistry>,
@@ -206,9 +197,6 @@ pub struct AgentEngine {
 }
 
 impl AgentEngine {
-    pub(crate) fn image_service(&self) -> &crate::services::image_service::ImageService {
-        &self.images
-    }
     /// 装配引擎:依赖按职责分成 4 组(基础运行 / 数据服务 / 提示词与上下文 / 工具与扩展),
     /// 字段搬运纯机械,不改变任何字段类型与语义。
     pub fn new(
@@ -222,6 +210,7 @@ impl AgentEngine {
             connector_pool: core.connector_pool,
             current_model: Mutex::new(core.initial_model),
             characters: storage.characters,
+            compaction_tasks: Default::default(),
             sessions: storage.sessions,
             agent_sessions: storage.agent_sessions,
             world_books: storage.world_books,
@@ -232,10 +221,9 @@ impl AgentEngine {
             prompt_inject: prompt.prompt_inject,
             user_persona: prompt.user_persona,
             quick_replies: prompt.quick_replies,
-            runtime_prompt: prompt.runtime_prompt,
+            data_dir: prompt.data_dir,
             db: core.db,
             memory: prompt.memory,
-            skills: prompt.skills,
             generate_dispatch: Mutex::new(None),
             runs: Mutex::new(HashMap::new()),
             world_timing: Mutex::new(HashMap::new()),
@@ -327,30 +315,13 @@ impl AgentEngine {
             .clone()
     }
 
-    /// 按模型统计一段文本的 token 数(二维批次 8)。
-    ///
-    /// 复用引擎**同一个** `TokenService` 实例(与聊天侧裁剪 `trim_to_context`、
-    /// `count_message_tokens` 同源),**不引第二个计数源**:否则「同一段文本在裁剪与
-    /// 记账处算出两个数」这类漂移无从排查。消费点:`task_engine/custom.rs` 的节点输入预算。
+    /// 用同一分词器计算摘要压缩前后的长度。
     pub fn count_tokens(&self, text: &str, model: &str) -> i64 {
         let mut ts = self.token_service.lock().unwrap_or_else(|e| e.into_inner());
         ts.count_tokens(text, model)
     }
 
-    /// 解析一次调用要用的连接器(二维批次 5b 的**单一出处**):
-    ///  - `None`(未指定)→ 默认连接:沿用 `engine.connector` 的读锁快照与 `model()`,
-    ///    行为与 5b 之前**逐字节一致**;
-    ///  - `Some(id)` → 按 id 在设置快照的连接列表里找:`enabled` 的走连接器池取实例
-    ///    (模型取该连接器真实值),找不到即报「连接已删除」、停用即报「连接已停用」——
-    ///    **不静默回退默认连接**(与 5a「有 flow_id 却无快照」、6b「子流程不在快照内」同口径)。
-    ///
-    /// 返回的模型名恒取**连接器自身**报告的值(而不是 `model()`):追责「这次调用到底用了
-    /// 哪个模型」时,连接器是唯一权威;默认连接下两者本就一致(切换模型同步重建两者),
-    /// mock 连接则恒为 `mock-demo`(既有语义,5b 未改)。
-    ///
-    /// 消费点:`executor::execute_generation`(工具循环内层)与
-    /// `task_service::generate_text`(纯生成);自定义流程两条执行路径因此共享同一分流,
-    /// 聊天侧 `agent_mode=custom` 也随 `step_params_for` 带上的 connection_id 一并生效。
+    /// 显式选择的连接失效时返回错误，不回退到当前默认连接。
     pub async fn resolve_connector(
         &self,
         connection_id: Option<&str>,
@@ -386,40 +357,6 @@ impl AgentEngine {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
-    }
-
-    /// 记忆召回用的查询向量(Phase 3):embedding 未启用/未配置/调用失败一律返回 None,
-    /// 调用方据此降级为纯 Jaccard 召回——向量化是增强而非必需路径,绝不阻断对话。
-    async fn recall_query_vector(&self, req: &AgentRunRequest) -> Option<Vec<f32>> {
-        let settings = self.settings_snapshot();
-        if !settings.embedding_enabled || req.user_input.trim().is_empty() {
-            return None;
-        }
-        let svc = crate::services::embedding_service::EmbeddingService::new();
-        match svc.embed_one(&settings, &req.user_input).await {
-            Ok(v) if !v.is_empty() => Some(v),
-            Ok(_) => None,
-            Err(e) => {
-                tracing::warn!(
-                    error = e.to_string(),
-                    "记忆召回查询向量生成失败,降级为纯 Jaccard"
-                );
-                None
-            }
-        }
-    }
-
-    /// 工具注册表全量定义(与聊天 agent 模式 GenerationParams.tools 同一来源;
-    /// 任务引擎 solo 模式构建工具清单用,docs/功能.md 第三节)
-    pub(crate) fn tool_definitions(&self) -> Vec<ToolDefinition> {
-        self.tool_registry.list_definitions()
-    }
-
-    /// 工具注册表句柄(pub(crate):任务模式规划器只读侦察循环执行白名单工具用,
-    /// 问题②;与聊天引擎/任务执行器同一注册表,权限模型唯一——侦察循环经
-    /// execute_with_decision 预放行白名单内只读工具,绕开 UI 授权等待)
-    pub(crate) fn tool_registry(&self) -> Arc<ToolRegistry> {
-        self.tool_registry.clone()
     }
 
     /// 运行时切换模型(更新 connector 内的 model;异步避免阻塞 runtime)
@@ -465,7 +402,6 @@ impl AgentEngine {
     /// | agent_sessions 初始化 | 紧随其后 | 清旧残留 → `create` | `agent_session` |
     /// | **1. 规划** | `run_body` 内 | `plan_phase`(deep 模式先出计划) | `plan` |
     /// | **2. 上下文构建** | 同上 | `collect_context` → `finalize_messages` → `build_llm_messages` | `rctx` / `llm_messages` |
-    /// | **2. 执行** | 同上 | `step_loop` → 工具循环(`run_tool_loop`) | `content` + custom 变量/契约增量 |
     /// | **3. 收尾** | 同上 | 见下方「收尾子阶段」 | `final_out` / SSE `Finish` |
     /// | 错误/中断终态 | `run_body.await` 之后 | 按 `abort_rx` 分派 Interrupted / Error 事件 | — |
     ///
@@ -559,14 +495,9 @@ impl AgentEngine {
             // 压缩决策先于上下文收集:摘要一旦生成即落库,collect_context 读取时会投影生效;
             // 续写模式下跳过自动压缩,避免正在续写的末条 assistant 被压入摘要。
             if req.continue_assistant_id.is_none() {
-                self.maybe_compact(
-                    &session_id,
-                    &tx,
-                    &abort_rx,
-                    req.regenerate_assistant_id,
-                    &mut total_usage,
-                )
-                .await;
+                self.maybe_compact(&req, &tx, &abort_rx, &mut total_usage)
+                    .await
+                    .map_err(|e| format!("自动压缩失败，本轮已停止，未继续发送原文。{e}"))?;
             }
             // 共享可变状态聚合进 RunContext,供收集/构建/步骤循环/收尾按字段借用;
             // 重生成时回滚至锚点前最近消息的 extra.mvu(无则空树触发 [InitVar]),避免重复累加。
@@ -621,31 +552,38 @@ impl AgentEngine {
                 deferred_archive: None,
                 last_route_health: None,
             };
-            let ctx_data = self.collect_context(&req, &session_id, &mut rctx).await;
+            let ctx_data = self.collect_context(&req, &session_id, &mut rctx).await?;
             // 记忆召回查询向量(Phase 3):在 async 上下文算好,传入同步的 finalize_messages。
             // embedding 未启用或调用失败返回 None → 召回自动降级为纯 Jaccard。
             let recall_query_vec = self.recall_query_vector(&req).await;
-            let memory_touched = self.finalize_messages(
+            let (memory_touched, trimmed) = self.finalize_messages(
                 &req,
                 &session_id,
                 &ctx_data,
                 &mut rctx,
                 recall_query_vec.as_deref(),
-            );
+            )?;
+            if trimmed > 0 {
+                let _ = tx
+                    .send(step_evt(
+                        "上下文裁剪",
+                        Some(format!(
+                            "为回复预留空间，本轮少发 {trimmed} 条历史，原文仍保留在会话中"
+                        )),
+                        None,
+                        None,
+                    ))
+                    .await;
+            }
 
             let tool_ctx = ToolContext {
                 session_id: session_id.clone(),
                 character_id: req.character_id.clone(),
-                agent_depth: 0,
-                // 聊天主链路无工作区绑定(工作区在任务创建期冻结,见 task_engine::context)
-                scope: None,
-                // 聊天路径恒无任务预算(PRODCAP-2;任务侧预算只经任务引擎装配)
-                budget: None,
             };
 
             // ===== 2. 执行阶段 =====
-            let (content, custom_vars_snapshot, custom_contract_entries, custom_contract_pending) =
-                self.step_loop(
+            let (content, tool_vars_snapshot) = self
+                .step_loop(
                     &req,
                     &ctx_data,
                     &plan,
@@ -686,7 +624,7 @@ impl AgentEngine {
                     req.continue_assistant_id,
                     &content,
                     &rctx.last_thinking,
-                    custom_vars_snapshot.as_ref(),
+                    tool_vars_snapshot.as_ref(),
                     rctx.total_usage,
                 );
                 // 中断轮已消耗的 token 必须记账(HB-3):此前整轮白烧不计账
@@ -712,7 +650,6 @@ impl AgentEngine {
                 );
                 // 酒馆助手输出协议:解析 <UpdateVariable> 块 → 应用补丁 → 树持久化
                 // → SSE Vars 事件推送最新树;显示/存储用剥离后的内容(历史干净)。
-                // custom 模式已在步骤内即时应用(content 已剥离),此处仅需快照落库;
                 // 其余模式在此原子应用(反思重试丢弃内容时补丁不提前生效,保持整轮原子)。
                 let (clean_content, patches) = parse_update_variable(&content);
                 // <StatusBar> 是两步生成的输出协议标签(状态栏文本单独落库),不进入正文渲染/存储
@@ -721,8 +658,7 @@ impl AgentEngine {
                 // 以空替换词调 censor_text(等价于直接删词),把「别废话了快说」改成
                 // 「别了快说」这类不通顺结果是实测投诉的直接成因。同义改写现在由反思链路承担
                 // (deep/agent 的 critique_and_revise 带禁词纪律段 + revise_passage;
-                // custom 的 reflect_with_tools 同段;fast 维持既有「仅注入自省提示」策略)。
-                let mut vars_snapshot = custom_vars_snapshot.clone();
+                let mut vars_snapshot = tool_vars_snapshot.clone();
                 let mut status_bar: Option<String> = None;
                 // 本轮最终响应的上游结束原因与截断判定(可观测性问题①,2026-09-15)。
                 // 取步骤循环最后一次覆盖的值;仅 "length" 视为截断(上游用 length 表示
@@ -732,12 +668,10 @@ impl AgentEngine {
                 // P5 契约运行态:收尾统一加载契约一次(正文路径与两步路径共用);
                 // 无契约时所有门控/留痕路径退化为原行为(零变化)。
                 let contract = self.load_character_contract(&req.character_id);
-                // P5:custom 模式已在步骤内即时门控应用,其产物并入收尾统一提交;
                 // 其余模式(deep/fast/agent)在此收尾集中门控正文补丁。
-                let mut contract_entries: Vec<crate::contracts::ChangelogEntry> =
-                    custom_contract_entries;
-                let mut contract_pending: Vec<crate::contracts::PatchOp> = custom_contract_pending;
-                if vars_snapshot.is_none() {
+                let mut contract_entries: Vec<crate::contracts::ChangelogEntry> = Vec::new();
+                let mut contract_pending: Vec<crate::contracts::PatchOp> = Vec::new();
+                if vars_snapshot.is_none() || !patches.is_empty() {
                     // P5:有契约时正文补丁先经契约门控(未声明/越权拒绝、低置信 pending)
                     let gated = crate::contracts::gate_assistant_patches_detailed(
                         contract.as_ref(),
@@ -785,6 +719,10 @@ impl AgentEngine {
                         )
                         .await;
                     }
+                }
+                // 回复中的 MVU 补丁应叠加在刚完成的工具写入之上。
+                if vars_snapshot.is_none() {
+                    vars_snapshot = tool_vars_snapshot;
                 }
                 let mvu_target_text = if let Some(cid) = req.continue_assistant_id {
                     let orig = self

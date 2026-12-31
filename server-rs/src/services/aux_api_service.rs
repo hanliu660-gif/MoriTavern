@@ -52,13 +52,17 @@ impl AuxApiConfig {
     }
 
     pub fn load(data_dir: &Path) -> Self {
-        let path = data_dir.join(AUX_API_FILE);
-        let Ok(raw) = std::fs::read_to_string(&path) else {
-            return Self::default();
-        };
-        serde_json::from_str::<Self>(&raw)
-            .map(Self::sanitized)
-            .unwrap_or_default()
+        Self::try_load(data_dir).unwrap_or_default()
+    }
+
+    fn try_load(data_dir: &Path) -> Result<Self, String> {
+        match std::fs::read_to_string(data_dir.join(AUX_API_FILE)) {
+            Ok(raw) => serde_json::from_str::<Self>(&raw)
+                .map(Self::sanitized)
+                .map_err(|_| "全局副 API 配置损坏，请重新保存配置".into()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(_) => Err("无法读取全局副 API 配置，请检查文件权限".into()),
+        }
     }
 
     pub fn save(&self, data_dir: &Path) -> Result<(), String> {
@@ -74,13 +78,23 @@ pub fn effective_aux_target(
     explicit_connection_id: &str,
     explicit_model_override: &str,
 ) -> (String, String) {
+    checked_aux_target(data_dir, explicit_connection_id, explicit_model_override)
+        .unwrap_or_default()
+}
+
+/// 压缩时不能把无法读取的配置解释为允许改投主连接。
+pub(crate) fn checked_aux_target(
+    data_dir: &Path,
+    explicit_connection_id: &str,
+    explicit_model_override: &str,
+) -> Result<(String, String), String> {
     let ec = explicit_connection_id.trim();
     let em = explicit_model_override.trim();
     if !ec.is_empty() || !em.is_empty() {
-        return (ec.to_string(), em.to_string());
+        return Ok((ec.to_string(), em.to_string()));
     }
-    let global = AuxApiConfig::load(data_dir);
-    (global.connection_id, global.model_override)
+    let global = AuxApiConfig::try_load(data_dir)?;
+    Ok((global.connection_id, global.model_override))
 }
 
 #[cfg(test)]

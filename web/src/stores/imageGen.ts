@@ -15,9 +15,9 @@ import {
   type GeneratedImageItem,
   type GeneratedImageSlot,
 } from '../api/imageGen';
-import { ApiError } from '../api/client';
+import { withImageSpendConfirmation } from '../composables/useImageSpend';
 import { extractInlineImageTags } from '../utils/imageTags';
-import { showToast, askConfirm } from '../composables/useFeedback';
+import { showToast } from '../composables/useFeedback';
 
 export interface ActiveImageJob {
   jobId: string;
@@ -25,6 +25,7 @@ export interface ActiveImageJob {
   messageId: number;
   slotId: string;
   phase: 'directing' | 'generating' | 'saving';
+  cancelState?: 'pending' | 'unknown';
   aspect: string;
   anchorText?: string;
 }
@@ -44,11 +45,19 @@ export interface InpaintTarget {
 }
 
 type SlotsSyncHandler = (sessionId: string, messageId: number, slots: GeneratedImageSlot[]) => void;
+type ImageScopeProvider = (messageId?: number) => {
+  sessionId: string | null;
+  characterId: string | null;
+  revision: number;
+  message?: { content: string; swipe_index?: number };
+};
 let syncHandler: SlotsSyncHandler | null = null;
+let readScope: ImageScopeProvider | undefined;
 
 /** 由聊天域注册回调，把落库后的 slots 实时合并到当前会话消息列表，避免跨 store 循环依赖。 */
-export function registerImageSlotsSyncHandler(fn: SlotsSyncHandler): void {
+export function registerImageSlotsSyncHandler(fn: SlotsSyncHandler, getScope?: ImageScopeProvider): void {
   syncHandler = fn;
+  readScope = getScope;
 }
 
 export const useImageGenStore = defineStore('app.imageGen', () => {
@@ -61,27 +70,35 @@ export const useImageGenStore = defineStore('app.imageGen', () => {
   const privacyBlur = ref(false);
 
   const enabled = computed(() => Boolean(config.value?.enabled));
+  let configRequest: Promise<ImageGenConfig | null> | null = null;
+  let savedRevision = 0;
 
   async function ensureLoaded(force = false): Promise<ImageGenConfig | null> {
+    if (configRequest) return configRequest;
     if (config.value && !force) return config.value;
-    if (loadingConfig.value) return config.value;
     loadingConfig.value = true;
-    try {
-      const cfg = await getImageGenConfig();
+    const revision = savedRevision;
+    configRequest = getImageGenConfig().then(cfg => {
+      // 保存先完成时，晚到的旧配置不能覆盖界面或作为下次生图依据。
+      if (revision !== savedRevision) return config.value;
       config.value = cfg;
       privacyBlur.value = Boolean(cfg.display.privacy_blur_default);
       return cfg;
-    } catch {
-      return null;
+    }).catch(() => revision === savedRevision ? null : config.value);
+    try {
+      return await configRequest;
     } finally {
+      configRequest = null;
       loadingConfig.value = false;
     }
   }
 
   async function saveConfig(next: ImageGenConfig): Promise<ImageGenConfig> {
+    if (savingConfig.value) throw new Error('生图配置正在保存，请稍后再试。');
     savingConfig.value = true;
     try {
       const saved = await updateImageGenConfig(next);
+      savedRevision++;
       config.value = saved;
       return saved;
     } finally {
@@ -91,6 +108,28 @@ export const useImageGenStore = defineStore('app.imageGen', () => {
 
   function jobsForMessage(messageId: number): ActiveImageJob[] {
     return Object.values(activeJobs.value).filter((j) => j.messageId === messageId);
+  }
+
+  /** 用户返回同一会话时，先前的授权也应作废。服务端另按一次性编号锁定调用参数。 */
+  function captureScope(sessionId: string, messageId?: number) {
+    const start = readScope?.(messageId);
+    const checkMessage = messageId !== undefined && start && 'message' in start;
+    const originalText = start?.message?.content;
+    const originalBranch = start?.message?.swipe_index;
+    const configVersion = savedRevision;
+    return () => {
+      if (configVersion !== savedRevision || savingConfig.value) return false;
+      const now = readScope?.(messageId);
+      if (checkMessage && (!now?.message || now.message.content !== originalText ||
+        now.message.swipe_index !== originalBranch)) return false;
+      return !start ? !now : !!now && start.sessionId === sessionId && now.sessionId === sessionId &&
+        start.characterId === now.characterId && start.revision === now.revision;
+    };
+  }
+
+  function awaitingApproval(jobId: string) {
+    const job = activeJobs.value[jobId];
+    return !!job && !job.cancelState;
   }
 
   function makeJobId(): string {
@@ -113,9 +152,10 @@ export const useImageGenStore = defineStore('app.imageGen', () => {
     styleIdOverride?: string;
     seedOverride?: number;
     position?: string;
-    confirmedSpend?: boolean;
   }): Promise<GeneratedImageSlot[] | null> {
+    const current = captureScope(opts.sessionId, opts.messageId);
     const cfg = await ensureLoaded();
+    if (!current()) return null;
     if (!cfg) {
       showToast('生图配置加载失败', 'error');
       return null;
@@ -153,7 +193,7 @@ export const useImageGenStore = defineStore('app.imageGen', () => {
       : null;
 
     try {
-      const res = await generateImageForMessage({
+      const res = await withImageSpendConfirmation('message', () => generateImageForMessage({
         session_id: opts.sessionId,
         message_id: opts.messageId,
         slot_id: slotId,
@@ -167,24 +207,12 @@ export const useImageGenStore = defineStore('app.imageGen', () => {
         style_id_override: opts.styleIdOverride,
         seed_override: opts.seedOverride,
         position: opts.position,
-        confirmed_spend: opts.confirmedSpend,
         job_id: jobId,
-      });
+      }), () => current() && awaitingApproval(jobId));
+      if (!res) return null;
       syncHandler?.(opts.sessionId, opts.messageId, res.slots);
       return res.slots;
     } catch (e: unknown) {
-      if (e instanceof ApiError && e.code === 'ANLAS_CONFIRM_REQUIRED' && !opts.confirmedSpend) {
-        const ok = await askConfirm({
-          title: 'NovelAI Anlas 花费确认',
-          message: e.message,
-          confirmText: '确认继续生成',
-          cancelText: '取消',
-        });
-        if (ok) {
-          return generateForMessage({ ...opts, slotId, confirmedSpend: true });
-        }
-        return null;
-      }
       const msg = e instanceof Error ? e.message : String(e);
       if (!msg.includes('已取消')) {
         showToast(`生图失败：${msg}`, 'error');
@@ -223,13 +251,16 @@ export const useImageGenStore = defineStore('app.imageGen', () => {
       });
       return Boolean(slots);
     }
+    const current = captureScope(opts.sessionId);
+    if (!current()) return false;
     try {
-      const res = await generateImageDirect({
+      const res = await withImageSpendConfirmation('direct', () => generateImageDirect({
         prompt: opts.prompt,
         negative_prompt: opts.negative,
         aspect: opts.aspect,
         profile_id: opts.profileId,
-      });
+      }), current);
+      if (!res) return false;
       showToast(`已生成插画（${res.item.width}×${res.item.height}）`, 'success');
       return true;
     } catch (e: unknown) {
@@ -245,8 +276,9 @@ export const useImageGenStore = defineStore('app.imageGen', () => {
     content: string,
     swipeIndex = 0,
   ): Promise<void> {
+    const current = captureScope(sessionId, messageId);
     const cfg = await ensureLoaded();
-    if (!cfg || !cfg.enabled || messageId <= 0 || !content.trim()) return;
+    if (!current() || !cfg || !cfg.enabled || messageId <= 0 || !content.trim()) return;
 
     const tags = extractInlineImageTags(content, cfg.tag_rules);
     if (tags.length > 0 && cfg.tag_rules.auto_generate_inline_tags) {
@@ -286,6 +318,8 @@ export const useImageGenStore = defineStore('app.imageGen', () => {
     aspect?: string;
     profileId?: string;
   }): Promise<GeneratedImageSlot[] | null> {
+    const current = captureScope(opts.sessionId, opts.messageId);
+    if (!current()) return null;
     const jobId = makeJobId();
     activeJobs.value = {
       ...activeJobs.value,
@@ -299,7 +333,8 @@ export const useImageGenStore = defineStore('app.imageGen', () => {
       },
     };
     try {
-      const res = await rewriteImageSlot({
+      const res = await withImageSpendConfirmation('rewrite', () => rewriteImageSlot({
+        job_id: jobId,
         session_id: opts.sessionId,
         message_id: opts.messageId,
         slot_id: opts.slotId,
@@ -308,8 +343,8 @@ export const useImageGenStore = defineStore('app.imageGen', () => {
         instruction: opts.instruction,
         aspect: opts.aspect,
         profile_id: opts.profileId,
-        confirmed_spend: true,
-      });
+      }), () => current() && awaitingApproval(jobId));
+      if (!res) return null;
       syncHandler?.(opts.sessionId, opts.messageId, res.slots);
       showToast('已按指令重写并生成新版本', 'success');
       return res.slots;
@@ -334,6 +369,8 @@ export const useImageGenStore = defineStore('app.imageGen', () => {
     denoisingStrength?: number;
     profileId?: string;
   }): Promise<GeneratedImageSlot[] | null> {
+    const current = captureScope(opts.sessionId, opts.messageId);
+    if (!current()) return null;
     const jobId = makeJobId();
     activeJobs.value = {
       ...activeJobs.value,
@@ -347,7 +384,8 @@ export const useImageGenStore = defineStore('app.imageGen', () => {
       },
     };
     try {
-      const res = await inpaintImageSlot({
+      const res = await withImageSpendConfirmation('inpaint', () => inpaintImageSlot({
+        job_id: jobId,
         session_id: opts.sessionId,
         message_id: opts.messageId,
         slot_id: opts.slotId,
@@ -357,7 +395,8 @@ export const useImageGenStore = defineStore('app.imageGen', () => {
         negative_prompt: opts.negativePrompt,
         denoising_strength: opts.denoisingStrength,
         profile_id: opts.profileId,
-      });
+      }), () => current() && awaitingApproval(jobId));
+      if (!res) return null;
       syncHandler?.(opts.sessionId, opts.messageId, res.slots);
       showToast('局部重绘完成，已追加为新版本', 'success');
       return res.slots;
@@ -393,13 +432,19 @@ export const useImageGenStore = defineStore('app.imageGen', () => {
   }
 
   async function cancelJob(jobId: string): Promise<void> {
-    try {
-      await cancelImageGenJob(jobId);
-    } finally {
-      const next = { ...activeJobs.value };
-      delete next[jobId];
-      activeJobs.value = next;
+    const job = activeJobs.value[jobId];
+    if (!job || job.cancelState === 'pending') return;
+    // 先使所有待确认决定失效。取消请求失败也不能恢复之前的同意。
+    job.cancelState = 'pending';
+    const stopped = await cancelImageGenJob(jobId).catch(() => false);
+    if (stopped) {
+      delete activeJobs.value[jobId];
+      showToast('已请求停止本地任务。若已发给上游，仍可能收费。', 'info');
+      return;
     }
+    const pending = activeJobs.value[jobId];
+    if (pending) pending.cancelState = 'unknown';
+    showToast('未确认取消。上游可能已受理并收费，请先检查记录与额度，避免重复提交。', 'error');
   }
 
   function openLightbox(target: LightboxTarget): void {

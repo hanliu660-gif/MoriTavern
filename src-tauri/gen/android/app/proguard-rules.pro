@@ -40,30 +40,6 @@
 -keep class com.kedai.app.KeepAliveService { *; }
 
 # ============================================================================
-# Kedai:命令执行桥(阶段 D)同样被 native 按名调用
-# (server-rs/src/services/exec/android.rs 经 jni_bridge 的
-#  FindClass("com/kedai/app/ShellExecutorBridge") + CallStaticMethod 反射调用)。
-# 方法:detectTier / refreshTier / exec / requestShizukuPermission。
-# 整类保留(逐成员签名写法在 KeystoreBridge 上已证明不可靠)。
-#
-# 另:本类经**反射**访问 rikka.shizuku.Shizuku(编译期不强依赖,未装 Shizuku 时
-# 静默降级为沙箱档)。Shizuku 的类名/方法名是外部契约,按字符串查找、不参与本包混淆。
-# ============================================================================
--keep class com.kedai.app.ShellExecutorBridge { *; }
-
-# ============================================================================
-# Kedai:安卓无障碍截图桥(移动端视觉能力包 A2)同样被 native 按名调用
-# (server-rs/src/services/screen_capture_android.rs 经 jni_bridge 的
-#  FindClass("com/kedai/app/ScreenCaptureBridge") + CallStaticMethod 反射调用)。
-# 方法:capture / status / openSettings。整类保留(逐成员签名写法在 KeystoreBridge
-# 上已证明不可靠)。
-# ============================================================================
--keep class com.kedai.app.ScreenCaptureBridge { *; }
-
-# 无障碍截图服务由系统按类名绑定(同 KeepAliveService 理由:清单按类名声明,混淆后
-# 系统找不到服务;release 下 R8 改名不在编译期报错,只在运行期静默失效)
--keep class com.kedai.app.KedaiAccessibilityService { *; }
-
 # 真全面屏 Edge-to-Edge WebView JavascriptInterface 桥（R8 不得裁剪 @JavascriptInterface 方法）
 -keep class com.kedai.app.MainActivity$SystemBarsBridge { *; }
 -keepattributes *Annotation*

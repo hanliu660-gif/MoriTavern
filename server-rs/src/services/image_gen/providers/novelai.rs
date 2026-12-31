@@ -185,13 +185,7 @@ fn build_nai_payload(
         params["director_reference_information_extracted"] = json!(ref_info);
     }
 
-    if let Some(extra_obj) = profile.extra.as_object() {
-        if let Some(p_obj) = params.as_object_mut() {
-            for (k, v) in extra_obj {
-                p_obj.insert(k.clone(), v.clone());
-            }
-        }
-    }
+    super::merge_extra(&mut params, &profile.extra);
 
     let body = json!({
         "input": req.prompt,
@@ -200,6 +194,12 @@ fn build_nai_payload(
         "parameters": params,
     });
     Ok((model, body))
+}
+
+/// 费用预估与实际提交共用同一尺寸规则。
+pub fn request_dimensions(width: u32, height: u32) -> (u32, u32) {
+    let align = |value: u32| ((value / 64).max(1) * 64).clamp(64, 2048);
+    (align(width), align(height))
 }
 
 pub async fn generate(
@@ -219,8 +219,7 @@ pub async fn generate(
 
     let base = normalize_nai_base(&profile.base_url);
     let url = format!("{base}/ai/generate-image");
-    let width = ((req.width / 64).max(1) * 64).clamp(64, 2048);
-    let height = ((req.height / 64).max(1) * 64).clamp(64, 2048);
+    let (width, height) = request_dimensions(req.width, req.height);
     let (model, body) = build_nai_payload(profile, req, width, height)?;
 
     let timeout = profile.timeout_secs.clamp(30, 900);

@@ -15,7 +15,7 @@ vi.stubGlobal('localStorage', {
   get length() { return memStorage.size; },
 });
 
-vi.mock('../api', () => ({
+const mocked = vi.hoisted(() => ({
   fetchHistory: vi.fn(),
   fetchAgentTrace: vi.fn(),
   swipeMessage: vi.fn(),
@@ -25,10 +25,14 @@ vi.mock('../api', () => ({
   streamChat: vi.fn(),
   stopChat: vi.fn(),
   deleteMessage: vi.fn(),
+  deleteSession: vi.fn(),
+  listSessions: vi.fn(),
+  createSession: vi.fn(),
   updateMessage: vi.fn(),
   saveMessageVariables: vi.fn(),
   saveAssistantVars: vi.fn(),
 }));
+vi.mock('../api', () => mocked);
 
 vi.mock('../utils/sandboxBroadcast', () => ({
   broadcastMvuUpdate: vi.fn(),
@@ -39,12 +43,14 @@ import * as api from '../api';
 import { broadcastCardEvent, broadcastMvuUpdate } from '../utils/sandboxBroadcast';
 import { registerCharacterIdProvider } from './storeBridge';
 import { useChatStore } from './chat';
+import { useUiPrefsStore } from './uiPrefs';
+import { useComposerDraftsStore } from './composerDrafts';
+import { createChatSelection } from './chatSelection';
 import { createChatMvuOps } from './chatMvu';
 import { createChatMessageOps } from './chatMessageOps';
 
-const mocked = api as unknown as Record<string, ReturnType<typeof vi.fn>>;
-const mockedBroadcast = broadcastCardEvent as unknown as ReturnType<typeof vi.fn>;
-const mockedBroadcastMvu = broadcastMvuUpdate as unknown as ReturnType<typeof vi.fn>;
+const mockedBroadcast = vi.mocked(broadcastCardEvent);
+const mockedBroadcastMvu = vi.mocked(broadcastMvuUpdate);
 
 const HISTORY = [
   {
@@ -90,6 +96,11 @@ beforeEach(() => {
   setActivePinia(createPinia());
   // 角色 id 经 storeBridge 提供(chat 的发送守卫依赖它;未注册时降级为 null,发送会被静默拦下)
   registerCharacterIdProvider(() => 'c1');
+  // 测试里直接打开存档时也要经过所属角色复核。
+  mocked.listSessions.mockResolvedValue([
+    'A', 'B', 's1', 's2', 's3', 's-old', 's-new', 's-regen', 's-a', 's-b',
+    's-regen-fail', 's-del-fail', 's-del-mvu', 's-edit-mvu',
+  ].map(id => ({ id, character_id: 'c1', title: id, created_at: '', updated_at: '' })));
   mocked.fetchHistory.mockResolvedValue(HISTORY.map((m) => ({ ...m })));
   mocked.fetchAgentTrace.mockResolvedValue(null);
   mocked.getSessionTotalTokens.mockResolvedValue(0);
@@ -146,6 +157,7 @@ describe('FE-1 迟到响应守卫(切会话不丢新选择)', () => {
     );
     const store = useChatStore();
 
+    store.sessions = await api.listSessions('c1');
     const pA = store.switchSession('A'); // 挂起在 fetchHistory('A')
     await store.switchSession('B'); // 切到 B 并完成加载
     expect(store.currentSessionId).toBe('B');
@@ -177,6 +189,36 @@ describe('FE-1 迟到响应守卫(切会话不丢新选择)', () => {
     late.resolve(99); // 旧响应迟到
     await flush();
     expect(store.sessionTotalTokens, '迟到累计值属于旧会话,应丢弃').toBe(11);
+  });
+
+  it('同会话重复刷新时迟到的累计和全局数值不覆盖较新请求', async () => {
+    const store = useChatStore();
+    store.currentSessionId = 'A';
+    const session = deferred<number>();
+    const global = deferred<number>();
+    mocked.getSessionTotalTokens.mockResolvedValue(4).mockReturnValueOnce(session.promise);
+    mocked.getGlobalTotalTokens.mockResolvedValue(16).mockReturnValueOnce(global.promise);
+    const old = store.loadTokenTotals('A');
+    const latest = store.loadTokenTotals('A');
+    session.resolve(2);
+    global.resolve(10);
+    await Promise.all([old, latest]);
+    expect(store.sessionTotalTokens).toBe(4);
+    expect(store.globalTotalTokens).toBe(16);
+  });
+
+  it('会话累计读取失败时仍加载全局用量，重试成功可恢复', async () => {
+    const store = useChatStore();
+    store.currentSessionId = 'A';
+    mocked.getSessionTotalTokens.mockRejectedValueOnce(new Error('中断')).mockResolvedValue(10);
+    mocked.getGlobalTotalTokens.mockResolvedValue(20);
+    await store.loadTokenTotals('A');
+    expect(store.globalTotalTokens).toBe(20);
+    expect(store.sessionTotalState).toBe('error');
+    expect(store.globalTotalState).toBe('ready');
+    await store.loadTokenTotals('A');
+    expect(store.sessionTotalTokens).toBe(10);
+    expect(store.sessionTotalState).toBe('ready');
   });
 
   it('切会话后旧会话的上下文计数迟到到达不覆盖新会话', async () => {
@@ -263,7 +305,7 @@ describe('SENDFIX-1 失败可见性(错误条 + trace 恢复尊重 error 态)', 
   });
 });
 
-describe('RPFLOW 聊天档位持久化(deep/agent/custom 不静默回落 fast)', () => {
+describe('酒馆回复模式升级与持久化', () => {
   // 键名是**持久化格式契约**(与 store 内 AGENT_MODE_KEY 同源):升级改名即丢档位,
   // 故在测试里钉住字面量,防止单侧漂移。
   const MODE_KEY = 'kedai.agent-mode.v1';
@@ -285,15 +327,24 @@ describe('RPFLOW 聊天档位持久化(deep/agent/custom 不静默回落 fast)',
     expect(useChatStore().agentMode).toBe('deep');
   });
 
+  it('升级忽略旧自定义流程，运行中也不能再选旧流程', () => {
+    memStorage.set(MODE_KEY, 'custom');
+    const chat = useChatStore();
+    expect(chat.agentMode).toBe('fast');
+    chat.setAgentMode('deep');
+    Reflect.apply(chat.setAgentMode, chat, ['custom']);
+    expect(chat.agentMode).toBe('deep');
+  });
+
   it('档位变更写回 localStorage(setAgentMode 后重读可还原)', async () => {
     const store = useChatStore();
-    store.setAgentMode('custom');
+    store.setAgentMode('agent');
     await nextTick();
-    expect(memStorage.get(MODE_KEY)).toBe('custom');
+    expect(memStorage.get(MODE_KEY)).toBe('agent');
 
     // 模拟「下次启动」:新 pinia 实例读同一份存储
     setActivePinia(createPinia());
-    expect(useChatStore().agentMode).toBe('custom');
+    expect(useChatStore().agentMode).toBe('agent');
   });
 });
 
@@ -628,4 +679,111 @@ describe('RP 核心修复回归(防串台 + 重生成清缓存 + 取消不锁死
     expect(mocked.saveMessageVariables).toHaveBeenCalled();
     expect(mocked.saveAssistantVars).toHaveBeenCalled();
   });
+});
+
+describe('会话删除与时间线互斥', () => {
+  it('生成中不能删除任何会话，删除时也不能重入或向待删会话发送', async () => {
+    const store = useChatStore();
+    store.currentSessionId = 's1';
+    store.generating = true;
+    expect(await store.deleteSession('s1')).toBe(false);
+    expect(await store.deleteSession('s2')).toBe(false);
+    expect(mocked.deleteSession).not.toHaveBeenCalled();
+    store.generating = false;
+    const pending = deferred<void>();
+    mocked.deleteSession.mockReturnValueOnce(pending.promise);
+    mocked.listSessions.mockResolvedValue([{ id: 's2' }]);
+    mocked.streamChat.mockReturnValue({ controller: { abort: vi.fn() }, accepted: Promise.resolve({ accepted: true }) });
+    const deletion = store.deleteSession('s1');
+    expect(await store.deleteSession('s2')).toBe(false);
+    expect((await store.sendMessage('稍后发')).accepted).toBe(false);
+    expect((await store.triggerGroupReply()).accepted).toBe(false);
+    expect(mocked.streamChat).not.toHaveBeenCalled();
+    pending.resolve();
+    expect(await deletion).toBe(true);
+    expect(store.currentSessionId).toBe('s2');
+  });
+
+  it('删除最后一个会话时直到新会话创建完成才释放锁', async () => {
+    const store = useChatStore();
+    store.currentSessionId = 's1';
+    mocked.listSessions.mockResolvedValue([]);
+    const created = deferred<{ id: string }>();
+    mocked.createSession.mockReturnValueOnce(created.promise);
+    const deletion = store.deleteSession('s1');
+    await flush();
+    expect(mocked.createSession).toHaveBeenCalledOnce();
+    expect(await store.deleteSession('s2')).toBe(false);
+    created.resolve({ id: 's3' });
+    expect(await deletion).toBe(true);
+    expect(store.currentSessionId).toBe('s3');
+    expect(await store.deleteSession('s2')).toBe(true);
+    expect(store.currentSessionId).toBe('s3');
+  });
+
+  it('删除后列表回拉期间丢弃已结束流的迟到事件，不覆盖后选会话', async () => {
+    const store = useChatStore();
+    let handler!: (e: api.SseEvent) => void;
+    mocked.streamChat.mockImplementation((_p: unknown, emit: typeof handler) => {
+      handler = emit;
+      return { controller: { abort: vi.fn() }, accepted: Promise.resolve({ accepted: true }) };
+    });
+    await store.switchSession('s1');
+    await store.sendMessage('测试');
+    handler({ type: 'interrupted' });
+    const refresh = deferred<{ id: string }[]>();
+    mocked.listSessions.mockReturnValueOnce(refresh.promise);
+    const deletion = store.deleteSession('s1');
+    await flush();
+    handler({ type: 'error', code: 'late', message: '迟到回执', retryable: false });
+    expect(store.lastError).toBeNull();
+    await store.switchSession('s3');
+    refresh.resolve([{ id: 's2' }, { id: 's3' }]);
+    expect(await deletion).toBe(true);
+    expect(store.currentSessionId).toBe('s3');
+  });
+});
+
+it('删除其他角色会话成功才清理其草稿，不影响当前会话', async () => {
+  const drafts = useComposerDraftsStore();
+  drafts.setChatText(drafts.chatDraft('c1', 's1'), '保留');
+  drafts.setChatText(drafts.chatDraft('c2', 's2'), '删除');
+  const chat = useChatStore();
+  chat.currentSessionId = 's1';
+  chat.generating = true;
+  expect(await chat.deleteSession('s2')).toBe(false);
+  expect(drafts.chatDraft('c2', 's2').text).toBe('删除');
+  chat.generating = false;
+  mocked.listSessions.mockResolvedValue([{ id: 's1' }]);
+  expect(await chat.deleteSession('s2')).toBe(true);
+  expect(drafts.chatDraft('c2', 's2').text).toBe('');
+  setActivePinia(createPinia());
+  const restored = useComposerDraftsStore();
+  expect(restored.chatDraft('c2', 's2').text).toBe('');
+  expect(restored.chatDraft('c1', 's1').text).toBe('保留');
+});
+
+it.each(['deep', 'agent'] as const)('普通 %s 发送不会自动打开展示诊断面板', async mode => {
+  mocked.streamChat.mockReturnValue({ controller: { abort: vi.fn() }, accepted: Promise.resolve({ accepted: true }) });
+  const chat = useChatStore();
+  await chat.switchSession('s1');
+  chat.setAgentMode(mode);
+  const result = await chat.sendMessage('继续');
+  expect(result.accepted).toBe(true);
+  expect(useUiPrefsStore().agentPanelOpen).toBe(false);
+});
+
+it('切换目标后，旧选择的结束及失败均不解除当前加载锁，也不显示错误', () => {
+  const reset = vi.fn();
+  const selection = createChatSelection({
+    reset, apply: vi.fn(), generating: () => false, hasMessages: () => false,
+  });
+  const old = selection.beginCharacterSelection();
+  const current = selection.beginCharacterSelection();
+  selection.finishCharacterSelection(old, '旧错误');
+  expect(reset).toHaveBeenCalledTimes(2);
+  expect(selection.chatLoadFailure.value).toBeNull();
+  expect(selection.chatUnavailable.value).toBe(true);
+  selection.finishCharacterSelection(current);
+  expect(selection.chatUnavailable.value).toBe(false);
 });

@@ -320,3 +320,22 @@ async fn chat_send_accepts_injected_prompts_payload() {
         "含 injected_prompts 的 /api/chat/send 应正常完成 SSE 生成: {raw}"
     );
 }
+
+/// 插件仅获一次调用许可。截断时不得按角色卡策略自动扩额重试。
+#[tokio::test]
+async fn generate_raw_single_request_respects_plugin_approval() {
+    let (status, body) = post_json(
+        test_app(),
+        "/api/chat/generate-raw",
+        json!({
+            "messages": [{"role": "user", "content": "[[trunc_text:本次内容|额外请求]]"}],
+            "single_request": true,
+            "max_tokens": 4096
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["text"], "本次内容");
+    assert_eq!(body["truncated"], true);
+    assert_eq!(body["injected"], json!([]));
+}

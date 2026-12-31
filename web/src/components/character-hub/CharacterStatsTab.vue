@@ -1,7 +1,10 @@
 <script setup lang="ts">
 // 角色档案中心 · 页签 1「存档与统计」：
 // 游玩时长 / 聊天总字数 / 互动消息数三格 KPI + 角色/用户双色比例条 + 全部聊天记录/分支卡片
-import type { CharacterOverview, CharacterSessionSummary } from '../../api/characterHub';
+import { computed, ref, watch } from 'vue';
+import { useAppStore } from '../../store';
+import type { HubSession, ChatFormat } from './useHubSessions';
+import type { CharacterOverview } from '../../api/characterHub';
 import {
   formatPlaytime,
   formatRelativeTime,
@@ -13,22 +16,49 @@ import {
 const props = defineProps<{
   overview: CharacterOverview | null;
   loading: boolean;
+  busy: boolean;
+  generating: boolean;
+  owner: string;
+  ownerId: string;
+  rows: HubSession[];
   currentSessionId: string | null;
-  isCurrentCharacter: boolean;
 }>();
 
 const emit = defineEmits<{
+  (e: 'import-session', session?: HubSession, ownerId?: string): void;
   (e: 'refresh'): void;
-  (e: 'new-session'): void;
-  (e: 'open-session', sessionId: string): void;
-  (e: 'rename-session', session: CharacterSessionSummary): void;
-  (e: 'delete-session', session: CharacterSessionSummary): void;
-  (e: 'export-session', session: CharacterSessionSummary, format: 'html' | 'md'): void;
+  (e: 'new-session', ownerId: string): void;
+  (e: 'open-session', session: HubSession): void;
+  (e: 'rename-session', session: HubSession): void;
+  (e: 'delete-session', session: HubSession): void;
+  (e: 'export-session', session: HubSession, format: ChatFormat): void;
 }>();
 
-function isActiveSession(s: CharacterSessionSummary): boolean {
-  return props.isCurrentCharacter && props.currentSessionId === s.id;
+const all = defineModel<boolean>('all', { required: true });
+const store = useAppStore();
+const selectedOwner = ref(props.ownerId);
+watch([all, () => props.ownerId], () => { selectedOwner.value = props.ownerId; });
+const filter = ref('');
+const expanded = ref('');
+const formats: ChatFormat[] = ['json', 'jsonl', 'html', 'md'];
+const sessions = computed(() => {
+  const q = filter.value.trim().toLowerCase();
+  return q ? props.rows.filter(s => [s.title, s.character_name, s.branch_label, s.last_excerpt]
+    .some(t => t?.toLowerCase().includes(q))) : props.rows;
+});
+watch(all, () => { expanded.value = ''; });
+function isActiveSession(s: HubSession): boolean {
+  return props.currentSessionId === s.id;
 }
+
+function pinLeavingRow(el: Element): void {
+  const e = el as HTMLElement;
+  e.style.position = 'absolute';
+  e.style.top = `${e.offsetTop}px`;
+  e.style.left = `${e.offsetLeft}px`;
+  e.style.width = `${e.offsetWidth}px`;
+}
+
 </script>
 
 <template>
@@ -45,14 +75,14 @@ function isActiveSession(s: CharacterSessionSummary): boolean {
         <button
           type="button"
           class="kd-hub-scan-btn"
-          :disabled="loading"
+          :disabled="loading || busy"
           @click="emit('refresh')"
         >
           <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" :class="{ spinning: loading }" aria-hidden="true">
             <path d="M21 12a9 9 0 1 1-2.64-6.36L21 8" />
             <path d="M21 3v5h-5" />
           </svg>
-          {{ loading ? '扫描中…' : '扫描统计' }}
+          {{ loading ? '扫描中…' : '刷新' }}
         </button>
       </div>
 
@@ -107,34 +137,41 @@ function isActiveSession(s: CharacterSessionSummary): boolean {
       </div>
     </section>
 
-    <!-- 2. 全部聊天记录 / 分支 -->
-    <section class="kd-hub-sessions-sec" aria-label="全部聊天记录与分支">
-      <div class="kd-hub-sec-head">
-        <span class="kd-hub-sec-title">
-          全部聊天记录 / 分支（{{ overview?.sessions.length ?? 0 }}）
-        </span>
-        <button type="button" class="kd-hub-new-btn" @click="emit('new-session')">
-          ＋ 新开对话
-        </button>
+    <section class="kd-hub-sessions-sec" aria-label="会话与分支">
+      <div class="hub-tools">
+        <div class="scope" aria-label="会话范围">
+          <button :aria-pressed="!all" :disabled="busy" @click="all = false">本角色</button>
+          <button data-scope="all" :aria-pressed="all" :disabled="busy" @click="all = true">全部角色</button>
+        </div>
+        <input v-model="filter" type="search" class="sv-input" aria-label="查找会话" placeholder="搜索角色或会话名" />
+        <span class="sv-note" aria-live="polite">{{ sessions.length }} 个会话</span>
       </div>
-
-      <div v-if="loading && !overview" class="kd-hub-empty">正在扫描会话存档…</div>
-      <div v-else-if="!overview || overview.sessions.length === 0" class="kd-hub-empty">
-        暂无聊天记录，点右上角「＋ 新开对话」即可开启第一条剧情线。
+      <div class="hub-tools">
+        <select v-if="all" v-model="selectedOwner" class="sv-select owner" aria-label="新会话所属角色" :disabled="busy">
+          <option v-for="c in store.characters" :key="c.id" :value="c.id">为「{{ c.chara_name || c.name }}」</option>
+        </select>
+        <span v-else class="owner">为「{{ owner }}」</span>
+        <button class="kd-hub-new-btn" data-action="new" :disabled="busy || generating" @click="emit('new-session', selectedOwner)">新开对话</button>
+        <button class="kd-hub-new-btn" :disabled="busy || generating" @click="emit('import-session', undefined, selectedOwner)">导入为新会话</button>
       </div>
-
-      <div v-else class="kd-hub-sess-list">
+      <p v-if="generating" class="sv-note">当前回复结束后可以切换、新建和导入会话。</p>
+      <div v-if="(loading || busy) && !sessions.length" class="kd-hub-empty">正在读取会话…</div>
+      <div v-else-if="!sessions.length" class="kd-hub-empty">
+        {{ filter.trim() ? '没有匹配的会话，试试其他名称。' : '这里还没有会话。可以新开对话，或导入 JSON、JSONL 文件。' }}
+      </div>
+      <TransitionGroup v-else name="sv-list" tag="div" class="kd-hub-sess-list" @before-leave="pinLeavingRow">
         <article
-          v-for="s in overview.sessions"
+          v-for="s in sessions"
           :key="s.id"
           class="kd-hub-sess-card"
           :class="{ active: isActiveSession(s) }"
         >
+          <div v-if="all" class="session-owner">{{ s.character_name || '未知角色' }}</div>
           <div class="kd-hub-sess-top">
             <button
               type="button"
-              class="kd-hub-sess-title-btn"
-              @click="emit('open-session', s.id)"
+              class="kd-hub-sess-title-btn" :disabled="busy || generating"
+              @click="emit('open-session', s)"
             >
               <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="kd-hub-sess-ico" aria-hidden="true">
                 <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
@@ -149,7 +186,7 @@ function isActiveSession(s: CharacterSessionSummary): boolean {
               <button
                 type="button"
                 class="kd-hub-op-btn"
-                title="重命名存档"
+                :disabled="busy" title="重命名存档"
                 aria-label="重命名存档"
                 @click.stop="emit('rename-session', s)"
               >
@@ -161,21 +198,17 @@ function isActiveSession(s: CharacterSessionSummary): boolean {
               <button
                 type="button"
                 class="kd-hub-op-btn"
-                title="导出干净阅读 HTML"
-                aria-label="导出干净阅读版"
-                @click.stop="emit('export-session', s, 'html')"
-              >
-                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                  <polyline points="7 10 12 15 17 10" />
-                  <line x1="12" y1="15" x2="12" y2="3" />
-                </svg>
-              </button>
+                aria-label="导出或覆盖导入"
+                :aria-expanded="expanded === s.id"
+                :disabled="busy"
+                @click="expanded = expanded === s.id ? '' : s.id"
+              >文件</button>
               <button
                 type="button"
                 class="kd-hub-op-btn danger"
                 title="删除此存档"
                 aria-label="删除此存档"
+                :disabled="busy"
                 @click.stop="emit('delete-session', s)"
               >
                 <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -188,30 +221,60 @@ function isActiveSession(s: CharacterSessionSummary): boolean {
             </div>
           </div>
 
+          <div v-if="expanded === s.id" class="hub-tools file-actions">
+            <button v-for="fmt in formats" :key="fmt" class="kd-hub-new-btn" :disabled="busy" @click="emit('export-session', s, fmt)">
+              {{ fmt === 'md' || fmt === 'html' ? '阅读版' : '导出' }} {{ fmt.toUpperCase() }}
+            </button>
+            <button class="kd-hub-new-btn replace" :disabled="busy || generating" @click="emit('import-session', s)">覆盖导入…</button>
+          </div>
           <button
             type="button"
+            :disabled="busy || generating"
             class="kd-hub-sess-body-btn"
-            @click="emit('open-session', s.id)"
+            @click="emit('open-session', s)"
           >
-            <p class="kd-hub-sess-excerpt">
+            <p v-if="!all" class="kd-hub-sess-excerpt">
               {{ s.last_excerpt || '暂无消息正文，点击进入对话继续书写。' }}
             </p>
             <div class="kd-hub-sess-meta sv-tnum">
               <span class="kd-hub-sess-meta-left">
-                <span>{{ s.message_count }} 条消息</span>
-                <span>{{ formatWordCountCompact(s.char_count) }}</span>
-                <span>{{ formatStorageBytes(s.storage_bytes) }}</span>
+                <span>{{ s.message_count ?? 0 }} 条消息</span>
+                <span v-if="s.char_count != null">{{ formatWordCountCompact(s.char_count) }}</span>
+                <span v-if="s.storage_bytes != null">{{ formatStorageBytes(s.storage_bytes) }}</span>
               </span>
               <span class="kd-hub-sess-time">{{ formatRelativeTime(s.updated_at) }}</span>
             </div>
           </button>
         </article>
-      </div>
+      </TransitionGroup>
     </section>
   </div>
 </template>
 
 <style scoped>
+.hub-tools, .scope { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.hub-tools { margin-bottom: 10px; }
+.scope { border-bottom: 1px solid var(--sv-line-strong); }
+.scope button { padding: 7px; background: none; color: var(--sv-ink-dim); border: none; border-bottom: 2px solid transparent; }
+.scope button[aria-pressed=true] { font-weight: 700; border-color: currentColor; color: var(--sv-pink-deep); }
+.hub-tools input { min-width: 110px; flex: 1; }
+.owner, .session-owner { overflow-wrap: anywhere; font-size: var(--text-xs); color: var(--sv-ink-dim); }
+.owner { margin-right: auto; max-width: 100%; min-width: 0; }
+select.owner { flex: 1 1 11em; }
+.hub-tools button, .kd-hub-sess-ops button { min-height: 34px; cursor: pointer; }
+.hub-tools .replace { color: var(--sv-red); margin-left: auto; }
+.kd-hub-sess-ops button[aria-expanded] { width: auto; padding: 0 6px; color: var(--sv-ink); font-size: var(--text-xs); }
+.kd-hub-sess-ops button[aria-expanded=true] { background: var(--sv-pink-light); }
+.kd-hub-pill.branch { max-width: 5em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kd-hub-tab-wrap button:disabled { opacity: .55; cursor: default; }
+@media (max-width: 520px) {
+  .owner { width: 100%; }
+  .scope { width: 100%; }
+  .kd-hub-sess-top { flex-wrap: wrap; }
+  .kd-hub-sess-top .kd-hub-sess-title-btn { min-width: min(100%, 9em); }
+  .kd-hub-sess-ops { margin-left: auto; }
+}
+
 .kd-hub-tab-wrap {
   display: flex;
   flex-direction: column;
@@ -376,6 +439,7 @@ function isActiveSession(s: CharacterSessionSummary): boolean {
   color: var(--sv-ink-faint);
 }
 .kd-hub-sess-list {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: var(--space-2-5);

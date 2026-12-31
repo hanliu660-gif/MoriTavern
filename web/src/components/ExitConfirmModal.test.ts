@@ -4,13 +4,14 @@
 //
 // 覆盖:
 //   - 至上主义结构(黑条头 + 装饰方块/斜线 + 后果说明)确实渲染;
-//   - 「取消」:关弹窗 + 发 kedai://close-cancelled(缺此事件壳会把下一次关闭直接放行);
+//   - 「取消」:关弹窗 + 发 kedai://close-cancelled(缺此事件壳会把下一次关闭视为重复请求);
 //   - 「退出」:发 kedai://exit-app;
 //   - 壳事件接线是源码级契约:App.vue 必须 listen 且 onUnmounted 注销(否则重复弹窗)。
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { mount } from '@vue/test-utils';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mount, enableAutoUnmount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 
+enableAutoUnmount(afterEach);
 const memStorage = new Map<string, string>();
 vi.stubGlobal('localStorage', {
   getItem: (k: string) => memStorage.get(k) ?? null,
@@ -31,7 +32,7 @@ import { MODALS, MODAL_FLAGS } from '../modals';
 import ExitConfirmModal from './ExitConfirmModal.vue';
 // 源码级接线契约(?raw 由 vite 提供,仓内既有先例:modals.test.ts)
 import appSource from '../App.vue?raw';
-import sidebarFooterSource from './sidebar/SidebarFooter.vue?raw';
+import readerMenuSource from './reader/menu.ts?raw';
 import uiSectionSource from './settings/UiSection.vue?raw';
 
 /** 断言存在并收窄类型:替代非空断言 `!`(类型护栏 ratchet 只降不升,禁用 `x!` 逃逸)。
@@ -70,14 +71,14 @@ describe('ExitConfirmModal 渲染(至上主义语言)', () => {
     expect(html).toContain('sv-modal');
     expect(html).toContain('sv-modal-head');
     expect(html).toContain('sv-supreme red');
-    expect(html).toContain('退出 MoriTavern');
+    expect(html).toContain('退出酒馆');
     // 后果说明:两平台共用同一文案,用户点之前就知道代价
     expect(html).toContain('未保存的编辑内容将丢失');
-    expect(html).toContain('正在生成或执行中的任务会被中断');
-    // 页脚按钮:取消(primary)/ 退出 MoriTavern(danger)
+    expect(html).toContain('正在生成的回复或图片会中断');
+    // 页脚按钮:取消(primary)/ 退出酒馆(danger)
     expect(html).toContain('sv-btn primary');
     expect(html).toContain('sv-btn danger');
-    expect(html).toContain('退出 MoriTavern');
+    expect(html).toContain('退出酒馆');
   });
 
   it('后果清单为「标题 + 说明」两项,含各自的可操作性补充(视觉重做)', () => {
@@ -88,10 +89,11 @@ describe('ExitConfirmModal 渲染(至上主义语言)', () => {
     expect(wrapper.findAll('.exit-warn-text b').length).toBe(2);
     expect(wrapper.findAll('.exit-warn-text em').length).toBe(2);
     const text = wrapper.find('.exit-warn').text();
-    expect(text).toContain('正在生成或执行中的任务会被中断');
+    expect(text).toContain('正在生成的回复或图片会中断');
     expect(text).toContain('未保存的编辑内容将丢失');
     // 说明补充告知「已产出的还能找回来」,避免用户以为成果全丢而不敢退
-    expect(text).toContain('任务记录');
+    expect(text).toContain('已保存的消息和图片仍可查看');
+    expect(text).not.toContain('任务记录');
   });
 });
 
@@ -99,6 +101,30 @@ describe('ExitConfirmModal 行为', () => {
   beforeEach(() => {
     memStorage.clear();
     vi.mocked(emit).mockClear();
+  });
+
+  it('焦点默认给取消，Esc 也能收起并通知桌面壳', async () => {
+    setActivePinia(createPinia());
+    const uiPrefs = useUiPrefsStore();
+    uiPrefs.exitConfirmOpen = true;
+    const wrapper = mount(ExitConfirmModal, { attachTo: document.body });
+    try {
+      await vi.waitFor(() => expect(document.activeElement).toBe(wrapper.get('.exit-cancel').element));
+      expect(wrapper.get('[role="alertdialog"]').attributes('aria-modal')).toBe('true');
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+      await flush();
+      expect(uiPrefs.exitConfirmOpen).toBe(false);
+      expect(vi.mocked(emit)).toHaveBeenCalledWith('kedai://close-cancelled');
+    } finally { wrapper.unmount(); }
+  });
+
+  it('连点退出只发出一次请求', async () => {
+    const { wrapper } = mountModal();
+    const button = wrapper.get('.exit-confirm');
+    await Promise.all([button.trigger('click'), button.trigger('click')]);
+    await flush();
+    expect(vi.mocked(emit)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(emit)).toHaveBeenCalledWith('kedai://exit-app');
   });
 
   it('点「取消」:关闭弹窗并通知壳复位二次关闭兜底', async () => {
@@ -115,12 +141,12 @@ describe('ExitConfirmModal 行为', () => {
     expect(vi.mocked(emit)).toHaveBeenCalledWith('kedai://close-cancelled');
   });
 
-  it('点「退出 MoriTavern」:发 kedai://exit-app,且不发取消事件', async () => {
+  it('点「退出酒馆」:发 kedai://exit-app,且不发取消事件', async () => {
     const { uiPrefs, wrapper } = mountModal();
     uiPrefs.exitConfirmOpen = true;
     const confirmBtn = must(
-      wrapper.findAll('button').find((b) => b.text() === '退出 MoriTavern'),
-      '应有「退出 MoriTavern」按钮',
+      wrapper.findAll('button').find((b) => b.text() === '退出酒馆'),
+      '应有「退出酒馆」按钮',
     );
     await confirmBtn.trigger('click');
     await flush();
@@ -165,38 +191,31 @@ describe('退出确认的注册表与壳事件接线(源码级契约)', () => {
   it('App.vue 监听壳下发的关闭请求并在卸载时注销监听', () => {
     expect(appSource).toContain('kedai://close-requested');
     expect(appSource).toContain('listen(');
+    expect(appSource).toContain('desktopCloseHandler(');
+    expect(appSource).toContain("emit('kedai://close-cancelled')");
     // 必须注销:热更新/重挂载累积监听器会让一次关闭弹出多个确认框
     expect(appSource).toContain('unregisterCloseRequestListener');
     expect(appSource).toMatch(/onUnmounted\(\s*\(\)\s*=>\s*\{[\s\S]*unregisterCloseRequestListener\(\)/);
   });
 
-  it('Android 二次返回键直接退出:handleAndroidBack 第 0 步判 exitConfirmOpen(2026-09-17)', () => {
+  it('Android 退出确认中再次返回只收起提示，连续返回也不能结束进程', () => {
     const back = appSource.slice(appSource.indexOf('async function handleAndroidBack'));
     const body = back.slice(0, back.indexOf('\n}'));
-    // 第 0 步必须在 MODAL_FLAGS 逆序循环**之前**:exitConfirmOpen 也在该表里,
-    // 先进循环就只会关掉弹窗(旧行为),达不到「再按一次即退出」的效果
-    const checkIdx = body.indexOf('store.exitConfirmOpen');
-    const loopIdx = body.indexOf('MODAL_FLAGS.length');
-    expect(checkIdx, '应检查 exitConfirmOpen').toBeGreaterThan(-1);
-    expect(loopIdx, '应有 MODAL_FLAGS 逆序循环').toBeGreaterThan(-1);
-    expect(checkIdx, 'exitConfirmOpen 特判必须在逆序循环之前').toBeLessThan(loopIdx);
-    // 该分支直接退出(requestExit 发事件),而不是关弹窗
-    const preLoop = body.slice(0, loopIdx);
-    expect(preLoop).toContain('requestExit');
+    expect(body).toMatch(/if \(store\.exitConfirmOpen\)\s*\{\s*store\.cancelExit\(\);\s*return;/);
+    expect(body).not.toContain('requestExit');
+    expect(body).not.toContain('kedai://exit-app');
   });
 
-  it('退出事件统一走 requestExit(入口新增后仍是单一出口)', () => {
-    expect(appSource).toContain('async function requestExit');
-    expect(appSource).toContain("emit('kedai://exit-app')");
+  it('设置中不再提示连续返回会退出，应用级退出事件只由主动确认发送', () => {
+    expect(uiSectionSource).not.toContain('连按两次返回键退出');
+    expect(appSource).not.toContain("emit('kedai://exit-app')");
   });
 
-  it('界面上有可见退出入口(侧栏 + 设置「界面」区),都走确认弹窗而非直接退', () => {
-    // 侧栏底部按钮
-    expect(sidebarFooterSource, '侧栏应有退出按钮').toContain('退出 MoriTavern');
-    expect(sidebarFooterSource, '侧栏退出必须打开确认弹窗').toContain('store.exitConfirmOpen = true');
-    // 设置 → 界面区
-    expect(uiSectionSource, '设置界面区应有退出按钮').toContain('退出 MoriTavern');
-    expect(uiSectionSource, '设置退出必须打开确认弹窗').toContain('store.exitConfirmOpen = true');
+  it('退出酒馆统一走阅读器的确认弹窗，通知页不另设退出按钮', () => {
+    expect(readerMenuSource).toContain('退出酒馆');
+    expect(readerMenuSource).toContain('store.exitConfirmOpen = true');
+    expect(uiSectionSource).not.toContain('退出酒馆');
+    expect(uiSectionSource).not.toContain('exitConfirmOpen');
   });
 
   it('Android 展示二次返回键提示,非 Android 不显示(避免桌面出现无意义的返回键说明)', () => {

@@ -566,3 +566,60 @@ fn backfill_skips_invalid_rows_without_aborting() {
     // 坏行:列保持 '{}',由读取侧回退解析处理(它解析不了 → 各字段为 None,但不报错)
     assert_eq!(derived_of(&db, "c-bad"), "{}");
 }
+
+#[test]
+fn list_and_updates_return_normalized_tags_without_a_full_card() {
+    let (_dir, db, svc) = service("list-tags");
+    let card = json!({"data":{"tags":["  海边 ",null,"潮汐","海边",""]},"first_mes":"你好"});
+    insert_raw(&db, "tagged", &card.to_string(), r#"{"first_mes":"你好"}"#);
+    let old = serde_json::to_value(pick(&svc, "tagged")).unwrap();
+    assert!(old.get("data_raw").is_none());
+    assert_eq!(old["tags"], json!(["海边", "潮汐"]));
+    let save = |tags: &[String]| {
+        serde_json::to_value(
+            svc.update_with_tags("tagged", None, None, None, None, Some(tags))
+                .unwrap(),
+        )
+        .unwrap()
+    };
+    let updated = save(&[" 北港 ".into(), "北港".into(), "山路".into()]);
+    assert_eq!(updated["tags"], json!(["北港", "山路"]));
+    assert_eq!(updated["data_raw"]["data"]["tags"], updated["tags"]);
+    let cache: Value = serde_json::from_str(&derived_of(&db, "tagged")).unwrap();
+    assert_eq!(cache["tags"], updated["tags"]);
+    assert_eq!(
+        serde_json::to_value(pick(&svc, "tagged")).unwrap()["tags"],
+        updated["tags"]
+    );
+    assert_eq!(save(&[])["tags"], json!([]));
+    assert_eq!(
+        serde_json::to_value(pick(&svc, "tagged")).unwrap()["tags"],
+        json!([])
+    );
+}
+
+#[test]
+fn listed_tags_follow_card_precedence_and_need_no_raw_when_cached() {
+    let (_dir, db, svc) = service("tag-order");
+    insert_raw(&db, "flat", r#"{"tags":[],"data":{"tags":["旧"]}}"#, "{}");
+    insert_raw(
+        &db,
+        "top",
+        r#"{"tags":["新"],"data":{"tags":["旧"]}}"#,
+        "{}",
+    );
+    insert_raw(&db, "cached", "{", r#"{"tags":["本机"]}"#);
+    insert_raw(&db, "none", "{}", "{}");
+    for (id, expected) in [
+        ("flat", json!([])),
+        ("top", json!(["新"])),
+        ("cached", json!(["本机"])),
+        ("none", json!([])),
+    ] {
+        assert_eq!(
+            serde_json::to_value(pick(&svc, id)).unwrap()["tags"],
+            expected,
+            "{id}"
+        );
+    }
+}

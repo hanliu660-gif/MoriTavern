@@ -1,0 +1,290 @@
+/* 仅调整编辑器自身。预览画布中的颜色、文字和资源由 PluginPreview 控制。 */
+.mori-studio {
+  --ms-deep: var(--sv-pink-deep);
+  --ms-faint: color-mix(in srgb, var(--ms-deep) 8%, transparent);
+  container: studio / inline-size;
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  background: var(--sv-paper);
+  color: var(--sv-ink);
+  font: .925rem/1.55 var(--font-body);
+  text-align: start;
+  overflow: hidden;
+}
+.mori-studio *, .mori-studio *::before, .mori-studio *::after { box-sizing: border-box; }
+.mori-studio .ms-content {
+  display: flex; flex: 1 1 auto; flex-direction: column;
+  min-height: 0; min-width: 0; overflow: auto; outline: none;
+}
+.mori-studio :is(.ms-home, .ms-body, .ms-dialog, .ms-alerts, .ms-editor) {
+  overflow-wrap: anywhere;
+}
+.mori-studio :where(.ms-home, .ms-body, .ms-dialog) :where(h2, h3, h4, p, pre, ul, ol, fieldset) { margin: 0; }
+.mori-studio :is(.ms-home, .ms-body, .ms-dialog) p { line-height: 1.72; }
+.mori-studio :is(.ms-note, .ms-placeholder, .ms-sample small, .ms-draft small, .ms-record small) {
+  font-size: .825rem; color: var(--sv-ink-dim); line-height: 1.65;
+}
+.mori-studio .ms-risk, .mori-studio .ms-btn.ms-risk { color: var(--sv-red-deep); }
+.mori-studio .ms-subhead { font-size: 1rem; color: var(--sv-ink); line-height: 1.5; font-weight: 650; }
+.mori-studio :is(.ms-scroll, .ms-home-scroll) {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--sv-line-strong) transparent;
+}
+.mori-studio .ms-body { padding: var(--space-4); }
+.mori-studio .ms-body > * + * { margin-block-start: var(--space-3); }
+.mori-studio .ms-placeholder {
+  padding-block: var(--space-5);
+  border-block-start: 1px solid var(--sv-line);
+}
+.mori-studio .ms-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0;
+}
+.mori-studio .ms-between { justify-content: space-between; }
+.mori-studio :where(.ms-btn, .ms-sample, .ms-draft-link, .ms-issue, .ms-tabs button, .ms-paths button) {
+  appearance: none;
+  flex-shrink: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  text-align: start;
+  min-width: 0;
+  min-height: 2.5rem;
+  padding: 0;
+}
+.mori-studio .icon {
+  flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+}
+.mori-studio .ms-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  gap: var(--space-1-5);
+  padding: .45rem .8rem; font-size: .86rem; font-weight: 550; line-height: 1.3;
+  color: var(--sv-ink); background: var(--sv-surface-elevated); text-align: center;
+  border: 1px solid var(--sv-line-strong); border-radius: .6rem;
+}
+.mori-studio .ms-btn.ms-quiet { background: transparent; border-color: transparent; padding: .35rem .5rem; }
+.mori-studio .ms-btn[aria-pressed="true"] { border-color: var(--ms-deep); color: var(--ms-deep); }
+.mori-studio :is(.ms-btn, .ms-sample, .ms-draft-link, .ms-issue, .ms-tabs button, .ms-paths button):disabled,
+.mori-studio .ms-disabled { opacity: .55; cursor: default; }
+.mori-studio :is(.ms-btn, .ms-sample, .ms-draft-link, .ms-issue, .ms-tabs button, .ms-paths button, .ms-compare summary,
+  .ms-input, .ms-name, .ms-code):focus-visible, .mori-studio .ms-upload:focus-within {
+  outline: 2px solid var(--ms-deep); outline-offset: -2px;
+}
+.mori-studio .ms-full { width: 100%; }
+.mori-studio .ms-input {
+  min-width: 0; width: 100%; min-height: 2.6rem;
+  font: inherit; line-height: 1.5;
+  color: var(--sv-ink); background-color: var(--sv-surface-elevated);
+  border: 1px solid var(--sv-line-strong); border-radius: .5rem;
+  padding: .55rem .65rem;
+}
+.mori-studio .ms-input::placeholder, .mori-studio .ms-name::placeholder { color: var(--sv-ink-dim); opacity: 1; }
+.mori-studio .ms-form {
+  display: grid; gap: var(--space-2); grid-template-columns: minmax(0, 1fr);
+}
+.mori-studio .ms-form .ms-input { margin-block-start: var(--space-1); }
+.mori-studio input[type="checkbox"] { accent-color: var(--sv-accent); width: 1.06rem; height: 1.06rem; }
+.mori-studio .ms-list, .mori-studio .ms-paths { list-style: none; margin: 0; padding: 0; }
+.mori-studio .ms-home-scroll { flex: 1; }
+.mori-studio .ms-home {
+  max-width: 58rem; margin-inline: auto;
+  padding: clamp(1.75rem, 8cqw, 6.5rem) clamp(1rem, 4.5cqw, 3rem) var(--space-8);
+}
+.mori-studio .ms-home > * + * { margin-block-start: clamp(2rem, 6cqw, 3.8rem); }
+.mori-studio .ms-lead {
+  display: flex; justify-content: space-between; gap: var(--space-4); align-items: center; flex-wrap: wrap;
+}
+.mori-studio .ms-lead h2 {
+  font: 650 clamp(1.75rem, 4cqw, 2.15rem)/1.4 var(--font-reading-title); letter-spacing: .025em;
+}
+.mori-studio .ms-lead p { margin-top: var(--space-2); color: var(--sv-ink-dim); }
+.mori-studio .ms-lead .ms-btn { padding: .86rem 1rem; }
+.mori-studio .ms-samples {
+  margin-top: var(--space-3); display: grid; gap: var(--space-3); grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.mori-studio .ms-sample {
+  display: grid; align-items: center; grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: var(--space-3); padding: var(--space-4);
+  border: 1px solid var(--sv-line); border-radius: .8rem; background: var(--sv-surface-elevated);
+}
+.mori-studio .ms-sample svg { color: var(--ms-deep); }
+.mori-studio :is(.ms-sample, .ms-record, .ms-draft) small { display: block; margin-top: var(--space-1); }
+.mori-studio .ms-home .ms-note { margin-bottom: var(--space-4); }
+.mori-studio :is(.ms-draft, .ms-record) {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--space-3);
+  border-block-start: 1px solid var(--sv-line); padding-block: var(--space-3);
+}
+.mori-studio .ms-draft-link { flex: 1; }
+.mori-studio .ms-top {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--space-2);
+  padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--sv-line);
+}
+.mori-studio .ms-title {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--space-1-5);
+}
+.mori-studio .ms-name {
+  width: 18rem; flex: 0 1 18rem; min-width: 0; color: var(--sv-ink); background: transparent;
+  font: 600 1.02rem/1.6 var(--font-reading-title);
+  padding: .35rem .45rem; border: 1px solid transparent; border-radius: .4rem;
+}
+.mori-studio .ms-name:focus { border-color: var(--sv-line); background: var(--sv-surface-elevated); }
+.mori-studio .ms-state { white-space: nowrap; }
+.mori-studio .ms-state.changed { color: var(--ms-deep); }
+.mori-studio .ms-state.changed::before { content: '●'; font-size: .65rem; padding-right: .3rem; }
+.mori-studio .ms-tools { display: flex; gap: var(--space-2); }
+.mori-studio .ms-alerts {
+  max-height: 7rem; flex: 0 0 auto; overflow: auto; padding: .55rem 1rem;
+  border-bottom: 1px solid var(--sv-line); font-size: .865rem; background: var(--ms-faint);
+}
+.mori-studio .ms-work {
+  display: grid;
+  grid-template-columns: clamp(11.5rem, 17cqw, 15rem) minmax(0, 1fr) clamp(19.75rem, 29cqw, 30rem);
+  grid-template-rows: minmax(0, 1fr);
+  flex: 1 1 0; min-height: 14rem; min-width: 0;
+}
+.mori-studio .ms-work[data-side="preview"] {
+  grid-template-columns: clamp(11rem, 16cqw, 14rem) minmax(0, 1fr) clamp(21.5rem, 41cqw, 49rem);
+}
+.mori-studio .ms-files { border-inline-end: 1px solid var(--sv-line); }
+.mori-studio .ms-file-summary { padding-block-end: var(--space-2); }
+.mori-studio .ms-file-summary > * + * { display: block; margin-block-start: var(--space-1); }
+.mori-studio .ms-paths button {
+  display: flex; width: 100%; align-items: center; gap: var(--space-2);
+  padding: .6rem .85rem; border-inline-start: 3px solid transparent;
+  font: .84rem/1.5 var(--font-mono); overflow-wrap: anywhere;
+}
+.mori-studio .ms-paths svg { flex-shrink: 0; }
+.mori-studio .ms-paths button[aria-pressed="true"] {
+  color: var(--ms-deep); border-color: var(--ms-deep); background: var(--ms-faint);
+}
+.mori-studio .ms-file-tools { display: flex; flex-direction: column; border-top: 1px solid var(--sv-line); margin-top: var(--space-4); }
+.mori-studio .ms-upload { position: relative; overflow: hidden; }
+.mori-studio .ms-upload input {
+  opacity: 0; cursor: pointer; position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; margin: 0;
+}
+.mori-studio .ms-editor {
+  display: flex; flex-direction: column;
+  min-width: 0; min-height: 0; overflow: auto; background: var(--sv-surface-elevated);
+}
+.mori-studio .ms-editor-head {
+  display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: var(--space-1);
+  min-height: 3rem; padding: .23rem .65rem; border-bottom: 1px solid var(--sv-line);
+}
+.mori-studio .ms-path { font: 600 .88rem/1.5 var(--font-mono); }
+.mori-studio .ms-editor-head .ms-bar { gap: var(--space-1); }
+.mori-studio .ms-rename { padding: var(--space-2); }
+.mori-studio .ms-rename .ms-input { flex: 1 1 8rem; }
+.mori-studio .ms-editor .ms-editor-note { margin: 0; padding: var(--space-2) var(--space-3); }
+.mori-studio .ms-code {
+  display: block;
+  flex: 1 1 auto;
+  width: 100%; min-width: 0; min-height: 8rem;
+  margin: 0; padding: var(--space-4); border: 0; border-radius: 0;
+  resize: none; tab-size: 2; white-space: pre; overflow: auto;
+  font: .925rem/1.75 var(--font-mono); color: var(--sv-ink); background: transparent;
+}
+.mori-studio .ms-media {
+  flex: 1; display: grid; place-content: center; justify-items: center;
+  gap: var(--space-4); padding: var(--space-3); overflow: auto; grid-template-columns: minmax(0, 1fr);
+}
+.mori-studio .ms-media :is(img, audio) { max-width: 100%; max-height: 48dvh; object-fit: contain; }
+.mori-studio .ms-editor-foot {
+  display: flex; justify-content: space-between; border-top: 1px solid var(--sv-line);
+  font: .78rem/1.5 var(--font-mono); padding: .45rem .85rem; color: var(--sv-ink-dim);
+}
+.mori-studio .ms-problems { max-height: 38%; flex-shrink: 0; background: var(--ms-faint); }
+.mori-studio .ms-issue { padding: .5rem 1rem; font-size: .85rem; width: 100%; }
+.mori-studio .ms-side { display: flex; flex-direction: column; min-width: 0; border-inline-start: 1px solid var(--sv-line); }
+.mori-studio .ms-side > .ms-body { flex: 1; }
+.mori-studio .ms-tabs { display: flex; flex-shrink: 0; border-block-end: 1px solid var(--sv-line); }
+.mori-studio .ms-tabs button {
+  flex: 1; min-height: 3rem; font-size: .9rem; text-align: center;
+  border-bottom: 2px solid transparent; color: var(--sv-ink-dim);
+}
+.mori-studio .ms-tabs button[aria-pressed="true"] {
+  font-weight: 650; color: var(--ms-deep); border-color: currentColor;
+}
+.mori-studio .ms-small-tabs { display: none; }
+.mori-studio .ms-ask { display: block; resize: vertical; max-height: 45dvh; min-height: 7rem; }
+.mori-studio .ms-choices { min-width: 0; border: 0; padding: 0; }
+.mori-studio .ms-choices legend { font-size: .88rem; font-weight: 600; padding: 0; }
+.mori-studio .ms-check {
+  display: grid; gap: var(--space-2); min-height: 2.5rem;
+  align-items: center; grid-template-columns: auto minmax(0, 1fr) auto; font-size: .84rem;
+}
+.mori-studio .ms-check small { color: var(--sv-ink-dim); }
+.mori-studio .ms-compare { border-top: 1px solid var(--sv-line); }
+.mori-studio .ms-compare summary { cursor: pointer; font-size: .87rem; font-weight: 600; padding: .65rem 0; }
+.mori-studio .ms-compare h4 { font-size: .84rem; margin-block: var(--space-2); }
+.mori-studio .ms-message { white-space: pre-wrap; }
+.mori-studio .ms-turn { padding: .6rem 0; font-size: .87rem; }
+.mori-studio :is(.ms-diff, .ms-snip) {
+  font: .8rem/1.6 var(--font-mono);
+  background: var(--sv-surface-elevated); border-radius: .45rem; padding: .6rem;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+  min-width: 0; max-height: 52dvh; overflow: auto;
+}
+.mori-studio .ms-snip + .ms-snip { margin-top: var(--space-2); }
+.mori-studio .ms-diff span { display: block; }
+.mori-studio .ms-diff .added {
+  color: var(--sv-green-deep); background: color-mix(in srgb, var(--sv-green) 14%, transparent);
+}
+.mori-studio .ms-diff .removed {
+  color: var(--sv-red-deep); background: color-mix(in srgb, var(--sv-red) 10%, transparent);
+}
+.mori-studio .ms-screen { min-width: 0; margin-inline: auto; }
+.mori-studio .ms-screen.ms-phone {
+  max-width: 23rem; padding: .55rem; border: 1px solid var(--sv-line-strong);
+  border-radius: 1.5rem; background: var(--sv-surface);
+}
+.mori-studio .ms-shade {
+  position: absolute; inset: 0; z-index: 3; display: grid; place-items: center;
+  padding: var(--space-4); background: rgb(0 0 0 / 36%);
+}
+.mori-studio .ms-dialog {
+  width: min(100%, 28rem); max-height: 100%; overflow: auto;
+  padding: var(--space-5); background: var(--sv-surface-elevated); border-radius: .95rem;
+}
+.mori-studio .ms-dialog p { margin-block: var(--space-3) var(--space-5); }
+.mori-studio .ms-dialog .ms-bar { justify-content: flex-end; }
+@media (hover: hover) {
+  .mori-studio :is(.ms-quiet, .ms-sample, .ms-draft-link, .ms-issue, .ms-tabs button, .ms-paths button):enabled:hover {
+    background: var(--ms-faint); color: var(--ms-deep);
+  }
+}
+@container studio (max-width: 55.99rem) {
+  .mori-studio .ms-top { flex-direction: column; align-items: stretch; }
+  .mori-studio .ms-title .ms-name { flex-grow: 1; }
+  .mori-studio .ms-tools { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--space-1); }
+  .mori-studio .ms-tools .ms-btn { padding-inline: .15rem; }
+  .mori-studio .ms-work, .mori-studio .ms-work[data-side="preview"] {
+    grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr);
+  }
+  .mori-studio .ms-small-tabs { display: flex; }
+  .mori-studio :is(.ms-files, .ms-side) { border-inline: 0; }
+  .mori-studio .ms-wide-tabs,
+  .mori-studio .ms-work:not([data-pane="files"]) .ms-files,
+  .mori-studio .ms-work:not([data-pane="edit"]) .ms-editor,
+  .mori-studio .ms-work:is([data-pane="files"], [data-pane="edit"]) .ms-side { display: none; }
+  .mori-studio :is(.ms-input, .ms-code) { font-size: 1rem; }
+  .mori-studio .ms-btn { min-height: 2.75rem; }
+  .mori-studio .ms-screen:not(.ms-phone) { max-width: 42rem; }
+}
+@container studio (max-width: 32rem) {
+  .mori-studio .ms-samples { grid-template-columns: minmax(0, 1fr); }
+  .mori-studio .ms-top { padding: .25rem .4rem .4rem; gap: .2rem; }
+  .mori-studio .ms-tools .ms-btn { font-size: clamp(.735rem, 3.55cqw, .85rem); padding-inline: .05rem; }
+  .mori-studio .ms-tabs button { font-size: .83rem; min-height: 2.75rem; }
+  .mori-studio .ms-editor-head .ms-btn { padding-inline: .4rem; }
+  .mori-studio .ms-code { padding: var(--space-3); }
+}

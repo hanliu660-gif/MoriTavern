@@ -23,10 +23,13 @@ pub fn decide_profile(
     let rating = infer_rating(cfg, director_rating, prompt_and_scene);
 
     if let Some(pid) = explicit_profile_id.map(str::trim).filter(|s| !s.is_empty()) {
+        // 显式选择的引擎已经删除时，禁止回退到另一个可能收费的默认引擎。
         let profile = cfg
-            .profile_by_id(pid)
+            .profiles
+            .iter()
+            .find(|p| p.id == pid)
             .cloned()
-            .ok_or_else(|| format!("未找到生图引擎配置: {pid}"))?;
+            .ok_or_else(|| "所选生图引擎已不存在，请重新选择。".to_string())?;
         return Ok((
             profile.clone(),
             RouteDecision {
@@ -54,6 +57,7 @@ pub fn decide_profile(
                     },
                 ));
             }
+            return Err("分流指定的生图引擎已不存在，请到生图工作台重新选择。".into());
         }
     }
 

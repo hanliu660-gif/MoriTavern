@@ -1,15 +1,16 @@
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
+import { requestTopDialogClose } from '../../composables/useDialogFocus';
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useAppStore } from '../../store';
 import { computeHitRate } from '../../contextStats';
 import {
-  hasRenderableScripts as cardHasRenderableScripts,
+  containsFrontend, hasCardScript, hasRenderableScripts,
   shouldShowJsAuthHint,
   shouldShowRenderHint,
 } from '../../renderHints';
 import { askConfirm, askPrompt, showToast } from '../../composables/useFeedback';
 import { useUserPersona } from '../../composables/useUserPersona';
-import { bindCharacterPreset, listPresets, type PresetLibraryMeta } from '../../api/presets';
+import { useCharacterPresets } from '../../stores/characterPresets';
 import { mergedRegexScripts } from '../../utils/regexMerge';
 
 export function formatSessionUpdatedAt(raw: string): string {
@@ -51,8 +52,8 @@ export function useChatTopbarController() {
   });
 
   // 单卡专属预设绑定（切卡自动生效，不污染全局激活预设）
-  const presetList = ref<PresetLibraryMeta[]>([]);
-  const presetBindings = ref<Record<string, string>>({});
+  const characterPresets = useCharacterPresets();
+  const { presetList, presetBindings } = storeToRefs(characterPresets);
   const activeCharPresetId = computed(() => {
     const cid = currentCharacterId.value;
     return cid ? presetBindings.value[cid] ?? '' : '';
@@ -65,22 +66,24 @@ export function useChatTopbarController() {
 
   async function loadPresetBindings(): Promise<void> {
     try {
-      const res = await listPresets();
-      presetList.value = res.presets ?? [];
-      presetBindings.value = res.character_bindings ?? {};
+      await characterPresets.refresh();
     } catch {
       // 忽略后端暂不可达
     }
   }
 
+  watch(() => store.settingsOpen, open => {
+    if (!open) void loadPresetBindings();
+  });
+
   async function onPickCharacterPreset(presetId: string | null): Promise<void> {
     const cid = currentCharacterId.value;
     if (!cid) return;
     try {
-      const res = await bindCharacterPreset(cid, presetId);
-      presetBindings.value = res.character_bindings ?? {};
-      moreOpen.value = false;
+      await characterPresets.bind(cid, presetId);
+      if (store.currentCharacterId !== cid) return;
       void store.loadPresetRegexScripts(cid);
+      moreOpen.value = false;
       const label = presetId
         ? (presetList.value.find((p) => p.id === presetId)?.name || '专属预设')
         : '跟随全局预设';
@@ -93,10 +96,11 @@ export function useChatTopbarController() {
   async function onPickCharacterMask(personaId: string | null): Promise<void> {
     const cid = currentCharacterId.value;
     if (!cid) return;
+    const revision = store.chatRevision;
     const ok = await userPersona.bindCharacter(cid, personaId);
-    if (ok) {
+    if (ok && currentCharacterId.value === cid && revision === store.chatRevision) {
       moreOpen.value = false;
-      if (currentSessionId.value) void store.loadHistory(currentSessionId.value);
+      if (currentSessionId.value && !store.chatUnavailable && !store.generating) void store.loadHistory(currentSessionId.value);
       const label = personaId
         ? (currentMaskList.value.find((m) => m.id === personaId)?.name || '已切换面具')
         : '全局默认面具';
@@ -113,12 +117,10 @@ export function useChatTopbarController() {
     ),
   );
 
-  /**
-   * 渲染引导条(bug:wuwa 卡「只有文字没有界面」的主要成因是用户不知道要开渲染):
-   * 角色卡含有替换体的启用脚本(即可渲染界面)且 HTML 渲染处于关闭态时,在顶栏下
-   * 显示一键开启提示;关闭动作按角色记忆,换卡后重新评估。
-   */
-  const hasRenderableScripts = computed(() => cardHasRenderableScripts(currentScripts.value));
+  const frontend = computed(() => containsFrontend(store.messages) || hasRenderableScripts(currentScripts.value));
+  const scripted = computed(() => frontend.value && (
+    containsFrontend(store.messages, hasCardScript) || hasRenderableScripts(currentScripts.value, hasCardScript)
+  ));
   const renderHintDismissed = ref<Set<string>>(new Set());
   const jsHintDismissed = ref<Set<string>>(new Set());
   const authorNoteOpen = ref(false);
@@ -148,7 +150,7 @@ export function useChatTopbarController() {
       characterId: id,
       renderHtml: renderHtml.value,
       scriptAuthorized: currentScriptAuthorized.value,
-      hasRenderable: hasRenderableScripts.value,
+      hasRenderable: renderHtml.value ? scripted.value : frontend.value,
       renderHintDismissed: !!id && renderHintDismissed.value.has(id),
       jsHintDismissed: !!id && jsHintDismissed.value.has(id),
     };
@@ -185,7 +187,8 @@ export function useChatTopbarController() {
   /** 重命名当前会话(Phase 3) */
   async function onRenameCurrentSession(): Promise<void> {
     const sid = currentSessionId.value;
-    if (!sid) return;
+    if (!sid || store.chatUnavailable) return;
+    const revision = store.chatRevision;
     const cur = sessions.value.find((s) => s.id === sid);
     const next = await askPrompt({
       title: '重命名会话',
@@ -193,14 +196,14 @@ export function useChatTopbarController() {
       placeholder: '输入新的会话标题',
       confirmText: '保存',
     });
-    if (next === null) return;
+    if (next === null || revision !== store.chatRevision || sid !== currentSessionId.value || store.chatUnavailable) return;
     const trimmed = next.trim();
     if (!trimmed) {
       showToast('会话标题不能为空', 'error');
       return;
     }
     try {
-      await store.renameSession(sid, trimmed);
+      if (!await store.renameSession(sid, trimmed) || revision !== store.chatRevision) return;
       showToast('会话已重命名', 'success');
     } catch (e) {
       showToast(`重命名失败：${(e as Error).message}`, 'error');
@@ -208,6 +211,12 @@ export function useChatTopbarController() {
   }
 
   async function confirmScriptAuthorization(): Promise<void> {
+    const id = currentCharacterId.value;
+    if (!id) return;
+    const revision = store.chatRevision;
+    const hash = store.currentScriptHash;
+    const stillCurrent = () => id === currentCharacterId.value && revision === store.chatRevision &&
+      hash === store.currentScriptHash;
     if (currentScriptAuthorized.value) {
       const ok = await askConfirm({
         title: '撤销脚本授权',
@@ -215,7 +224,7 @@ export function useChatTopbarController() {
         confirmText: '撤销授权',
         danger: true,
       });
-      if (ok) store.revokeCharacterScripts(currentCharacter.value?.id ?? '');
+      if (ok && stillCurrent()) store.revokeCharacterScripts(id);
       return;
     }
     const accepted = await askConfirm({
@@ -227,7 +236,7 @@ export function useChatTopbarController() {
         '授权仅适用于此角色与当前脚本内容；脚本变化后会自动失效。',
       confirmText: '允许执行',
     });
-    if (accepted) store.authorizeCurrentCharacterScripts();
+    if (accepted && stillCurrent()) await store.authorizeCurrentCharacterScripts();
   }
 
   /** 当前请求的 prompt 缓存命中率:命中率计算抽到 contextStats.ts(computeHitRate,与优化面板共用) */
@@ -276,13 +285,27 @@ export function useChatTopbarController() {
 
   async function onClearCurrentSession(): Promise<void> {
     moreOpen.value = false;
+    const id = currentSessionId.value;
+    const count = store.messages.length;
+    if (!id || !count || store.generating || store.chatUnavailable) return;
+    const revision = store.chatRevision;
+    const name = sessions.value.find(s => s.id === id)?.title || '当前会话';
     const ok = await askConfirm({
       title: '清空当前会话',
-      message: '确定清空当前会话全部消息？',
+      message: `将删除「${name}」的全部 ${count} 条消息。保留会话、角色卡和其他会话。此操作无法撤销。`,
       confirmText: '清空',
       danger: true,
     });
-    if (ok) void store.clearCurrentChat();
+    if (!ok) return;
+    if (revision !== store.chatRevision || id !== currentSessionId.value || count !== store.messages.length || store.generating || store.chatUnavailable) {
+      showToast('会话已变化，请重新确认。', 'error');
+      return;
+    }
+    try {
+      await store.clearCurrentChat();
+    } catch (err) {
+      showToast(`清空失败：${(err as Error).message}`, 'error');
+    }
   }
 
   function openAuthorNoteFromMenu(): void {
@@ -298,7 +321,8 @@ export function useChatTopbarController() {
   async function exportCleanFromMenu(format: 'md' | 'html'): Promise<void> {
     moreOpen.value = false;
     const sid = currentSessionId.value;
-    if (!sid) return;
+    if (!sid || store.chatUnavailable) return;
+    const revision = store.chatRevision;
     try {
       const [
         { fetchCleanChatExport },
@@ -309,6 +333,7 @@ export function useChatTopbarController() {
         import('../../exportFile'),
         import('../../composables/useExportFeedback'),
       ]);
+      if (revision !== store.chatRevision || store.chatUnavailable) return;
       const text = await fetchCleanChatExport(sid, format);
       const cur = sessions.value.find((s) => s.id === sid);
       const fileName = `${sanitizeExportFileName(cur?.title || 'story', 'story')}-干净阅读版.${format}`;
@@ -323,7 +348,8 @@ export function useChatTopbarController() {
   async function exportJsonlFromMenu(): Promise<void> {
     moreOpen.value = false;
     const sid = currentSessionId.value;
-    if (!sid) return;
+    if (!sid || store.chatUnavailable) return;
+    const revision = store.chatRevision;
     try {
       const [
         { exportChatJsonl },
@@ -334,6 +360,7 @@ export function useChatTopbarController() {
         import('../../exportFile'),
         import('../../composables/useExportFeedback'),
       ]);
+      if (revision !== store.chatRevision || store.chatUnavailable) return;
       const text = await exportChatJsonl(sid);
       const cur = sessions.value.find((s) => s.id === sid);
       const fileName = `${sanitizeExportFileName(cur?.title || 'chat', 'chat')}.jsonl`;
@@ -351,6 +378,12 @@ export function useChatTopbarController() {
   }
 
   function onAndroidBack(e: Event): void {
+    if (e.defaultPrevented) return;
+    // 作者注和请求预览有自己的焦点与关闭逻辑，确认框打开时也只让最上层处理。
+    if ((authorNoteOpen.value || promptInspectorOpen.value) && requestTopDialogClose()) {
+      e.preventDefault();
+      return;
+    }
     if (sessionSheetOpen.value) {
       e.preventDefault();
       sessionSheetOpen.value = false;
@@ -449,10 +482,13 @@ export function useChatTopbarController() {
     sessionSheetOpen,
     dispatchNav,
     openSessionSheet,
+    currentScripts,
+    frontend,
     renderHintVisible,
     dismissRenderHint,
     enableRenderFromHint,
     jsAuthHintVisible,
+    jsHintDismissed: computed(() => hintState.value.jsHintDismissed),
     dismissJsAuthHint,
     onSessionChange,
     onRenameCurrentSession,

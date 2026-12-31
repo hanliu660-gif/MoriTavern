@@ -4,9 +4,7 @@
 //   - App.vue 的弹窗渲染由 MODALS v-for 派生(声明顺序 = 渲染顺序,后声明者叠在上层);
 //   - App.vue 的 Android 返回键按 MODAL_FLAGS 逆序关闭(即先关最上层弹窗);
 //   - tools/check-arch.mjs 的「组件直改 state」弹窗白名单由本文件解析派生;
-//   - SettingsHub 的 openPanel 参数类型 ModalFlag 取自本文件;
-//   - uiPrefs.ts 的开关 ref 仍逐个声明(保 store.settingsOpen 的布尔类型与绑定活),
-//     其与 MODALS 的一致性由 web/src/modals.test.ts 元测试锁定。
+//     uiPrefs 独立弹窗与 MODALS 的一致性由 web/src/modals.test.ts 元测试锁定。
 // 新增一个弹窗 = 本文件加一条 + uiPrefs.ts 加一个 ref(共 2 处),其余全自动。
 // 解析契约(tools/check-arch.mjs 依赖):每个弹窗必须是单独一行
 // `modal('flag', '中文 label', () => import('./components/X.vue')),`。
@@ -37,21 +35,14 @@ function modal<F extends string, T extends Component>(
  * Android 返回键按 MODAL_FLAGS 逆序关闭,即「先关最上层那个」。
  */
 export const MODALS = [
-  modal('settingsOpen', '综合设置', () => import('./components/SettingsHub.vue')),
   modal('worldBooksOpen', '世界书', () => import('./components/WorldBooksModal.vue')),
-  modal('chatRecordsOpen', '聊天记录', () => import('./components/ChatRecords.vue')),
-  // 附件管理(IMPHUB 步骤 D):技能 / 流程 / 插件 / 预设正则 四页签的文件夹式组织面
-  modal('assetsOpen', '附件管理', () => import('./components/AssetsModal.vue')),
   // 综合导入 / 导出(IMPHUB 步骤 C):一个文件多段导入 + 综合导出件导出
   modal('importBundleOpen', '综合导入', () => import('./components/ImportBundleModal.vue')),
-  modal('contractsOpen', '契约编辑', () => import('./components/ContractsModal.vue')),
-  modal('promptsOpen', '提示词管理', () => import('./components/PromptManager.vue')),
-  modal('scriptsOpen', '脚本管理', () => import('./components/ScriptsModal.vue')),
+  modal('scriptsOpen', '脚本与正则', () => import('./components/ScriptsModal.vue')),
   modal('macrosOpen', '宏调试', () => import('./components/MacrosModal.vue')),
   modal('eventsOpen', '事件监控', () => import('./components/DevToolsModal.vue')),
   modal('optimizeOpen', '优化面板', () => import('./components/OptimizeModal.vue')),
   modal('memoryOpen', '记忆库', () => import('./components/MemoryModal.vue')),
-  modal('repoIndexOpen', '仓库索引', () => import('./components/RepoIndexModal.vue')),
   modal('quickRepliesOpen', '快速回复', () => import('./components/QuickRepliesModal.vue')),
   modal('imageGalleryOpen', '艺术画廊', () => import('./components/image-gen/ImageGalleryModal.vue')),
   modal('branchTreeOpen', '剧情分支树', () => import('./components/BranchTreeModal.vue')),
@@ -59,18 +50,13 @@ export const MODALS = [
   modal('characterHubOpen', '角色档案', () => import('./components/character-hub/CharacterHubModal.vue')),
   modal('groupChatOpen', '多角色群聊', () => import('./components/GroupChatModal.vue')),
   modal('phoneSimOpen', '剧情小手机', () => import('./components/PhoneSimModal.vue')),
-  // 任务执行者管理(独立执行者库:任务模式的执行者与角色扮演角色卡解耦)
-  modal('taskExecutorsOpen', '任务执行者', () => import('./components/TaskExecutorsModal.vue')),
-  // 新手教程(首启引导;2026-09-27 批次)。声明在设置弹窗**之后** = 渲染在其上层:
-  // 教程展开态要盖住由它打开的综合设置(点「带我去设置」时教程最小化为右下角浮条,
-  // 那时才露出下面的设置),故必须在 settingsOpen 之后声明。
   modal('onboardingOpen', '新手教程', () => import('./components/OnboardingModal.vue')),
   // 退出确认(桌面:壳下发 kedai://close-requested;Android:返回键无处可退)。
   // 声明在**末尾** = 渲染在最上层:Android 返回键按 MODAL_FLAGS 逆序关闭,先关它。
   modal('exitConfirmOpen', '退出确认', () => import('./components/ExitConfirmModal.vue')),
 ] as const;
 
-/** 弹窗 flag 字面量联合(设置 Hub 的 openPanel 等参数类型直接取用)。 */
+/** 弹窗 flag 字面量联合(只包含独立弹窗)。 */
 export type ModalFlag = (typeof MODALS)[number]['flag'];
 
 /** 全部弹窗 flag(顺序同渲染顺序)。 */

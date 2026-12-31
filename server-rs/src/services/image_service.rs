@@ -98,8 +98,23 @@ impl ImageService {
 
     /// 落盘:uuid 文件名(含扩展名)+ 原子写;返回可入 extra 的引用(data_url 留空)。
     pub fn save(&self, name: &str, mime: &str, bytes: &[u8]) -> Result<ImageRef, String> {
+        self.save_as(name, mime, bytes, "")
+    }
+
+    // 只有自由生图走这条入口。普通用户上传的同名文件仍由 save 重新分配无前缀的编号。
+    pub fn save_generated(&self, mime: &str, bytes: &[u8]) -> Result<ImageRef, String> {
+        self.save_as("generated", mime, bytes, "mori-art-")
+    }
+
+    fn save_as(
+        &self,
+        name: &str,
+        mime: &str,
+        bytes: &[u8],
+        prefix: &str,
+    ) -> Result<ImageRef, String> {
         let ext = extension_for_mime(mime).ok_or_else(|| format!("不支持的图像 mime:{mime}"))?;
-        let id = format!("{}.{ext}", uuid::Uuid::new_v4());
+        let id = format!("{prefix}{}.{ext}", uuid::Uuid::new_v4());
         write_atomic(&self.dir.join(&id), bytes).map_err(|e| format!("图像落盘失败:{e}"))?;
         #[cfg(target_os = "android")]
         {

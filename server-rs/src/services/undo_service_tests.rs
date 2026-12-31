@@ -26,13 +26,7 @@ fn build_service(dir: &TempDataDir) -> (Arc<Db>, Arc<UndoService>, String) {
     let settings = Arc::new(Mutex::new(RuntimeSettings::from_config(
         &crate::config::test_config(),
     )));
-    let svc = Arc::new(UndoService::new(
-        db.clone(),
-        sessions,
-        memory,
-        settings,
-        dir.path().to_path_buf(),
-    ));
+    let svc = Arc::new(UndoService::new(db.clone(), sessions, memory, settings));
     {
         let conn = db.write();
         conn.execute(
@@ -164,7 +158,7 @@ fn precheck_rejects_tampered_bubble_before() {
 fn precheck_rejects_polluted_payload_shapes() {
     let dir = TempDataDir::new("undo-precheck-pollution");
     let (db, svc, sid) = build_service(&dir);
-    let long_old = "x".repeat(MAX_SNAPSHOT_FILE_BYTES + 1);
+    let long_old = "x".repeat(MAX_SNAPSHOT_CONTENT_BYTES + 1);
     let cases: Vec<(&str, Value)> = vec![
         (
             "before.role 不在 messages.role 白名单",
@@ -207,55 +201,10 @@ fn precheck_rejects_polluted_payload_shapes() {
     }
 }
 
-/// UNDOFIX2-L3:文件快照的 256KB 上限必须在**读入正文之前**判定。
-/// 旧实现先 `read_to_string` 再比长度,超大文件的峰值内存是文件本身大小。
-#[test]
-fn file_entry_checks_size_before_reading() {
-    use std::io::Write;
-    let dir = TempDataDir::new("undo-file-entry-size");
-    let (_db, svc, _sid) = build_service(&dir);
-    let root = svc.file_root("c1");
-    std::fs::create_dir_all(&root).expect("建角色文件区失败");
-    let big = root.join("big.txt");
-    let mut f = std::fs::File::create(&big).expect("建大文件失败");
-    f.write_all(&vec![b'x'; MAX_SNAPSHOT_FILE_BYTES + 1])
-        .expect("写大文件失败");
-    drop(f);
-
-    let entry = svc.file_entry("c1", "big.txt", "file");
-    assert_eq!(
-        entry.get("truncated"),
-        Some(&Value::Bool(true)),
-        "超上限文件必须标 truncated,实际: {entry}"
-    );
-    assert_eq!(
-        entry.get("old"),
-        Some(&Value::Null),
-        "超上限文件不得把正文放进快照,实际: {entry}"
-    );
-
-    // 边界:恰好等于上限仍应完整快照(上限语义是 ≤)
-    let edge = root.join("edge.txt");
-    std::fs::write(&edge, vec![b'y'; MAX_SNAPSHOT_FILE_BYTES]).expect("写边界文件失败");
-    let edge_entry = svc.file_entry("c1", "edge.txt", "file");
-    assert_eq!(
-        edge_entry.get("truncated"),
-        Some(&Value::Bool(false)),
-        "恰好 256KB 应可快照,实际: {edge_entry}"
-    );
-    assert!(
-        edge_entry.get("old").and_then(|v| v.as_str()).is_some(),
-        "恰好 256KB 的正文应在快照内"
-    );
-}
-
 fn memory_ctx(sid: &str) -> ToolContext {
     ToolContext {
         session_id: sid.to_string(),
         character_id: "c1".to_string(),
-        agent_depth: 0,
-        scope: None,
-        budget: None,
     }
 }
 
@@ -356,47 +305,6 @@ fn memory_snapshot_skips_when_dedup_created_false() {
     assert_eq!(count, 0, "去重命中不得留下快照行");
 }
 
-/// P2 回归:气泡删除失败必须上抛并保留快照,不得「报成功 + 清恢复依据」。
-#[test]
-fn restore_propagates_bubble_delete_error_and_keeps_snapshot() {
-    let dir = TempDataDir::new("undo-bubble-delete-error");
-    let (db, svc, sid) = build_service(&dir);
-    let msg = svc
-        .sessions
-        .add_message(&sid, "assistant", "待删除", json!({}))
-        .expect("消息应写入");
-    {
-        let conn = db.write();
-        conn.execute(
-            "INSERT INTO undo_snapshots (id, session_id, tool_name, label, payload, created_at, seq) VALUES ('snap-bubble-del', ?1, 'write', '写入对话气泡', ?2, ?3, 10)",
-            params![
-                sid,
-                json!({ "kind": "bubble_insert", "message_id": msg.id }).to_string(),
-                now_iso()
-            ],
-        )
-        .unwrap();
-        conn.execute_batch(&format!(
-            "CREATE TRIGGER block_msg_delete BEFORE DELETE ON messages \
-             WHEN OLD.id = {} BEGIN SELECT RAISE(ABORT, 'blocked'); END;",
-            msg.id
-        ))
-        .unwrap();
-    }
-    let err = svc
-        .restore("snap-bubble-del")
-        .expect_err("删除失败必须上抛");
-    assert!(err.contains("气泡"), "错误应说明气泡删除失败: {err}");
-    assert!(
-        svc.session_of("snap-bubble-del").is_some(),
-        "失败必须保留快照"
-    );
-    assert!(
-        svc.sessions.get_message(&sid, msg.id).is_some(),
-        "消息应仍在"
-    );
-}
-
 /// P2 回归:记忆删除失败同样必须上抛并保留快照。
 #[test]
 fn restore_propagates_memory_delete_error_and_keeps_snapshot() {
@@ -404,7 +312,7 @@ fn restore_propagates_memory_delete_error_and_keeps_snapshot() {
     let (db, svc, sid) = build_service(&dir);
     let mem = svc
         .memory
-        .insert("c1", None, "manual", "待删除记忆")
+        .insert("c1", Some(&sid), "tool", "待删除记忆")
         .expect("记忆应写入");
     {
         let conn = db.write();
@@ -430,96 +338,20 @@ fn restore_propagates_memory_delete_error_and_keeps_snapshot() {
     assert!(svc.memory.get(mem.id).is_some(), "记忆应仍在");
 }
 
-/// UNDOFIX2-L1:任务引擎的虚拟会话(`task:{id}`)没有 sessions 行,快照写进去
 /// 也永远恢复不了(restore 以 sessions 为权威),属纯孤儿负债 —— 写入侧必须跳过。
 #[test]
-fn task_virtual_session_produces_no_snapshot() {
-    let dir = TempDataDir::new("undo-task-skip");
-    let (_db, svc, _sid) = build_service(&dir);
-    let ctx = memory_ctx("task:t-1234");
-    let stager = svc.snapshot_before("memory_write", &json!({ "fact": "任务内记忆" }), &ctx, None);
-    assert!(
-        stager.is_none(),
-        "task:* 虚拟会话不得产生快照(restore 必然失败)"
-    );
-    // 普通会话仍正常产快照,证明跳过是按前缀精确判定而非误伤
-    let normal = svc.snapshot_before(
-        "memory_write",
-        &json!({ "fact": "普通会话记忆" }),
-        &memory_ctx("sess-normal"),
-        None,
-    );
-    assert!(normal.is_some(), "普通会话必须照常产快照");
+fn missing_session_produces_no_snapshot() {
+    let dir = TempDataDir::new("undo-nonexistent-session");
+    let (_db, svc, sid) = build_service(&dir);
+    let args = json!({"fact":"普通会话记忆"});
+    assert!(svc
+        .snapshot_before("memory_write", &args, &memory_ctx("missing"), None)
+        .is_none());
+    assert!(svc
+        .snapshot_before("memory_write", &args, &memory_ctx(&sid), None)
+        .is_some());
 }
 
-/// UNDOFIX2-L1 清理侧:删除任务要清掉 `task:{id}` 的历史快照行
-/// (写入侧已跳过,这里覆盖升级前遗留的行)。
-///
-/// 断言执行的是 `TaskService::delete` 内同一条清理语句:构造完整 TaskService 需要
-/// 9 个依赖(引擎/流程/执行器等),而本项要证明的只是「按 `task:{id}` 精确清理且
-/// 不误伤其它会话」,故直接对着库验证该语句的语义。
-#[test]
-fn deleting_task_session_prunes_orphan_snapshots() {
-    let dir = TempDataDir::new("undo-task-prune");
-    let (db, _svc, sid) = build_service(&dir);
-    {
-        let conn = db.write();
-        conn.execute(
-            "INSERT INTO undo_snapshots (id, session_id, tool_name, label, payload, created_at, seq) \
-             VALUES ('snap-task-old', 'task:t-del', 'update_variables', '旧快照', '{\"kind\":\"vars\",\"before\":\"{}\"}', ?1, 900)",
-            params![now_iso()],
-        )
-        .expect("插任务快照行失败");
-        conn.execute(
-            "INSERT INTO undo_snapshots (id, session_id, tool_name, label, payload, created_at, seq) \
-             VALUES ('snap-task-other', 'task:t-other', 'update_variables', '别家快照', '{\"kind\":\"vars\",\"before\":\"{}\"}', ?1, 902)",
-            params![now_iso()],
-        )
-        .expect("插他任务快照行失败");
-        conn.execute(
-            "INSERT INTO undo_snapshots (id, session_id, tool_name, label, payload, created_at, seq) \
-             VALUES ('snap-keep', ?1, 'update_variables', '应保留', '{\"kind\":\"vars\",\"before\":\"{}\"}', ?2, 901)",
-            params![sid, now_iso()],
-        )
-        .expect("插会话快照行失败");
-    }
-    {
-        let conn = db.write();
-        conn.execute(
-            "DELETE FROM undo_snapshots WHERE session_id = ?1",
-            params!["task:t-del"],
-        )
-        .expect("清理语句应执行成功");
-    }
-    let conn = db.read().unwrap();
-    let task_rows: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM undo_snapshots WHERE session_id = 'task:t-del'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(task_rows, 0, "被删任务的孤儿快照必须清掉");
-    let other_rows: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM undo_snapshots WHERE session_id = 'task:t-other'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(other_rows, 1, "其它任务的快照不得被误删");
-    let kept: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM undo_snapshots WHERE id = 'snap-keep'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(kept, 1, "无关会话的快照不得被误删");
-}
-
-/// 3.8:undo_snapshots 每个会话保留最近 N 条,超出部分裁剪最旧的
-/// (原本只增不减,长会话会无限累积 payload)。
 #[test]
 fn snapshot_retention_prunes_oldest_per_session() {
     let dir = TempDataDir::new("undo-retention");
@@ -557,49 +389,52 @@ fn snapshot_retention_prunes_oldest_per_session() {
     );
 }
 
-/// UNDOFIX2-L3 剩余项:replace 一次 N 个文件的**总字节**预算。
-/// 单个 256KB 上限挡不住累加;超预算的项要与「单文件超限」同语义标 truncated。
 #[test]
-fn replace_snapshot_enforces_total_byte_budget() {
-    let dir = TempDataDir::new("undo-replace-budget");
-    let (_db, svc, _sid) = build_service(&dir);
-    let root = svc.file_root("c1");
-    std::fs::create_dir_all(&root).expect("建角色文件区失败");
-    // 每个 256KB(恰好等于单文件上限),共 20 个 = 5MB > 4MB 总预算。
-    // 单个都合法,只有累计预算能拦住——这正是本用例要证明的。
-    let chunk = vec![b'z'; MAX_SNAPSHOT_FILE_BYTES];
-    let mut ops = Vec::new();
-    for i in 0..20 {
-        let name = format!("f{i}.txt");
-        std::fs::write(root.join(&name), &chunk).expect("写测试文件失败");
-        ops.push(json!({ "target": "file", "path": name }));
+fn tavern_only_rejects_even_valid_historical_file_snapshot_without_mutation() {
+    let dir = TempDataDir::new("undo-retired-files");
+    let (db, svc, sid) = build_service(&dir);
+    let parent = dir.join("character_files/c1");
+    std::fs::create_dir_all(&parent).unwrap();
+    let path = parent.join("story.md");
+    std::fs::write(&path, "保留内容").unwrap();
+    let payload = json!({"kind":"files","entries":[{"path":"story.md","entry_type":"file","existed":true,"old":"覆盖","truncated":false}]});
+    db.write().execute("INSERT INTO undo_snapshots (id,session_id,tool_name,label,payload,created_at,seq) VALUES ('legacy',?1,'write','旧文件',?2,'t',100)",params![sid,payload.to_string()]).unwrap();
+    let result = svc.restore("legacy");
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "保留内容");
+    assert!(result.is_err());
+    assert_eq!(svc.session_of("legacy").as_deref(), Some(sid.as_str()));
+}
+
+#[test]
+fn tavern_only_does_not_remove_wrong_session_or_manual_memories() {
+    let dir = TempDataDir::new("undo-owned-memory");
+    let (db, svc, sid) = build_service(&dir);
+    let other = svc.sessions.create("c1", Some("另一份")).unwrap().id;
+    for (seq, session, kind) in [(10, &other, "tool"), (11, &sid, "manual")] {
+        let mem = svc
+            .memory
+            .insert("c1", Some(session), kind, &format!("记忆 {seq}"))
+            .unwrap();
+        let payload = json!({"kind":"memory_insert","inserted_id":mem.id});
+        let snap = format!("wrong-{seq}");
+        db.write().execute("INSERT INTO undo_snapshots (id,session_id,tool_name,label,payload,created_at,seq) VALUES (?1,?2,'memory_write','异常',?3,'t',?4)",params![snap,sid,payload.to_string(),seq]).unwrap();
+        assert!(svc.restore(&snap).is_err());
+        assert!(svc.memory.get(mem.id).is_some());
+        assert!(svc.session_of(&snap).is_some());
     }
-    let ctx = memory_ctx("sess-budget");
-    let (payload, _label) = svc
-        .build_payload("replace", &json!({ "operations": ops }), &ctx)
-        .expect("应产生 replace 快照");
-    let files = payload.get("files").and_then(|v| v.as_array()).unwrap();
-    let total: usize = files
-        .iter()
-        .filter_map(|e| e.get("old").and_then(|v| v.as_str()))
-        .map(|s| s.len())
-        .sum();
-    assert!(
-        total <= MAX_SNAPSHOT_TOTAL_BYTES,
-        "快照正文总量 {total} 不得超过总预算 {MAX_SNAPSHOT_TOTAL_BYTES}"
-    );
-    let truncated = files
-        .iter()
-        .filter(|e| e.get("truncated") == Some(&Value::Bool(true)))
-        .count();
-    assert!(
-        truncated > 0,
-        "5MB 总量必须有项被标截断,实际全部完整({} 项)",
-        files.len()
-    );
-    assert_eq!(
-        files.len(),
-        20,
-        "被截断的文件仍须留条目,restore 才能明确报「快照不完整」"
-    );
+}
+
+#[test]
+fn tavern_only_variable_patches_are_undoable_in_a_real_session() {
+    let dir = TempDataDir::new("undo-patch");
+    let (_db, svc, sid) = build_service(&dir);
+    let payload = json!({"patches":[{"op":"delta","path":"生命","value":1}]});
+    for tool in ["apply_patch", "update_variables"] {
+        assert!(svc
+            .snapshot_before(tool, &payload, &memory_ctx(&sid), None)
+            .is_some());
+        assert!(svc
+            .snapshot_before(tool, &payload, &memory_ctx("missing"), None)
+            .is_none());
+    }
 }

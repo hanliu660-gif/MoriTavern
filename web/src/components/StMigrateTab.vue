@@ -2,10 +2,10 @@
 // SillyTavern 一键扫描与迁入页签（本机目录自动探测 / 手动路径 / 官方备份 ZIP）。
 // 只读扫描源目录，绝不读取 secrets.json，跳过 backups/ 与 thumbnails/。
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { checkTransferFile } from '../utils/transferFiles';
 import { useAppStore } from '../store';
-import { isAndroid, requestAllFilesAccess } from '../platform';
+import { isAndroid } from '../platform';
 import * as api from '../api';
-import { getDataLocation } from '../api/dataLocation';
 import type {
   DetectedStInstall,
   MigrateCategoryReceipt,
@@ -19,11 +19,11 @@ const props = defineProps<{
   initialZip?: File | null;
 }>();
 
+const emit = defineEmits<{ busy: [value: boolean] }>();
 const store = useAppStore();
 
-const sourceMode = ref<'local' | 'zip'>(props.initialZip ? 'zip' : 'local');
+const sourceMode = ref<'local' | 'zip'>(isAndroid || props.initialZip ? 'zip' : 'local');
 const detecting = ref(false);
-const androidNeedsStoragePerm = ref(false);
 const installs = ref<DetectedStInstall[]>([]);
 const manualPath = ref('');
 const selectedUser = ref('');
@@ -37,6 +37,7 @@ let uploadAbort: AbortController | null = null;
 
 const scanning = ref(false);
 const importing = ref(false);
+watch(importing, value => emit('busy', value), { flush: 'sync' });
 const scan = ref<StScanReport | null>(null);
 const report = ref<StMigrateReport | null>(null);
 const feedback = ref<{ kind: 'ok' | 'err'; text: string } | null>(null);
@@ -62,7 +63,7 @@ const CATEGORIES: readonly CategoryCardDef[] = [
   { key: 'characters', label: '角色卡', desc: 'PNG / CHARX / JSON，含内嵌世界书与头像' },
   { key: 'worldbooks', label: '世界书', desc: '还原 charLore 角色绑定与全局启用状态' },
   { key: 'chats', label: '聊天记录', desc: '.jsonl 无损保留 swipes、swipe_id 与扩展元数据' },
-  { key: 'presets', label: 'ST 原生预设', desc: '仅 Chat Completion，保留 12 锚点与采样参数' },
+  { key: 'presets', label: '预设', desc: '仅 Chat Completion，保留 12 锚点与采样参数' },
   { key: 'regex_scripts', label: '全局正则', desc: 'settings.json 内的显示层与提示词正则' },
   { key: 'quick_replies', label: '快速回复 QR', desc: 'QuickReplies v2 快捷词与开关状态' },
   { key: 'personas', label: '人设面具', desc: 'Persona 设定及角色专属锁定关系' },
@@ -77,30 +78,11 @@ const selectedCount = computed(() => {
   return total;
 });
 
-async function refreshAndroidStoragePerm(): Promise<void> {
-  if (!isAndroid) return;
-  try {
-    const dl = await getDataLocation();
-    androidNeedsStoragePerm.value = Boolean(dl.needs_permission);
-  } catch {
-    /* 忽略 */
-  }
-}
-
-async function grantAndroidStorageAndDetect(): Promise<void> {
-  await requestAllFilesAccess();
-  // 留给系统设置返回后点重新探测的清晰反馈
-  feedback.value = {
-    kind: 'ok',
-    text: '请在系统页面开启「允许管理所有文件」，返回后点击「重新探测」即可自动扫描 TT / ST / SD 目录。',
-  };
-}
-
 async function runDetect(): Promise<void> {
+  if (isAndroid) return;
   detecting.value = true;
   feedback.value = null;
   try {
-    await refreshAndroidStoragePerm();
     installs.value = await api.detectLocalStInstalls();
     if (installs.value.length > 0 && !manualPath.value) {
       manualPath.value = installs.value[0].root_path;
@@ -121,7 +103,10 @@ function pickInstall(inst: DetectedStInstall): void {
 
 async function runLocalScan(): Promise<void> {
   const path = manualPath.value.trim();
-  if (!path || scanning.value) return;
+  if (!path || scanning.value || importing.value) return;
+  scan.value = null;
+  try { checkTransferFile(path); }
+  catch (e) { feedback.value = { kind: 'err', text: (e as Error).message }; return; }
   scanning.value = true;
   feedback.value = null;
   report.value = null;
@@ -155,7 +140,13 @@ function releaseUploadedZip(): void {
 }
 
 async function handleZipFile(file: File): Promise<void> {
+  if (scanning.value || importing.value) return;
   releaseUploadedZip();
+  scan.value = null;
+  report.value = null;
+  zipFile.value = null;
+  try { checkTransferFile(file.name); }
+  catch (e) { feedback.value = { kind: 'err', text: (e as Error).message }; return; }
   zipFile.value = file;
   scanning.value = true;
   uploadStage.value = 'uploading';
@@ -215,7 +206,7 @@ async function refreshStoresAfterImport(res: StMigrateReport): Promise<void> {
 }
 
 async function runImport(): Promise<void> {
-  if (!scan.value || importing.value) return;
+  if (!scan.value || scanning.value || importing.value || !selectedCount.value) return;
   importing.value = true;
   feedback.value = null;
   report.value = null;
@@ -262,6 +253,13 @@ function receiptLine(r: MigrateCategoryReceipt): string {
   return parts.join(' · ');
 }
 
+watch(sourceMode, () => {
+  scan.value = null;
+  report.value = null;
+  feedback.value = null;
+  if (sourceMode.value === 'local') { releaseUploadedZip(); zipFile.value = null; }
+});
+
 onMounted(() => {
   if (props.initialZip) {
     sourceMode.value = 'zip';
@@ -287,13 +285,14 @@ watch(
 </script>
 
 <template>
-  <div class="stm-root">
+  <div class="stm-root" :inert="importing">
     <!-- 安全承诺与来源切换 -->
     <div class="stm-banner">
       <div class="stm-pill-bar">
         <button
+          v-if="!isAndroid"
           type="button"
-          class="stm-pill"
+          class="stm-pill" :disabled="scanning || importing"
           :class="{ active: sourceMode === 'local' }"
           @click="sourceMode = 'local'"
         >
@@ -301,7 +300,7 @@ watch(
         </button>
         <button
           type="button"
-          class="stm-pill"
+          class="stm-pill" :disabled="scanning || importing"
           :class="{ active: sourceMode === 'zip' }"
           @click="sourceMode = 'zip'"
         >
@@ -312,24 +311,11 @@ watch(
     </div>
 
     <!-- 来源 A：本机目录 -->
-    <div v-if="sourceMode === 'local'" class="stm-card">
+    <div v-if="!isAndroid && sourceMode === 'local'" class="stm-card">
       <div class="stm-card-head">
         <b>探测本机酒馆数据目录</b>
         <button type="button" class="sv-btn ghost sv-btn-sm shrink-0 whitespace-nowrap" :disabled="detecting" @click="runDetect">
           {{ detecting ? '探测中…' : '重新探测' }}
-        </button>
-      </div>
-
-      <div v-if="isAndroid && androidNeedsStoragePerm" class="stm-perm-bar">
-        <span class="sv-note stm-zero-margin">
-          尚未开启「所有文件访问」权限，无法直接扫描手机中的 TT / SillyDroid / ST 目录或 Download 大备份包。
-        </span>
-        <button
-          type="button"
-          class="sv-btn primary sv-btn-sm shrink-0 whitespace-nowrap"
-          @click="grantAndroidStorageAndDetect"
-        >
-          授权所有文件访问
         </button>
       </div>
 
@@ -348,29 +334,16 @@ watch(
           </span>
         </button>
       </div>
-      <div v-else-if="isAndroid" class="stm-perm-bar">
-        <span class="sv-note stm-zero-margin">
-          <b>安卓系统隔离说明：</b>Android 11+ 禁止应用直接读取 TauriTavern（TT）私有安装目录（即使开启所有文件权限也不允许越权访问其他 App 私有区）。<br />
-          请先在 <b>TT → 设置 → 导出数据</b>生成 <code>tauritavern-data-*.zip</code> 到手机下载目录，再点「重新探测」或直接点右侧按钮选择该备份包一键迁入。
-        </span>
-        <button
-          type="button"
-          class="sv-btn primary sv-btn-sm shrink-0 whitespace-nowrap"
-          @click="sourceMode = 'zip'"
-        >
-          选择 TT 备份 ZIP →
-        </button>
-      </div>
       <p v-else class="sv-note stm-zero-margin">
         未自动探测到常见目录；可手动粘贴酒馆数据根目录、用户目录或本机 .zip 备份包完整路径（免拷贝零内存直读）。
       </p>
 
       <div class="stm-path-row">
         <input
-          v-model="manualPath"
-          type="text"
+          v-model="manualPath" :disabled="scanning || importing" type="text"
           class="sv-input stm-path-input"
           placeholder="粘贴酒馆目录或本机 .zip 备份包完整路径"
+          @input="scan = null; selectedUser = ''"
           @keydown.enter="runLocalScan"
         />
         <button
@@ -531,7 +504,6 @@ watch(
 .stm-card { border: var(--bw-thin) solid var(--sv-line-strong); border-radius: var(--radius); padding: var(--space-3); background: var(--sv-surface-elevated); display: flex; flex-direction: column; gap: var(--space-2-5); }
 .stm-card-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); font-size: var(--text-sm); color: var(--sv-ink); }
 .stm-detected-list { display: flex; flex-direction: column; gap: var(--space-1-5); }
-.stm-perm-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2) var(--space-2-5); border: var(--bw-thin) dashed var(--sv-pink-deep); border-radius: var(--radius); background: var(--sv-pink-light); }
 .stm-detected-item { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2) var(--space-2-5); border: var(--bw-thin) solid var(--sv-line); border-radius: var(--radius); background: var(--sv-surface); color: var(--sv-ink); cursor: pointer; text-align: left; }
 .stm-detected-item.active { border-color: var(--sv-pink-deep); background: var(--sv-pink-light); }
 .stm-detected-path { font-size: var(--text-xs); font-weight: 600; word-break: break-all; }

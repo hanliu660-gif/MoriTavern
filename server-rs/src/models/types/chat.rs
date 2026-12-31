@@ -15,6 +15,8 @@ pub struct CharacterRecord {
     /// 完整 V2 JSON,未知字段无损保留;列表接口序列化为 null 时省略
     #[serde(skip_serializing_if = "Option::is_none")]
     pub data_raw: Option<Value>,
+    /// 与书架共用的轻量标签，未设置时为 []。
+    pub tags: Vec<String>,
     /// 开场白(first_mes,从 data_raw 提取,供编辑弹窗)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub first_mes: Option<String>,

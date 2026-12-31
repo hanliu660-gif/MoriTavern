@@ -121,7 +121,9 @@ const VERBOSE = process.argv.includes('--verbose');
  */
 const FIRST_PAINT_BUDGET_GZ = 317030;
 // 2026-12-09 校准 962,000 → 1,064,500（实测 967,738 gz + 10%；快捷工具箱四入口改造新增懒加载 ScriptsRegexTab / ScriptsMvuTab 与世界书两层总览，首屏仍 254.5KB / 317KB 零膨胀）
-const ALL_ASSETS_BUDGET_GZ = 1064500;
+// 2026-12-28 四主题阅读页、独立设置与快捷工具合入。全部资产实测 1,112,569 gz，
+// 按既有规则预留 10%。首屏实测 266,373 gz，首屏和未登记分块预算保持原值。
+const ALL_ASSETS_BUDGET_GZ = 1223900;
 
 /**
  * 单 chunk 预算:键为「去哈希后的文件名」(`index.js` / `index.css` / `vendor.js` …)。
@@ -129,8 +131,12 @@ const ALL_ASSETS_BUDGET_GZ = 1064500;
  * 哈希会随内容变化,故**必须按去哈希名索引**,不能写死文件名。
  */
 const CHUNK_BUDGETS_GZ = {
+  // 2026-12-28 阅读版四个独立分块实测 66,267 / 25,172 / 16,425 / 13,390 gz。
+  'Volume.js': 72900,
+  'useChatTopbarController.js': 27700,
+  'illustrated.css': 18100,
+  'ConnectionProfilesSection.js': 14800,
   'index.js': 144616,
-  'flow-vendor.js': 79000,
   'vendor.js': 78000,
   'content-rendering.js': 49500,
   'vue-vendor.js': 37500,
@@ -153,27 +159,6 @@ const CHUNK_BUDGETS_GZ = {
   //   实测 90,263 gz(不进首屏,首屏 216.7KB / 317KB),按协议上调至实测 + 10% ≈ 99,300。
   //   2026-12-08 WP-06 校准 99,300 → 115,800（实测 105,202 gz + 10%；懒加载 chunk 不进首屏，新增 ChatEmptyStage 欢迎台/QuickBar/群聊条与资源帧兼容增强）
   'ChatWindow.js': 115800,
-  //   TMSHOW-2(2026-11-01)首调:实测 16,805 → 18,500。增长来自任务执行三档
-  //   显示(TaskTranscript + TaskTraceItem 两个组件 + utils/taskTranscript 纯函数);
-  //   TaskBoard 是任务台的懒加载 chunk,不进首屏。
-  //   TMSHOW-4(2026-11-04)复核:实测 17,800(raw 50,833),预算 18,500 未超,**不动**;
-  //   但旧注释记的 16,805 已过期,余量只有 700B(3.8%),按协议更新实测基准。
-  //   首屏同批复核为 188,954 / 317,030(旧注释记 187,320 已过期)。
-  //   UIFOLD(2026-11-07)上调:实测 19,131(raw 54,446)→ 21,100(实测 + ~10%)。
-  //   增长源经 diff 确认是**单一新静态 import**:`task/TaskAuthorizationPanel.vue`
-  //   (三档授权的确认卡:风险徽标 / 原因 / 参数折叠 / 两个动作按钮 / 终态回执)。
-  //   不是「重依赖落进小 chunk」——同批 TaskBoard 的其余 import 与合并前逐行一致,
-  //   也没有把设置区或画布类重依赖吸进来。TaskBoard 是懒加载 chunk,不进首屏
-  //   (首屏同批复核 191,678 / 317,030,余量 125KB)。
-  //   TASKUX-P1(2026-12-02)上调:实测 22,197(raw 62,370)→ 24,500(实测 + ~10%)。
-  //   增长源为任务模式第一阶段体验重构(均为既有任务台子组件的功能增强,无新增外部重依赖):
-  //   TaskBoardEmpty 居中发起台 / TaskTraceItem 语义摘要 / FileChangesPanel 红绿 diff 着色 /
-  //   TaskAuthorizationPanel 倒计时与「本任务允许/全部允许」/ TaskResultPanel sticky 追问与一键修复。
-  //   TaskBoard 仍为懒加载 chunk,不进首屏(首屏实测 194KB / 317KB)。
-  'TaskBoard.js': 24500,
-  // 2026-12-06:设置中心懒加载 chunk(不进首屏)新增酒馆 .jsonl 聊天导入/导出与全局副 API/备用地址入口;
-  // 实测 12,084 gz,按协议上调至实测 + 10% ≈ 13,300。
-  'SettingsHub.js': 13300,
   // 2026-12-06:综合导入导出弹窗懒加载 chunk(不进首屏)新增 ZIP 魔数识别与 ST/TT/SillyDroid 自动路由;
   // 实测 12,106 gz,按协议上调至实测 + 10% ≈ 13,400。
   'ImportBundleModal.js': 13400,
@@ -277,6 +262,15 @@ if (missing.length) {
 
 // ===== 检查 3:逐 chunk 预算 =====
 const files = readdirSync(ASSETS).filter((f) => /\.(js|css)$/.test(f));
+// 工作台的 JavaScript 检查只在编辑器需要时加载，不能并回每次启动的通用依赖。
+const syntax = files.filter(f => /^vendor-acorn-[A-Za-z0-9_-]+\.js$/.test(f));
+if (syntax.length !== 1) {
+  fail.push('插件语法检查应有且只有一个独立的 Acorn 依赖包。');
+} else {
+  if (firstPaint.includes(syntax[0])) fail.push('首屏不能预载插件语法检查器。');
+  if (gz(join(ASSETS, syntax[0])) > 40000) fail.push('插件语法检查器 gzip 超过 40,000 字节。');
+}
+
 const perChunk = [];
 let allGz = 0;
 for (const f of files) {
@@ -284,6 +278,9 @@ for (const f of files) {
   const g = gz(abs);
   allGz += g;
   const key = dehash(f);
+  if (/^(?:TaskBoard|SettingsHub|flow-vendor|ExtensionWidgetModal|PromptManager)\.(?:js|css)$/.test(key)) {
+    fail.push('本次构建残留已退役的界面或模块 ' + f);
+  }
   const budget = CHUNK_BUDGETS_GZ[key] ?? DEFAULT_CHUNK_BUDGET_GZ;
   perChunk.push({ file: f, key, gz: g, raw: raw(abs), budget, listed: key in CHUNK_BUDGETS_GZ });
 }
@@ -321,7 +318,7 @@ for (const key of Object.keys(CHUNK_BUDGETS_GZ)) {
 }
 
 // ===== 报告 =====
-console.log('========== Kedai 前端体积预算(bundle budget)==========');
+console.log('========== 森屿前端体积预算(bundle budget)==========');
 console.log(`  入口:${entry}`);
 console.log(
   `  首屏预载:${preload.length} 项(${preload.join(', ')})`,

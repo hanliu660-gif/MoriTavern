@@ -158,4 +158,75 @@ describe('GlobalSelectEnhancer', () => {
       expect(document.body.querySelector('.sv-gs-popover')).toBeNull();
     }
   });
+
+  it('正文滑动不监听移动事件，下拉框和关联标签都能区分滑动与首次轻触', async () => {
+    const add = vi.spyOn(document, 'addEventListener');
+    const remove = vi.spyOn(document, 'removeEventListener');
+    const wrapper = mount(GlobalSelectEnhancer, { attachTo: document.body });
+    cleanups.push(() => wrapper.unmount());
+    const host = createHostSelect(
+      '<p>正文</p><label for="item"><span>标签</span></label><select id="item"><option>A</option></select>',
+    );
+    const sel = host.querySelector('select')!;
+    const label = host.querySelector('span')!;
+    function touch(target: Element, type: string, x = 0): void {
+      const event = new Event(type, { bubbles: true });
+      Object.defineProperty(event, 'touches', {
+        value: type === 'touchend' ? [] : [{ clientX: x, clientY: 10 }],
+      });
+      target.dispatchEvent(event);
+    }
+    const swipe = (target: Element) => {
+      touch(target, 'touchstart');
+      touch(target, 'touchmove', 20);
+      touch(target, 'touchend');
+    };
+    swipe(host.querySelector('p')!);
+    expect(add.mock.calls.filter(([name]) => name === 'touchmove')).toHaveLength(0);
+    for (const target of [sel, label]) {
+      swipe(target);
+      sel.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      expect(sel.hasAttribute('data-sv-select-open')).toBe(false);
+    }
+    expect(remove.mock.calls.filter(([name]) => name === 'touchmove')).toHaveLength(2);
+    touch(label, 'touchstart');
+    touch(label, 'touchend');
+    sel.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    await nextTick();
+    expect(sel.getAttribute('data-sv-select-open')).toBe('true');
+    expect(remove.mock.calls.filter(([name]) => name === 'touchmove')).toHaveLength(3);
+  });
+
+  it('正式 Android 返回只关闭最上层下拉框，关闭和卸载后释放滚动与尺寸监听', async () => {
+    const add = vi.spyOn(document, 'addEventListener');
+    const remove = vi.spyOn(document, 'removeEventListener');
+    const resize = vi.spyOn(window, 'removeEventListener');
+    const wrapper = mount(GlobalSelectEnhancer, { attachTo: document.body });
+    const host = createHostSelect('<select><option>A</option></select>');
+    const sel = host.querySelector('select')!;
+    const back = () => window.dispatchEvent(new CustomEvent('kedai:back', { cancelable: true }));
+    const underneath = vi.fn();
+    window.addEventListener('kedai:back', underneath);
+    cleanups.push(() => window.removeEventListener('kedai:back', underneath));
+    try {
+      expect(add.mock.calls.filter(([name]) => name === 'scroll')).toHaveLength(0);
+      sel.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+      expect(back()).toBe(false);
+      await nextTick();
+      expect(underneath).not.toHaveBeenCalled();
+      expect(sel.hasAttribute('data-sv-select-open')).toBe(false);
+      expect(remove.mock.calls.filter(([name]) => name === 'scroll')).toHaveLength(1);
+      expect(resize.mock.calls.filter(([name]) => name === 'resize')).toHaveLength(1);
+      expect(back()).toBe(true);
+      expect(underneath).toHaveBeenCalledOnce();
+      sel.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+      await nextTick();
+      expect(sel.hasAttribute('data-sv-select-open')).toBe(true);
+    } finally {
+      wrapper.unmount();
+    }
+    expect(remove.mock.calls.filter(([name]) => name === 'scroll')).toHaveLength(2);
+    expect(resize.mock.calls.filter(([name]) => name === 'resize')).toHaveLength(2);
+    expect(back()).toBe(true);
+  });
 });

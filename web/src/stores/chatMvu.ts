@@ -14,6 +14,8 @@ import { broadcastMvuUpdate } from '../utils/sandboxBroadcast';
 
 export interface ChatMvuDeps {
   currentSessionId: Ref<string | null>;
+  chatRevision?: Ref<number>;
+  chatUnavailable?: Ref<boolean>;
   messages: Ref<UiMessage[]>;
   mvuVariables: Ref<MvuVars>;
   initVarEntries: Ref<Record<string, string>>;
@@ -39,7 +41,11 @@ function toSnapshotPayload(v: MvuVars): api.MvuSnapshot {
 }
 
 export function createChatMvuOps(deps: ChatMvuDeps) {
-  const { currentSessionId, messages, mvuVariables, initVarEntries } = deps;
+  const { currentSessionId, chatRevision, chatUnavailable, messages, mvuVariables, initVarEntries } = deps;
+
+  function active(sid: string, revision?: number): boolean {
+    return currentSessionId.value === sid && chatRevision?.value === revision && !chatUnavailable?.value;
+  }
 
   /** 消息完成时更新变量树、派发完整 MVU 生命周期事件并持久化快照 */
   async function applyMvuUpdate(m: { id: number; content: string; extra?: Record<string, unknown> }): Promise<void> {
@@ -95,6 +101,7 @@ export function createChatMvuOps(deps: ChatMvuDeps) {
    */
   async function recalculateMvuAfterEdit(sid: string, editedIdx: number): Promise<void> {
     const before = cloneMvuVars(mvuVariables.value);
+    const revision = chatRevision?.value;
     const edited = messages.value[editedIdx];
     if (!edited || edited.role !== 'assistant') {
       const replayed = withInitVarSeed(replayMvuVariables(messages.value), initVarEntries.value);
@@ -163,7 +170,7 @@ export function createChatMvuOps(deps: ChatMvuDeps) {
     emitMvuEvent(MVU_EVENTS.VARIABLE_UPDATE_ENDED, state, before);
     broadcastMvuUpdate(state, before);
 
-    if (currentSessionId.value !== sid) return;
+    if (!active(sid, revision)) return;
     if (edited.id > 0 && typeof api.saveMessageVariables === 'function') {
       try {
         await api.saveMessageVariables(sid, edited.id, editedSnap);
@@ -171,7 +178,7 @@ export function createChatMvuOps(deps: ChatMvuDeps) {
         console.warn('保存编辑后的变量快照失败', e);
       }
     }
-    if (typeof api.saveAssistantVars === 'function') {
+    if (active(sid, revision) && typeof api.saveAssistantVars === 'function') {
       try {
         await api.saveAssistantVars(sid, state.stat_data);
       } catch (e) {
@@ -188,6 +195,7 @@ export function createChatMvuOps(deps: ChatMvuDeps) {
     schema?: unknown;
     initialized_lorebooks?: unknown;
   }): Promise<void> {
+    if (chatUnavailable?.value) return;
     const stat =
       next?.stat_data && typeof next.stat_data === 'object' && !Array.isArray(next.stat_data)
         ? (next.stat_data as Record<string, unknown>)
@@ -250,6 +258,8 @@ export function createChatMvuOps(deps: ChatMvuDeps) {
 
   /** 变量树回滚:取截断点前最近一条 assistant 消息的 extra.mvu 快照推回后端并重放 */
   async function rollbackMvuToMessages(sid: string, kept: UiMessage[], contextLabel: string): Promise<boolean> {
+    const revision = chatRevision?.value;
+    if (!active(sid, revision)) return false;
     try {
       const before = cloneMvuVars(mvuVariables.value);
       let snap: api.MvuSnapshot | undefined;
@@ -261,13 +271,13 @@ export function createChatMvuOps(deps: ChatMvuDeps) {
         }
       }
       await api.saveAssistantVars(sid, snap?.stat_data ?? {});
-      if (currentSessionId.value !== sid) return false;
+      if (!active(sid, revision)) return false;
       mvuVariables.value = withInitVarSeed(replayMvuVariables(kept), initVarEntries.value);
       broadcastMvuUpdate(mvuVariables.value, before);
     } catch (e) {
       console.warn(`回滚变量树失败(仅影响变量状态,不影响${contextLabel})`, e);
     }
-    return true;
+    return active(sid, revision);
   }
 
   return { applyMvuUpdate, recalculateMvuAfterEdit, replaceMvuVariables, rollbackMvuToMessages };

@@ -1,42 +1,53 @@
 ---
-title: 写卡作者兼容规范
-section: 创作者与 API
-order: 8
-description: MoriTavern 沙箱内置的 MVU、TavernHelper、真 jQuery 3.7.1 + Lodash 4.17.21 与 SillyTavern.getContext() 兼容 API 清单与最佳实践。
+title: 互动卡、脚本与变量
+section: 模型与创作
+order: 6
+description: 启用卡片显示，单独核对脚本授权，了解 MVU 和酒馆助手兼容范围。
+updated: 2027-01-01
 ---
 
-# 写卡作者兼容规范（MVU / TavernHelper / ST）
+# 互动卡、脚本与变量
 
-森屿酒馆在隔离沙箱中内置了 **MVU（MagVarUpdate）**、**酒馆助手（TavernHelper）** 与 **SillyTavern Context** 兼容垫片，绝大部分主流状态栏卡与互动角色卡无需额外安装扩展即可运行。
+> 本页按当前开发源码编写，说明角色卡内部的显示和交互。酒馆插件的入口见[扩展管理](./extensions.md)。
 
-## 一、已原生支持的沙箱全局接口
+## 先显示卡片，再决定是否运行脚本
 
-### 1. `window.Mvu` 变量生态
+1. 打开角色会话。新资料默认显示静态 HTML，已有资料保留原设置。若只看到代码，可点「开启 HTML 查看卡片」，或在「更多会话操作」中打开「角色卡 HTML 渲染」。
+2. 先看静态内容能否正常显示。只有确实需要脚本且信任卡片来源时，才点「查看并授权角色卡 JS」，核对角色与脚本后再决定。
+3. 需要查看脚本提供的操作时，点「酒馆工具箱 → 扩展与玩法 → 脚本面板」。没有可用面板时，先检查此卡是否真的提供了面板。
+4. 想只看文字时，关闭当前角色的 HTML 渲染。要撤销脚本授权，前往「设置 → 外观与体验 → 通知与工具」中的脚本授权记录。关闭 HTML 不会撤销授权。
 
-- `Mvu.getVariables()` / `Mvu.getMvuData()`：返回解包后的 `{ stat_data, display_data, delta_data }`
-- `Mvu.replaceMvuData(data)`：安全写回并同步持久化到宿主消息变量树（内置根键保护，防止残缺树覆盖全量状态）
-- `Mvu.parseMessage(text)`：提取并清洗 `<UpdateVariable>` 标签块
-- `Mvu.events`：全部 6 个标准事件常量（`VARIABLE_INITIALIZED`、`VARIABLE_UPDATE_STARTED`、`COMMAND_PARSED`、`VARIABLE_UPDATE_ENDED`、`BEFORE_MESSAGE_UPDATE`、`SINGLE_VARIABLE_UPDATED`）
-- `Mvu.on` / `Mvu.off` / `Mvu.emit` / `Mvu.waitGlobalInitialized`
+重新导入、替换角色或恢复资料后，授权状态可能改变。请按当前角色重新核对，不要根据另一张卡的运行结果判断。
 
-### 2. `window.TavernHelper` 与常用裸全局
+## 互动卡排查顺序
 
-| 分类 | 已支持方法 |
+| 现象 | 优先检查 |
 | --- | --- |
-| **变量读写** | `getVariables`、`getVariable`、`replaceVariables`、`insertOrAssignVariables`、`insertVariables`、`deleteVariable`、`updateVariablesWith`、`getAllVariables` |
-| **消息与生成** | `getChatMessages`（支持索引/负深度/`0-{{lastMessageId}}`/`all`）、`setChatMessages`、`createChatMessages`、`deleteChatMessages`、`getLastMessageId`、`getCurrentMessageId`、`generateRaw`、`getTokenCountAsync` |
-| **世界书** | `getCharLorebooks`、`getCharWorldbookNames`、`getCurrentCharPrimaryLorebook`、`getLorebookEntries`、`getWorldbook`、`setLorebookEntries`、`createLorebookEntries`、`updateWorldbookWith` |
-| **事件与按钮** | `eventOn`、`eventOnce`、`eventOff`、`eventEmit`、`eventEmitAndWait`、`eventClearEvent`、`eventClearAll`、`appendInexistentScriptButtons`、`replaceScriptButtons`、`getScriptButtons`、`getButtonEvent` |
-| **宏与音频** | `substitudeMacros` / `substituteMacros`（支持 `{{user}}`、`{{char}}`、`{{lastMessageId}}`、`{{getvar::...}}`、`{{getglobalvar::...}}`）、`playAudio`、`pauseAudio`、`getAudioList`、`replaceAudioList`、`appendAudioList`、`getAudioSettings`、`setAudioSettings`、`getCurrentAudio` |
-| **基础库与渲染** | 真实内置 **jQuery 3.7.1**（`$` / `jQuery`）与 **Lodash 4.17.21**（`_`）、`z`（zod 子集）、`toastr`、`errorCatched`、`getScriptId`、`navigator.clipboard.writeText`、`[RENDER:BEFORE/AFTER]`、开局路线选择器与世界书开关交互 |
+| 只看到文字或代码 | 卡片是否有 HTML 内容，当前是否开启渲染，是否处在安全模式 |
+| 有状态栏但按钮没反应 | 脚本授权、卡片所需的兼容接口和当前会话是否匹配 |
+| 数值没有变化 | 在「请求预览 → 世界书与诊断」查看 MVU 与模板信息，检查回复是否包含预期变量更新 |
+| 读到某张卡时卡顿 | 在「设置 → 帮助与应用 → 进入安全模式」暂停 HTML 和脚本渲染，确认普通正文是否恢复 |
 
-### 3. `window.SillyTavern.getContext()`
+## 写卡时可以依赖哪些能力
 
-提供 `chat`、`characters`、`characterId`、`name1`、`name2`、`chatMetadata`、`extensionSettings`、`event_types`、`eventSource`、`saveSettingsDebounced`、`saveMetadata`、`substituteParams`、`executeSlashCommands`、`callPopup`、`registerMacro`、`getTokenCountAsync`。
+森屿提供一部分 SillyTavern 和酒馆助手兼容接口。不同卡片的脚本环境可能不同，建议先检测所需方法，再显示对应按钮。
 
-## 二、安全边界与写卡建议（避免踩坑）
+- **MVU**。`Mvu.getMvuData` 与 `Mvu.getVariables` 可读取变量。`Mvu.parseMessage` 处理消息中的更新内容。使用 `Mvu.replaceMvuData` 前先保留原数据并确认作用范围。
+- **酒馆助手**。`TavernHelper` 提供消息、变量、世界书、事件和按钮等兼容方法。只需要查看内容时优先用读取接口。
+- **会话上下文**。`SillyTavern.getContext()` 提供部分角色与会话信息。卡片运行在单独的沙箱中，请用卡片自己的页面元素和受支持的接口，避免依赖宿主应用的页面结构。
 
-1. **沙箱内禁止直接外网请求**：为了保护用户隐私与防盗密钥，角色卡沙箱内禁用了 `fetch` / `XMLHttpRequest` / `WebSocket`；请将所有样式与逻辑内联在卡内，不要依赖外部 CDN JS/CSS。
-2. **不要直接跨帧读写 `window.parent.document`**：森屿使用现代 Vue 3 架构（不存在旧版 ST 的 `#chat` / `#send_textarea` DOM 结构），跨帧读写会触发沙箱拦截；请优先使用 `TavernHelper` 与 `Mvu` 标准接口。
-3. **脚本语法建议**：支持多段 `<script>` 独立作用域与顶层 `await`，如使用 ESM `import`/`export` 会由兼容层自动剥离。
-4. **遇到不兼容的角色卡？** 欢迎在 [GitHub Issues](https://github.com/hanliu660-gif/MoriTavern/issues) 附上报错信息或脱敏样本卡，我们会持续把真实卡片纳入自动化回归测试并补齐兼容垫片！
+例如，制作状态栏时可以先检查变量接口。没有接口时仍保留可以阅读的说明。
+
+```js
+const hasVariables = typeof window.Mvu?.getMvuData === 'function'
+const status = document.querySelector('[data-variable-status]')
+if (status) status.textContent = hasVariables ? '可读取变量' : '当前仅显示静态内容'
+```
+
+## 核对世界书写入结果
+
+当前开发版里，脚本调用 `createWorldbookEntries` 或 `deleteWorldbookEntries` 后，请检查回执的 `ok`，再读取 `new_entries` 或 `deleted_entries` 确认具体条目。部分完成时 `code` 为 `partial`，只包含已经确认的变化。
+
+拒绝或取消授权后，请停止写入。遇到超时，先重读世界书再决定是否补写，尤其是重新打开应用之后。
+
+报告兼容问题时，请附应用版本、出现问题的步骤和最小示例。先移除私人剧情、个人信息和服务凭据。

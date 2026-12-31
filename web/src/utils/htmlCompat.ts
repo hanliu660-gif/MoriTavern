@@ -1,6 +1,17 @@
 // htmlCompat.ts — L1 纯文本/HTML 兼容工具(ESM 剥离 + display:none 隐藏块剔除)
 // 供 render.ts(L1) 与 sandbox/boot-script.ts(L3) 共享,无外部依赖。
 
+const SHIMMED_BARE_SPEC =
+  /^(?:vue|pinia|lodash(?:-es)?|zod|mvu|magvar(?:update)?|yaml|js-yaml|jquery|async-wait-until)(?:[@/].*)?$/i;
+const SHIMMED_CDN_SPEC =
+  /^https?:\/\/[^/\s]+\/(?:[^?\s#]*\/)?(?:vue|pinia|lodash(?:-es)?|zod|mvu|magvar(?:update)?|yaml|js-yaml|jquery|async-wait-until)(?:@[^/?#\s]*)?(?:\/|\+esm|\?|#|$)/i;
+
+export function isShimmedEsmSpecifier(spec: string): boolean {
+  const clean = spec.trim();
+  if (!clean) return false;
+  return SHIMMED_BARE_SPEC.test(clean) || SHIMMED_CDN_SPEC.test(clean);
+}
+
 /**
  * 剥离经典沙箱不支持的 ESM 语法(import / export),保留绑定与可执行语句:
  * - 字符串/模板字符串/注释内文本原样不动;
@@ -10,7 +21,11 @@
  * - 其余 `export default <expr>` 改写为 `globalThis.__kdDefaultExport = <expr>`;
  * - `export { ... }` / `export * from '...'` 整条剥除。
  */
-export function stripEsmSyntax(code: string): string {
+export function stripEsmSyntax(
+  code: string,
+  // 可见面板需区分“已在本地提供依赖”和“只剥除了语法”，避免空面板报告已挂载。
+  info?: { module: boolean; unsupportedImport: boolean },
+): string {
   const n = code.length;
   let out = '';
   let i = 0;
@@ -94,14 +109,22 @@ export function stripEsmSyntax(code: string): string {
   const rewriteStaticImport = (stmt: string): string => {
     const trimmed = stmt.trim().replace(/;\s*$/, '');
     // `import 'spec'` 副作用导入直接剥除
-    if (/^import\s*['"]/.test(trimmed)) return '';
+    if (/^import\s*['"]/.test(trimmed)) {
+      // 内置库可以提供绑定，却不会替代第三方入口脚本执行挂载操作。
+      if (info) info.unsupportedImport = true;
+      return '';
+    }
     // `import type ...` 纯类型导入直接剥除
     if (/^import\s+type(?![A-Za-z0-9_$])/.test(trimmed)) return '';
     // 兼容压缩打包产物无空格写法：`import{a as b}from'spec'`、`import*as ns from'spec'`
     const m = /^import(?:\s+|(?=[{*]))([\s\S]+?)\s*from\s*(['"])([\s\S]+?)\2$/.exec(trimmed);
-    if (!m) return '';
+    if (!m) {
+      if (info) info.unsupportedImport = true;
+      return '';
+    }
     const clause = m[1].trim();
     const spec = m[3];
+    if (info && !isShimmedEsmSpecifier(spec)) info.unsupportedImport = true;
     const shimExpr = `(globalThis.__kdImportShim?globalThis.__kdImportShim(${JSON.stringify(spec)}):{})`;
 
     // `import * as ns from 'spec'` / `import*as ns from'spec'`
@@ -191,6 +214,7 @@ export function stripEsmSyntax(code: string): string {
       if (code[after] === '.') {
         const metaStart = skipWsAndComments(after + 1);
         if (code.startsWith('meta', metaStart) && !isIdentChar(code[metaStart + 4])) {
+          if (info) info.module = true;
           out += '({url:""})';
           i = metaStart + 4;
           atStmtStart = false;
@@ -198,6 +222,7 @@ export function stripEsmSyntax(code: string): string {
         }
       }
       if (code[after] === '(') {
+        if (info) info.unsupportedImport = true;
         let p = after + 1;
         let depth = 1;
         while (p < n && depth > 0) {
@@ -219,6 +244,7 @@ export function stripEsmSyntax(code: string): string {
       if (braceDepth === 0 && atStmtStart) {
         const end = consumeStaticImport(i);
         if (end !== null) {
+          if (info) info.module = true;
           out += rewriteStaticImport(code.slice(i, end));
           i = end;
           atStmtStart = true;
@@ -234,6 +260,7 @@ export function stripEsmSyntax(code: string): string {
       !isIdentChar(code[i - 1]) &&
       !isIdentChar(code[i + 6])
     ) {
+      if (info) info.module = true;
       const after = skipWsAndComments(i + 6);
       const rest = code.slice(after);
       if (/^default(?![A-Za-z0-9_$])/.test(rest)) {
@@ -275,6 +302,7 @@ export function stripEsmSyntax(code: string): string {
           q = skipWsAndComments(q);
         }
         if (code.startsWith('from', q) && !isIdentChar(code[q + 4])) {
+          if (info) info.unsupportedImport = true;
           const strStart = skipWsAndComments(q + 4);
           if (code[strStart] === '"' || code[strStart] === "'") {
             q = skipWsAndComments(skipString(strStart));
@@ -289,6 +317,7 @@ export function stripEsmSyntax(code: string): string {
     if (isIdentChar(ch)) {
       let end = i + 1;
       while (end < n && isIdentChar(code[end])) end++;
+      if (info && braceDepth === 0 && code[i - 1] !== '.' && code.slice(i, end) === 'await') info.module = true;
       out += code.slice(i, end);
       i = end;
       atStmtStart = false;
@@ -461,6 +490,17 @@ export function formatFencedYamlCards(text: string): string {
 // 及各类社区自定义变体 <think_nya~>/<think_fox~>/<thinkfox~>/<think_xxx>/<xxx_think>/<report_nya> 等）
 const THINK_TAG_NAME_SRC =
   '(?:think(?:[-_][a-z0-9_-]{1,24}|[a-z0-9]{2,16})?|thought(?:[-_][a-z0-9_-]{1,24}|s)?|cot(?:[-_][a-z0-9_-]{1,24})?|reasoning|scratchpad|[a-z0-9]{1,16}[-_]think|report_nya)';
+const SINGLE_THINK_RE = new RegExp(
+  `^<(${THINK_TAG_NAME_SRC})~?\\s*>[\\s\\S]*?</\\1~?\\s*>(?:\\s*<!--\\s*</think>\\s*-->)?`,
+  'i',
+);
+
+/** 仅完整独立的思考块可降级为原生折叠，跨正文、多个块的脚本仍由作者控制。 */
+export function isSingleThinkBlock(text: string): boolean {
+  const match = SINGLE_THINK_RE.exec(text);
+  return !!match && match[0].length === text.length;
+}
+
 const FALLBACK_THINK_HINT_RE = new RegExp(`<${THINK_TAG_NAME_SRC}~?\\s*>`, 'i');
 const FALLBACK_THINK_FENCE_OR_CLOSED_RE = new RegExp(
   `(^\\\`\\\`\\\`[^\\r\\n]*\\r?\\n[\\s\\S]*?^\\\`\\\`\\\`[ \\t]*$)|<(${THINK_TAG_NAME_SRC})~?\\s*>([\\s\\S]*?)</\\2~?\\s*>(?:\\s*<!--\\s*</think>\\s*-->)?`,
@@ -470,7 +510,7 @@ const FALLBACK_FENCE_SCAN_RE = /^```[^\r\n]*\r?\n[\s\S]*?^```[ \t]*$/gm;
 const FALLBACK_THINK_OPEN_RE = new RegExp(`<(${THINK_TAG_NAME_SRC})~?\\s*>`, 'i');
 // 未闭合思维链的止损边界：绝不吞掉尾部追加的状态栏占位符，也不吞掉另起一行正式开始的正文/选项/变量块
 const UNCLOSED_THINK_STOP_RE =
-  /(?:^|\r?\n)[ \t]*<(?:StatusPlaceHolderImpl\b|(?:ag_scene|content|choices|options|summary|fox_selc|fox_front|UpdateVariable|VariableUpdate|JSONPatch)\b[^>]*>)/i;
+  /(?:^|\r?\n)[ \t]*<(?:StatusPlaceHolderImpl\b|(?:ag_scene|game|content|choices|options|summary|fox_selc|fox_front|UpdateVariable|VariableUpdate|JSONPatch)\b[^>]*>)/i;
 
 const THINK_FAMILY_DETECTORS: ReadonlyArray<{ sourceRe: RegExp; scriptRe: RegExp }> = [
   {
@@ -513,13 +553,18 @@ function splitUnclosedThinkTail(rest: string): { thinkBody: string; remainder: s
   };
 }
 
-function buildFallbackThinkDetails(tag: string, rawBody: string, unclosed: boolean): string {
+function buildFallbackThinkDetails(
+  tag: string,
+  rawBody: string,
+  unclosed: boolean,
+  renderBody?: (text: string) => string,
+): string {
   const body = rawBody.trim().replace(/<\/details\s*>/gi, '&lt;/details&gt;');
   if (!body) return '';
   const label = tag.toLowerCase().startsWith('report') ? '思考报告' : '思考过程';
   const charCount = body.replace(/\s+/g, '').length;
   const suffix = unclosed ? '（未闭合）' : '';
-  return `\n\n<details class="sv-think-fold"><summary>${label}${suffix} · ${charCount} 字</summary>\n\n${body}\n\n</details>\n\n`;
+  return `\n\n<details class="sv-think-fold"><summary>${label}${suffix} · ${charCount} 字</summary>\n\n${renderBody ? renderBody(rawBody.trim()) : body}\n\n</details>\n\n`;
 }
 
 /**
@@ -529,6 +574,7 @@ function buildFallbackThinkDetails(tag: string, rawBody: string, unclosed: boole
 export function extractFallbackThinkBlocks(
   text: string,
   onBlock: (detailsMarkdown: string) => string,
+  renderBody?: (text: string) => string,
 ): string {
   if (!text || !FALLBACK_THINK_HINT_RE.test(text)) return text;
 
@@ -537,7 +583,7 @@ export function extractFallbackThinkBlocks(
     FALLBACK_THINK_FENCE_OR_CLOSED_RE,
     (full, fence: string | undefined, tag: string | undefined, body: string | undefined) => {
       if (fence !== undefined) return fence;
-      const details = buildFallbackThinkDetails(tag ?? 'think', body ?? '', false);
+      const details = buildFallbackThinkDetails(tag ?? 'think', body ?? '', false, renderBody);
       return details ? onBlock(details) : '';
     },
   );
@@ -555,7 +601,7 @@ export function extractFallbackThinkBlocks(
       const openIdx = cursor + open.index;
       const bodyStart = openIdx + open[0].length;
       const { thinkBody, remainder } = splitUnclosedThinkTail(afterClosed.slice(bodyStart));
-      const details = buildFallbackThinkDetails(open[1], thinkBody, true);
+      const details = buildFallbackThinkDetails(open[1], thinkBody, true, renderBody);
       return afterClosed.slice(0, openIdx) + (details ? onBlock(details) : '') + remainder;
     }
     cursor = fenceMatch.index + fenceMatch[0].length;
@@ -567,7 +613,7 @@ export function extractFallbackThinkBlocks(
     const openIdx = cursor + tailOpen.index;
     const bodyStart = openIdx + tailOpen[0].length;
     const { thinkBody, remainder } = splitUnclosedThinkTail(afterClosed.slice(bodyStart));
-    const details = buildFallbackThinkDetails(tailOpen[1], thinkBody, true);
+    const details = buildFallbackThinkDetails(tailOpen[1], thinkBody, true, renderBody);
     return afterClosed.slice(0, openIdx) + (details ? onBlock(details) : '') + remainder;
   }
   return afterClosed;

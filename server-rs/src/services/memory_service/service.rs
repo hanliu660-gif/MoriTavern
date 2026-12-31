@@ -671,10 +671,52 @@ impl MemoryService {
     /// 严格删除:SQL 失败上抛(`Ok(false)` = 行本来就不存在),同步清理对应向量行。
     /// 回退等「删除必须被证实」的调用方用它,避免把写库失败当成幂等成功。
     pub fn try_delete(&self, id: i64) -> Result<bool, String> {
+        self.delete_inner(id, None)
+    }
+
+    fn ensure_undo_owner(
+        conn: &rusqlite::Connection,
+        id: i64,
+        character: &str,
+        session: &str,
+    ) -> Result<(), String> {
+        let wrong: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM memory_entries WHERE id=?1 AND (character_id IS NOT ?2 OR source_session_id IS NOT ?3 OR kind IS NOT 'tool'))",
+            params![id,character,session], |r|r.get(0)
+        ).map_err(|e|format!("记忆归属校验失败: {e}"))?;
+        if wrong {
+            return Err("记忆不属于本会话的工具写入".into());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn check_undo_owner(
+        &self,
+        id: i64,
+        character: &str,
+        session: &str,
+    ) -> Result<(), String> {
+        let conn = self.db.read().map_err(|e| e.to_string())?;
+        Self::ensure_undo_owner(&conn, id, character, session)
+    }
+
+    pub(crate) fn undo_insert(
+        &self,
+        id: i64,
+        character: &str,
+        session: &str,
+    ) -> Result<bool, String> {
+        self.delete_inner(id, Some((character, session)))
+    }
+
+    fn delete_inner(&self, id: i64, undo_owner: Option<(&str, &str)>) -> Result<bool, String> {
         let mut conn = self.db.write();
         let tx = conn
             .transaction()
             .map_err(|e| format!("开启删除记忆 #{id} 事务失败: {e}"))?;
+        if let Some((character, session)) = undo_owner {
+            Self::ensure_undo_owner(&tx, id, character, session)?;
+        }
         let removed = tx
             .execute("DELETE FROM memory_entries WHERE id = ?1", params![id])
             .map_err(|e| format!("删除记忆 #{id} 失败: {e}"))?;

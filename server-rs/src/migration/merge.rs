@@ -13,19 +13,12 @@ use super::conflict::{
     same_file, scalar_text, select_by_key, value_key,
 };
 use super::ddl::{
-    ensure_agent_subtasks_finished_at_column, ensure_characters_derived_json_column,
-    ensure_cu_audit_table, ensure_llm_requests_usage_columns, ensure_memory_entries_pinned_column,
-    ensure_skills_progressive_columns, ensure_task_attachments_table,
-    ensure_task_context_packs_table, ensure_task_events_table, ensure_task_file_changes_table,
-    ensure_task_llm_calls_finish_reason_column, ensure_task_messages_table,
-    ensure_task_scan_marks_table, ensure_task_subtasks_finished_at_column, ensure_task_trace_table,
-    ensure_tasks_executor_id_column, ensure_tasks_flow_columns, ensure_tasks_runtime_issues_column,
-    ensure_tasks_task_mode_column, ensure_tool_calls_snapshot_id_column,
+    ensure_characters_derived_json_column, ensure_llm_requests_usage_columns,
+    ensure_memory_entries_pinned_column, ensure_tool_calls_snapshot_id_column,
     ensure_undo_snapshots_restore_columns, CONTRACT_CHANGELOG_DDL, KALEIDO_STATE_DDL,
     LLM_REQUESTS_DDL, MEMORY_ENTRIES_DDL, MEMORY_ENTRIES_FTS_DDL, SCOPE_VARIABLES_DDL,
     SESSION_COMPACTIONS_DDL, USER_SCRIPTS_DDL,
 };
-use super::ddl_task_authorization::ensure_tasks_tool_authorization_column;
 use super::{DATABASE_FILE, SKIPPED_SIDECARS};
 use crate::models::db::SCHEMA_VERSION;
 
@@ -99,22 +92,66 @@ fn references_for(table: &str, foreign_keys: &[ForeignKey]) -> Vec<ForeignKey> {
     refs
 }
 
+/// 命令行输出可能是尚未建立的多层目录。先解析最近的真实父目录，
+/// 拒绝重叠、链接目标和有内容的目录，绝不清空用户传入的位置。
+fn prepare_merge_directory(baseline: &Path, source: &Path, work: &Path) -> Result<(), String> {
+    let inputs = [baseline, source].map(|path| path.canonicalize());
+    let absolute = std::path::absolute(work).map_err(|_| "无法确认工作目录")?;
+    let mut ancestor = absolute.as_path();
+    let mut tail = Vec::new();
+    while !ancestor.try_exists().map_err(|_| "无法检查工作目录")? {
+        tail.push(ancestor.file_name().ok_or("工作目录名称无效")?.to_owned());
+        ancestor = ancestor.parent().ok_or("工作目录缺少父目录")?;
+    }
+    let mut resolved = ancestor.canonicalize().map_err(|_| "无法解析工作目录")?;
+    resolved.extend(tail.iter().rev());
+    for input in inputs {
+        let input = input.map_err(|_| "无法确认输入资料库")?;
+        if resolved.starts_with(&input) || input.starts_with(&resolved) {
+            return Err("工作目录与输入资料库重叠，请单独选择一个空目录。".into());
+        }
+    }
+    if !tail.is_empty() {
+        fs::create_dir_all(absolute.parent().ok_or("工作目录缺少父目录")?)
+            .map_err(|e| format!("创建工作目录的父目录失败: {e}"))?;
+        fs::create_dir(&absolute).map_err(|e| format!("创建工作目录失败: {e}"))?;
+    }
+    if !absolute.symlink_metadata().is_ok_and(|meta| meta.is_dir())
+        || absolute.canonicalize().map_err(|_| "工作目录发生变化")? != resolved
+        || !fs::read_dir(&absolute).is_ok_and(|mut entries| entries.next().is_none())
+    {
+        return Err("工作目录非空或不可用，请另选独立的空目录。".into());
+    }
+    Ok(())
+}
+
 pub fn merge_data_dirs(
     baseline_dir: &Path,
     source_dir: &Path,
     work_dir: &Path,
 ) -> Result<MergeReport, String> {
-    if work_dir.exists() {
-        fs::remove_dir_all(work_dir).map_err(|e| format!("清理工作目录失败: {e}"))?;
-    }
-    fs::create_dir_all(work_dir).map_err(|e| format!("创建工作目录失败: {e}"))?;
+    prepare_merge_directory(baseline_dir, source_dir, work_dir)?;
 
     let mut initial_report = MergeReport::default();
-    copy_non_database_tree(baseline_dir, work_dir, false, &mut initial_report)?;
+    copy_non_database_tree(baseline_dir, work_dir, false, true, &mut initial_report)?;
     let work_db = work_dir.join(DATABASE_FILE);
     snapshot_database(&baseline_dir.join(DATABASE_FILE), &work_db)?;
     let source_snapshot = work_dir.join(".source-snapshot.db");
     snapshot_database(&source_dir.join(DATABASE_FILE), &source_snapshot)?;
+    // 即使重复来源命中合并标记，也要先核实两份快照的版本，避免回写未来格式。
+    for (file, label) in [(&work_db, "基线库"), (&source_snapshot, "来源库")] {
+        let snapshot =
+            Connection::open_with_flags(file, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .map_err(|e| format!("打开{label}快照失败: {e}"))?;
+        let version: i32 = snapshot
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .map_err(|e| format!("读取{label}版本失败: {e}"))?;
+        if version > SCHEMA_VERSION {
+            return Err(format!(
+                "{label}版本 {version} 高于当前支持的版本 {SCHEMA_VERSION}，请升级应用后再合并。"
+            ));
+        }
+    }
     let source_signature = logical_database_signature(&source_snapshot)?;
     rewrite_known_paths(&work_db, baseline_dir, baseline_dir, work_dir)?;
     rewrite_known_paths(&source_snapshot, source_dir, source_dir, work_dir)?;
@@ -136,7 +173,7 @@ pub fn merge_data_dirs(
     };
     fs::remove_file(&source_snapshot).map_err(|e| format!("移除临时源快照失败: {e}"))?;
     report.copied_files += initial_report.copied_files;
-    copy_non_database_tree(source_dir, work_dir, true, &mut report)?;
+    copy_non_database_tree(source_dir, work_dir, true, true, &mut report)?;
     merge_json_configs(baseline_dir, source_dir, work_dir, &mut report)?;
     rewrite_known_paths(&work_db, baseline_dir, source_dir, work_dir)?;
     validate_database(&work_db, &mut report)?;
@@ -233,31 +270,6 @@ fn merge_databases(baseline: &Path, source: &Path) -> Result<MergeReport, String
     // llm_requests usage 缓存列:旧库 ALTER 补齐,保证两侧 schema 一致(比对在 DDL 补齐之后)
     ensure_llm_requests_usage_columns(&conn)
         .map_err(|e| format!("补齐基线库 llm_requests 缓存列失败: {e}"))?;
-    // skills 渐进披露列:旧库 ALTER 补齐,保证两侧 schema 一致(比对在 DDL 补齐之后)
-    ensure_skills_progressive_columns(&conn)
-        .map_err(|e| format!("补齐基线库 skills 渐进披露列失败: {e}"))?;
-    // tasks task_mode 列(批次 4 六模式):旧库 ALTER 补齐,保证两侧 schema 一致
-    ensure_tasks_task_mode_column(&conn)
-        .map_err(|e| format!("补齐基线库 tasks task_mode 列失败: {e}"))?;
-    // tasks executor_id 列(执行者库):旧库 ALTER 补齐,保证两侧 schema 一致
-    ensure_tasks_executor_id_column(&conn)
-        .map_err(|e| format!("补齐基线库 tasks executor_id 列失败: {e}"))?;
-    // tasks flow_id/flow_snapshot 列(二维批次 5a 任务绑定流程):旧库 ALTER 补齐
-    ensure_tasks_flow_columns(&conn).map_err(|e| format!("补齐基线库 tasks flow 列失败: {e}"))?;
-    // tasks runtime_issues 列(SKY-9-L1):旧库 ALTER 补齐,保证两侧 schema 一致
-    ensure_tasks_runtime_issues_column(&conn)
-        .map_err(|e| format!("补齐基线库 tasks runtime_issues 列失败: {e}"))?;
-    // tasks tool_authorization 列(2026-11-06 三档授权):旧库 ALTER 补齐
-    ensure_tasks_tool_authorization_column(&conn)
-        .map_err(|e| format!("补齐基线库 tasks tool_authorization 列失败: {e}"))?;
-    // task_llm_calls finish_reason 列(可观测性问题①):旧库 ALTER 补齐
-    ensure_task_llm_calls_finish_reason_column(&conn)
-        .map_err(|e| format!("补齐基线库 task_llm_calls finish_reason 列失败: {e}"))?;
-    // 子任务 finished_at 列(批次 4 终态语义):两张子任务表都要补,漏一张会报「基线缺少列」
-    ensure_agent_subtasks_finished_at_column(&conn)
-        .map_err(|e| format!("补齐基线库 agent_subtasks finished_at 列失败: {e}"))?;
-    ensure_task_subtasks_finished_at_column(&conn)
-        .map_err(|e| format!("补齐基线库 task_subtasks finished_at 列失败: {e}"))?;
     conn.execute_batch(CONTRACT_CHANGELOG_DDL)
         .map_err(|e| format!("补齐基线库 contract_changelog 表失败: {e}"))?;
     conn.execute_batch(KALEIDO_STATE_DDL)
@@ -270,23 +282,6 @@ fn merge_databases(baseline: &Path, source: &Path) -> Result<MergeReport, String
         .map_err(|e| format!("补齐基线库 memory_entries pinned 列失败: {e}"))?;
     conn.execute_batch(MEMORY_ENTRIES_FTS_DDL)
         .map_err(|e| format!("补齐基线库 memory_entries FTS 索引失败: {e}"))?;
-    // 任务消息表(批次 R2):旧库缺失才建,保证两侧 schema 一致(比对在 DDL 补齐之后)
-    ensure_task_messages_table(&conn)
-        .map_err(|e| format!("补齐基线库 task_messages 表失败: {e}"))?;
-    // 任务文件变更台账(批次 4):两侧 schema 一致,漏本侧即报「基线缺少表」
-    ensure_task_file_changes_table(&conn)
-        .map_err(|e| format!("补齐基线库 task_file_changes 表失败: {e}"))?;
-    // 任务扫描标记(批次 4b):与上一条同款,两侧各建一次
-    ensure_task_scan_marks_table(&conn)
-        .map_err(|e| format!("补齐基线库 task_scan_marks 表失败: {e}"))?;
-    // 任务事件表(PRODCAP-1):与上两条同款,两侧各建一次(漏一侧即报「缺少表」)
-    ensure_task_events_table(&conn).map_err(|e| format!("补齐基线库 task_events 表失败: {e}"))?;
-    // 任务轨迹表(TMSHOW-1):与上一条同款,两侧各建一次
-    ensure_task_trace_table(&conn).map_err(|e| format!("补齐基线库 task_trace 表失败: {e}"))?;
-    ensure_task_context_packs_table(&conn)
-        .map_err(|e| format!("补齐基线库 task_context_packs 表失败: {e}"))?;
-    // 电脑操作审计表(CU-1):与上两条同款,两侧各建一次
-    ensure_cu_audit_table(&conn).map_err(|e| format!("补齐基线库 cu_audit 表失败: {e}"))?;
     // characters derived_json 列(P-11 派生列):旧库 ALTER 补齐,保证两侧 schema 一致;
     // merge_table 按「源表全列」取数,该列缺席会让合并报「基线缺少列」
     ensure_characters_derived_json_column(&conn)
@@ -298,9 +293,6 @@ fn merge_databases(baseline: &Path, source: &Path) -> Result<MergeReport, String
         .map_err(|e| format!("补齐基线库 undo_snapshots 恢复列失败: {e}"))?;
     ensure_tool_calls_snapshot_id_column(&conn)
         .map_err(|e| format!("补齐基线库 tool_calls snapshot_id 列失败: {e}"))?;
-    // 任务附件表(ATTACH-1):与 task_trace 同款,两侧各建一次(漏一侧即报缺少表)
-    ensure_task_attachments_table(&conn)
-        .map_err(|e| format!("补齐基线库 task_attachments 表失败: {e}"))?;
     align_schema_version(&conn, "工作库")?;
     // 预补 DDL 完成后把工作库标到当前 schema 版本:合并把两侧结构对齐到当前形态,
     // 版本号必须同步(否则合并产物带着旧版本号,「库比代码新」检测与升级判断失真)。
@@ -320,28 +312,6 @@ fn merge_databases(baseline: &Path, source: &Path) -> Result<MergeReport, String
         .map_err(|e| format!("补齐源快照 llm_requests 表失败: {e}"))?;
     ensure_llm_requests_usage_columns(&source_conn)
         .map_err(|e| format!("补齐源快照 llm_requests 缓存列失败: {e}"))?;
-    ensure_skills_progressive_columns(&source_conn)
-        .map_err(|e| format!("补齐源快照 skills 渐进披露列失败: {e}"))?;
-    ensure_tasks_task_mode_column(&source_conn)
-        .map_err(|e| format!("补齐源快照 tasks task_mode 列失败: {e}"))?;
-    // tasks executor_id 列(执行者库):源快照侧同样补齐(与基线侧成对,漏一侧即报缺少列)
-    ensure_tasks_executor_id_column(&source_conn)
-        .map_err(|e| format!("补齐源快照 tasks executor_id 列失败: {e}"))?;
-    // tasks flow_id/flow_snapshot 列(二维批次 5a):源快照侧同样补齐(与基线侧成对)
-    ensure_tasks_flow_columns(&source_conn)
-        .map_err(|e| format!("补齐源快照 tasks flow 列失败: {e}"))?;
-    // tasks runtime_issues 列(SKY-9-L1):源快照侧同样补齐(与基线侧成对)
-    ensure_tasks_runtime_issues_column(&source_conn)
-        .map_err(|e| format!("补齐源快照 tasks runtime_issues 列失败: {e}"))?;
-    // tasks tool_authorization 列(2026-11-06 三档授权):源快照侧同样补齐
-    ensure_tasks_tool_authorization_column(&source_conn)
-        .map_err(|e| format!("补齐源快照 tasks tool_authorization 列失败: {e}"))?;
-    ensure_task_llm_calls_finish_reason_column(&source_conn)
-        .map_err(|e| format!("补齐源快照 task_llm_calls finish_reason 列失败: {e}"))?;
-    ensure_agent_subtasks_finished_at_column(&source_conn)
-        .map_err(|e| format!("补齐源快照 agent_subtasks finished_at 列失败: {e}"))?;
-    ensure_task_subtasks_finished_at_column(&source_conn)
-        .map_err(|e| format!("补齐源快照 task_subtasks finished_at 列失败: {e}"))?;
     source_conn
         .execute_batch(CONTRACT_CHANGELOG_DDL)
         .map_err(|e| format!("补齐源快照 contract_changelog 表失败: {e}"))?;
@@ -356,24 +326,6 @@ fn merge_databases(baseline: &Path, source: &Path) -> Result<MergeReport, String
     source_conn
         .execute_batch(MEMORY_ENTRIES_FTS_DDL)
         .map_err(|e| format!("补齐源快照 memory_entries FTS 索引失败: {e}"))?;
-    ensure_task_messages_table(&source_conn)
-        .map_err(|e| format!("补齐源快照 task_messages 表失败: {e}"))?;
-    // 任务文件变更台账(批次 4):源快照侧同样补齐(与基线侧成对,漏一侧即报缺少表)
-    ensure_task_file_changes_table(&source_conn)
-        .map_err(|e| format!("补齐源快照 task_file_changes 表失败: {e}"))?;
-    // 任务扫描标记(批次 4b):源快照侧同样补齐(与基线侧成对)
-    ensure_task_scan_marks_table(&source_conn)
-        .map_err(|e| format!("补齐源快照 task_scan_marks 表失败: {e}"))?;
-    // 任务事件表(PRODCAP-1):源快照侧同样补齐(与基线侧成对,漏一侧即报缺少表)
-    ensure_task_events_table(&source_conn)
-        .map_err(|e| format!("补齐源快照 task_events 表失败: {e}"))?;
-    // 任务轨迹表(TMSHOW-1):源快照侧同样补齐(与基线侧成对)
-    ensure_task_context_packs_table(&source_conn)
-        .map_err(|e| format!("补齐源库 task_context_packs 表失败: {e}"))?;
-    ensure_task_trace_table(&source_conn)
-        .map_err(|e| format!("补齐源快照 task_trace 表失败: {e}"))?;
-    // 电脑操作审计表(CU-1):源快照侧同样补齐(与基线侧成对)
-    ensure_cu_audit_table(&source_conn).map_err(|e| format!("补齐源快照 cu_audit 表失败: {e}"))?;
     // characters derived_json 列(P-11):源快照侧同样补齐(与基线侧成对,漏一侧即报缺少列)
     ensure_characters_derived_json_column(&source_conn)
         .map_err(|e| format!("补齐源快照 characters derived_json 列失败: {e}"))?;
@@ -382,9 +334,6 @@ fn merge_databases(baseline: &Path, source: &Path) -> Result<MergeReport, String
         .map_err(|e| format!("补齐源快照 undo_snapshots 恢复列失败: {e}"))?;
     ensure_tool_calls_snapshot_id_column(&source_conn)
         .map_err(|e| format!("补齐源快照 tool_calls snapshot_id 列失败: {e}"))?;
-    // 任务附件表(ATTACH-1):源快照侧同样补齐(与基线侧成对,漏一侧即报缺少表)
-    ensure_task_attachments_table(&source_conn)
-        .map_err(|e| format!("补齐源快照 task_attachments 表失败: {e}"))?;
     // 源快照同样对齐版本(两侧结构一致才允许合并;版本号也随之一致)
     align_schema_version(&source_conn, "源快照")?;
     drop(source_conn);
@@ -473,9 +422,7 @@ fn renumber_undo_snapshot_seq(tx: &Transaction<'_>) -> Result<(), String> {
     Ok(())
 }
 
-/// 把库的 `PRAGMA user_version` 对齐到 `SCHEMA_VERSION`。/// 合并前两侧都会补跑预补 DDL(schema 对齐到当前形态),版本号必须同步;否则合并
-/// 产物带着旧版本号,「库比代码新」检测与后续升级判断都会失真(L18 补齐路径)。
-/// 合并期只做对齐,不做降级拒绝——拒绝启动是 `Db::open` 启动路径的职责。
+/// 两份快照均已验证版本，在工作副本补齐酒馆结构后同步版本标记。
 fn align_schema_version(conn: &Connection, side: &str) -> Result<(), String> {
     conn.pragma_update(None, "user_version", SCHEMA_VERSION)
         .map_err(|e| format!("标记{side} schema 版本失败: {e}"))
@@ -518,6 +465,7 @@ fn merge_table(
         .map_err(|e| format!("遍历源表 {table} 失败: {e}"))?;
 
     let stats = report.tables.entry(table.to_string()).or_default();
+    let mut imported_ids = Vec::new();
     stats.baseline = count_rows(tx, "main", table)?;
     stats.source = count_rows(tx, "src", table)?;
     for source_row in source_rows {
@@ -569,6 +517,13 @@ fn merge_table(
             stats.remapped += 1;
         }
 
+        if table == "characters" {
+            let id = columns
+                .iter()
+                .position(|column| column.name == "id")
+                .ok_or("角色表缺少角色编号，已停止合并")?;
+            imported_ids.push(scalar_text(&row[id])?);
+        }
         let placeholders = (1..=columns.len())
             .map(|index| format!("?{index}"))
             .collect::<Vec<_>>()
@@ -583,7 +538,30 @@ fn merge_table(
         .map_err(|e| format!("插入表 {table} 失败: {e}"))?;
         stats.inserted += 1;
     }
-    Ok(())
+    super::reset_imported_script_trust(tx, &imported_ids)
+}
+
+// 快照里的历史表只保留基线原状，不升级、不合并，也不纳入酒馆变更判定。
+// 精确匹配旧名称，避免误跳过其他表的结构校验。
+fn retired_table(name: &str) -> bool {
+    matches!(
+        name,
+        "skills"
+            | "agent_subtasks"
+            | "tasks"
+            | "task_subtasks"
+            | "task_usage"
+            | "task_llm_calls"
+            | "task_messages"
+            | "exec_audit"
+            | "task_file_changes"
+            | "task_scan_marks"
+            | "task_events"
+            | "task_trace"
+            | "cu_audit"
+            | "task_attachments"
+            | "task_context_packs"
+    )
 }
 
 fn schema_map(conn: &Connection, schema: &str) -> Result<BTreeMap<String, String>, String> {
@@ -605,7 +583,12 @@ fn schema_map(conn: &Connection, schema: &str) -> Result<BTreeMap<String, String
         .map_err(|e| format!("解析 {schema} schema 失败: {e}"))?;
     Ok(all
         .into_iter()
-        .filter(|(name, _)| !skipped.contains(name))
+        // 回填状态和脚本许可仅对所属资料库有效，不能从另一库复制或触发重复合并。
+        .filter(|(name, _)| {
+            !skipped.contains(name)
+                && !retired_table(name)
+                && !matches!(name.as_str(), "backfill_meta" | "script_authorizations")
+        })
         .collect())
 }
 
@@ -755,6 +738,7 @@ fn copy_non_database_tree(
     source: &Path,
     target: &Path,
     merge: bool,
+    data_root: bool,
     report: &mut MergeReport,
 ) -> Result<(), String> {
     for entry in
@@ -766,11 +750,38 @@ fn copy_non_database_tree(
         if name_text == DATABASE_FILE || SKIPPED_SIDECARS.contains(&name_text.as_ref()) {
             continue;
         }
+        // 外来程序与旧执行配置不能凭合并进入本机；原始基线的历史配置保留原样。
+        if data_root
+            && (["mori-extensions-v1", "web-patches", ".mori-restore"]
+                .iter()
+                .any(|item| name_text.eq_ignore_ascii_case(item))
+                || (merge
+                    && [
+                        "agent_flows.json",
+                        "task_executors.json",
+                        "tool_permissions.json",
+                        "plugins",
+                        "skills",
+                        "task-records",
+                        "task_scratch",
+                    ]
+                    .iter()
+                    .any(|item| name_text.eq_ignore_ascii_case(item))))
+        {
+            continue;
+        }
         let from = entry.path();
+        if entry
+            .file_type()
+            .map_err(|_| "无法核对资料文件")?
+            .is_symlink()
+        {
+            continue;
+        }
         let mut to = target.join(&name);
         if from.is_dir() {
             fs::create_dir_all(&to).map_err(|e| format!("创建目录 {} 失败: {e}", to.display()))?;
-            copy_non_database_tree(&from, &to, merge, report)?;
+            copy_non_database_tree(&from, &to, merge, false, report)?;
             continue;
         }
         if to.exists() {
@@ -800,14 +811,7 @@ fn merge_json_configs(
     work: &Path,
     report: &mut MergeReport,
 ) -> Result<(), String> {
-    for name in [
-        "settings.json",
-        "prompt_floors.json",
-        "agent_flows.json",
-        "task_executors.json",
-        "tool_permissions.json",
-        "user_persona.json",
-    ] {
+    for name in ["settings.json", "prompt_floors.json", "user_persona.json"] {
         let baseline_file = baseline.join(name);
         let source_file = source.join(name);
         if !source_file.is_file() {
@@ -924,12 +928,7 @@ fn validate_database(db: &Path, report: &mut MergeReport) -> Result<(), String> 
 fn is_structured_config(name: &str) -> bool {
     matches!(
         name,
-        "settings.json"
-            | "prompt_floors.json"
-            | "agent_flows.json"
-            | "task_executors.json"
-            | "tool_permissions.json"
-            | "user_persona.json"
+        "settings.json" | "prompt_floors.json" | "user_persona.json"
     )
 }
 

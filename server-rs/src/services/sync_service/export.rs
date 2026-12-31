@@ -3,9 +3,9 @@ use super::bundle::{
     SyncBundle, SyncCharacter, SyncGlobalUsage, SyncMemoryEntry, SyncMessage, SyncQuickReply,
     SyncSession, SyncSessionCompaction, SyncSessionUsage, SyncUserScript, SyncWorldBook,
 };
-use super::{SyncScope, SYNCABLE_CONFIG_FILES};
+use super::SyncScope;
 use crate::models::db::Db;
-use rusqlite::params;
+use rusqlite::{params, OptionalExtension};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -25,8 +25,9 @@ pub fn export_sync_bundle_scoped(
     device_name: &str,
     scope: &SyncScope,
 ) -> Result<SyncBundle, String> {
-    let conn = db.read().map_err(|e| format!("读取数据库失败: {e}"))?;
+    let mut reader = db.read().map_err(|e| format!("读取数据库失败: {e}"))?;
 
+    let conn = reader.transaction().map_err(|e| e.to_string())?;
     let mut characters = Vec::new();
     if scope.characters_worldbooks {
         let mut stmt = conn
@@ -56,9 +57,10 @@ pub fn export_sync_bundle_scoped(
                 })
             })
             .map_err(|e| e.to_string())?;
-        for row in rows.flatten() {
-            characters.push(row);
-        }
+        characters.extend(
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())?,
+        );
     }
 
     let mut sessions = Vec::new();
@@ -73,11 +75,11 @@ pub fn export_sync_bundle_scoped(
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
             })
             .map_err(|e| e.to_string())?
-            .flatten()
-            .collect();
+            .collect::<Result<_, _>>()
+            .map_err(|e| e.to_string())?;
 
         let mut m_stmt = conn
-            .prepare("SELECT role, content, extra, created_at FROM messages WHERE session_id = ?1 ORDER BY id ASC")
+            .prepare("SELECT role, content, extra, created_at, id FROM messages WHERE session_id = ?1 ORDER BY id ASC")
             .map_err(|e| e.to_string())?;
         let mut v_stmt = conn
             .prepare("SELECT key, value FROM session_vars WHERE session_id = ?1")
@@ -90,24 +92,30 @@ pub fn export_sync_bundle_scoped(
             let messages: Vec<SyncMessage> = m_stmt
                 .query_map(params![&id], |r| {
                     Ok(SyncMessage {
+                        source_id: Some(r.get(4)?),
                         role: r.get(0)?,
                         content: r.get(1)?,
-                        extra: r.get(2)?,
+                        extra: crate::models::mvu_archive::expand_mvu_extra(r.get(2)?)?,
                         created_at: r.get(3)?,
                     })
                 })
                 .map_err(|e| e.to_string())?
-                .flatten()
-                .collect();
+                .collect::<Result<_, _>>()
+                .map_err(|e| e.to_string())?;
             let mut session_vars = BTreeMap::new();
-            if let Ok(vr) = v_stmt.query_map(params![&id], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-            }) {
-                for (k, v) in vr.flatten() {
-                    session_vars.insert(k, v);
-                }
-            }
-            let assistant_vars: Option<String> = av_stmt.query_row(params![&id], |r| r.get(0)).ok();
+            session_vars.extend(
+                v_stmt
+                    .query_map(params![&id], |r| {
+                        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                    })
+                    .map_err(|e| e.to_string())?
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|e| e.to_string())?,
+            );
+            let assistant_vars: Option<String> = av_stmt
+                .query_row(params![&id], |r| r.get(0))
+                .optional()
+                .map_err(|e| e.to_string())?;
             sessions.push(SyncSession {
                 id,
                 character_id,
@@ -133,12 +141,13 @@ pub fn export_sync_bundle_scoped(
                     })
                 },
             )
-            .ok();
+            .optional().map_err(|e|e.to_string())?;
 
-        if let Ok(mut u_stmt) = conn.prepare(
+        let mut u_stmt=conn.prepare(
             "SELECT session_id, total_prompt, total_completion, total_tokens, updated_at FROM session_usage",
-        ) {
-            if let Ok(rows) = u_stmt.query_map([], |r| {
+        ).map_err(|e| e.to_string())?;
+        let rows = u_stmt
+            .query_map([], |r| {
                 Ok(SyncSessionUsage {
                     session_id: r.get(0)?,
                     total_prompt: r.get(1)?,
@@ -146,12 +155,12 @@ pub fn export_sync_bundle_scoped(
                     total_tokens: r.get(3)?,
                     updated_at: r.get(4)?,
                 })
-            }) {
-                for row in rows.flatten() {
-                    session_usage.push(row);
-                }
-            }
-        }
+            })
+            .map_err(|e| e.to_string())?;
+        session_usage.extend(
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())?,
+        );
     }
 
     let mut world_books = Vec::new();
@@ -173,9 +182,10 @@ pub fn export_sync_bundle_scoped(
                 })
             })
             .map_err(|e| e.to_string())?;
-        for row in rows.flatten() {
-            world_books.push(row);
-        }
+        world_books.extend(
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())?,
+        );
     }
 
     let mut quick_replies = Vec::new();
@@ -199,9 +209,10 @@ pub fn export_sync_bundle_scoped(
                 })
             })
             .map_err(|e| e.to_string())?;
-        for row in rows.flatten() {
-            quick_replies.push(row);
-        }
+        quick_replies.extend(
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())?,
+        );
 
         let mut sc_stmt = conn
             .prepare("SELECT id, scope, owner_id, data_json, updated_at FROM user_scripts")
@@ -217,15 +228,26 @@ pub fn export_sync_bundle_scoped(
                 })
             })
             .map_err(|e| e.to_string())?;
-        for row in sc_rows.flatten() {
-            user_scripts.push(row);
-        }
+        user_scripts.extend(
+            sc_rows
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())?,
+        );
 
-        for file in SYNCABLE_CONFIG_FILES {
+        for file in super::catalog::configs() {
+            if file == "branch_meta.json" && !scope.chats_and_usage {
+                continue;
+            }
             let p = data_dir.join(file);
-            if let Ok(content) = std::fs::read_to_string(&p) {
-                if !content.trim().is_empty() {
-                    config_files.insert((*file).to_string(), content);
+            if p.try_exists().map_err(|e| e.to_string())? {
+                if p.is_symlink() {
+                    return Err("同步配置不能是链接文件".into());
+                }
+                let content = std::fs::read_to_string(&p).map_err(|e| e.to_string())?;
+                {
+                    serde_json::from_str::<serde_json::Value>(&content)
+                        .map_err(|_| format!("同步配置 {file} 格式错误"))?;
+                    config_files.insert(file.to_string(), content);
                 }
             }
         }
@@ -234,10 +256,11 @@ pub fn export_sync_bundle_scoped(
     let mut memory_entries = Vec::new();
     let mut session_compactions = Vec::new();
     if scope.memory {
-        if let Ok(mut stmt) = conn.prepare(
+        let mut stmt=conn.prepare(
             "SELECT character_id, source_session_id, kind, content, usage_count, last_usage, selected, created_at, updated_at, pinned FROM memory_entries ORDER BY id ASC",
-        ) {
-            if let Ok(rows) = stmt.query_map([], |r| {
+        ).map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| {
                 Ok(SyncMemoryEntry {
                     character_id: r.get(0)?,
                     source_session_id: r.get(1)?,
@@ -250,19 +273,20 @@ pub fn export_sync_bundle_scoped(
                     updated_at: r.get(8)?,
                     pinned: r.get(9)?,
                 })
-            }) {
-                for row in rows.flatten() {
-                    memory_entries.push(row);
-                }
-            }
-        }
-        if let Ok(mut stmt) = conn.prepare(
+            })
+            .map_err(|e| e.to_string())?;
+        memory_entries.extend(
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())?,
+        );
+        let mut stmt=conn.prepare(
             "SELECT sc.session_id,
                     (SELECT COUNT(*) FROM messages m WHERE m.session_id = sc.session_id AND m.id <= sc.upto_message_id),
                     sc.summary, sc.model, sc.created_at
              FROM session_compactions sc",
-        ) {
-            if let Ok(rows) = stmt.query_map([], |r| {
+        ).map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| {
                 Ok(SyncSessionCompaction {
                     session_id: r.get(0)?,
                     upto_message_index: r.get(1)?,
@@ -270,15 +294,20 @@ pub fn export_sync_bundle_scoped(
                     model: r.get(3)?,
                     created_at: r.get(4)?,
                 })
-            }) {
-                for row in rows.flatten() {
-                    session_compactions.push(row);
-                }
-            }
-        }
+            })
+            .map_err(|e| e.to_string())?;
+        session_compactions.extend(
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())?,
+        );
     }
 
+    let portable =
+        super::portable::Portable::export(&conn, data_dir, scope, &sessions, &characters)?;
     Ok(SyncBundle {
+        lan_manifest: None,
+        lan_files: BTreeMap::new(),
+        portable,
         schema_version: 2,
         exported_at: chrono::Utc::now().to_rfc3339(),
         device_name: device_name.to_string(),

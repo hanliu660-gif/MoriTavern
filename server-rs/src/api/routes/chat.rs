@@ -7,6 +7,10 @@ use std::sync::Arc;
 
 pub(crate) fn chat_routes() -> Router<Arc<AppState>> {
     Router::new()
+        .route(
+            "/api/chat/tool-confirm",
+            post(crate::api::tool_permissions::resolve),
+        )
         // 会话 / 消息
         .route(
             "/api/chat/sessions",
@@ -30,6 +34,18 @@ pub(crate) fn chat_routes() -> Router<Arc<AppState>> {
         .route(
             "/api/chat/sessions/{id}/assistant-vars",
             axum::routing::put(sessions::save_assistant_vars),
+        )
+        .route(
+            "/api/chat/sessions/{id}/mvu/retry-preview",
+            post(crate::api::mvu_retry::preview),
+        )
+        .route(
+            "/api/chat/sessions/{id}/mvu/compact",
+            post(sessions::compact_mvu),
+        )
+        .route(
+            "/api/chat/sessions/{id}/mvu/apply",
+            post(sessions::apply_manual_mvu),
         )
         // STscript 会话级求值端点(Phase 2 兼容主干;同时提供 /api/sessions/{id}/slash 与 /api/chat/sessions/{id}/slash)
         .route("/api/sessions/{id}/slash", post(slash_eval::eval_slash))
@@ -79,7 +95,6 @@ pub(crate) fn chat_routes() -> Router<Arc<AppState>> {
         .route("/api/undo/{id}/restore", post(undo::restore_snapshot))
         // 聊天(SSE)
         .route("/api/chat/send", post(chat::send))
-        // 只读预构建零密钥出站载荷(供隔离沙箱插件发包钩子桥使用)
         .route("/api/chat/prepare-outbound", post(chat::prepare_outbound))
         // 角色卡资源页作者脚本的自由生成桥(吸血鬼卡开场白等;一次性、非流式、不写会话)
         .route("/api/chat/generate-raw", post(chat::generate_raw))
@@ -89,6 +104,7 @@ pub(crate) fn chat_routes() -> Router<Arc<AppState>> {
             post(chat::compact).put(chat::update_compact),
         )
         .route("/api/chat/compact/status", get(chat::compact_status))
+        .route("/api/chat/compact/progress", get(chat::compact_progress))
         .route("/api/chat/compact/prefs", put(chat::update_compact_prefs))
         .route(
             "/api/chat/compact/consolidate",

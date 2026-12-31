@@ -235,7 +235,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
               class="kd-inp-submit"
               :disabled="busy || !hasStroke"
               @click="submitInpaint"
-            >{{ busy ? '局部重绘中…' : '开始局部重绘' }}</button>
+            >{{ busy ? '局部重绘中…' : '局部重绘并生成新版本' }}</button>
           </aside>
         </div>
       </div>

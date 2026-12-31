@@ -10,6 +10,8 @@
 // 本文件只做再导出,保证 engine/mod.rs 的 `use self::messages::{...}` 无需改动。
 // 可见性说明:子文件中原 pub(super)(= 对 engine 可见)的条目改为
 // pub(in crate::agents::engine),可见范围与拆分前完全一致,未放宽。
+pub(super) mod budget;
+pub(super) use budget::{check_revision, input_budget, source_revision};
 mod build;
 #[cfg(test)]
 mod build_inline_tests;
@@ -25,8 +27,6 @@ mod st_assemble_tests;
 mod st_hoist;
 mod steps;
 mod trim;
-pub(crate) use trim::anchor_of;
-pub(in crate::agents::engine) use trim::TOOL_ARGUMENTS_TRIMMED_PREFIX;
 
 pub(super) use build::{build_llm_messages_with_card, LiteraryTexts};
 pub(crate) use build::{CardTexts, PersonaTexts};
@@ -40,6 +40,4 @@ pub(super) use inject::{
 pub(super) use steps::{
     draft_heal_budget, retreat_to_generating_step, step_params_for, with_step_prompt,
 };
-pub(super) use trim::{
-    trim_to_context, trim_tool_history, ToolHistoryTrimOutcome, TOOL_HISTORY_SUMMARY_PREFIX,
-};
+pub(super) use trim::{trim_to_context, trim_tool_history, TOOL_HISTORY_SUMMARY_PREFIX};

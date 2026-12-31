@@ -1,5 +1,6 @@
 // 用户脚本(ScriptTree)API:global / character 两级脚本树全量读写
 import { request } from './client';
+import { validScriptGeneration } from '../scriptAuthorization';
 import type { ScriptTree } from './types';
 
 export type ScriptScope = 'global' | 'character';
@@ -37,6 +38,8 @@ export async function saveScriptTree(
 // services/script_authorization_service.rs 的 compute_hash)。
 
 export interface ScriptAuthorizationStatus {
+  /** 须与刚核对的详情一致。纯前端角色卡没有服务器脚本哈希，也必须校验代次。 */
+  script_authorization_generation: string;
   /** 当前脚本内容是否已被授权(后端执行门据此放行) */
   authorized: boolean;
   /** 后端实时计算的当前脚本哈希(授权时原样回传) */
@@ -51,22 +54,38 @@ export async function getScriptAuthorization(
   characterId: string,
 ): Promise<ScriptAuthorizationStatus> {
   const qs = new URLSearchParams({ character_id: characterId });
-  return request<ScriptAuthorizationStatus>(`/script-authorizations?${qs}`);
+  const result = await request<ScriptAuthorizationStatus>(`/script-authorizations?${qs}`);
+  if (typeof result?.authorized !== 'boolean' || typeof result.current_hash !== 'string' ||
+      !validScriptGeneration(result.script_authorization_generation)) {
+    throw new Error('服务未确认角色卡当前的脚本版本，请重试。');
+  }
+  return result;
 }
 
 /** 授权角色卡脚本:hash 必须来自 getScriptAuthorization 的 current_hash */
 export async function grantScriptAuthorization(
   characterId: string,
   scriptHash: string,
+  generation: string,
 ): Promise<void> {
-  await request<{ ok: boolean }>('/script-authorizations', {
+  if (!validScriptGeneration(generation)) throw new Error('角色授权版本无效，请刷新角色详情。');
+  const result = await request<{ ok: boolean; character_id: string; script_hash: string; script_authorization_generation: string }>('/script-authorizations', {
     method: 'PUT',
-    body: JSON.stringify({ character_id: characterId, script_hash: scriptHash }),
+    body: JSON.stringify({ character_id: characterId, script_hash: scriptHash, script_authorization_generation: generation }),
   });
+  if (result?.ok !== true || result.character_id !== characterId || result.script_hash !== scriptHash ||
+      result.script_authorization_generation !== generation) {
+    throw new Error('服务未确认当前角色卡的脚本授权，请重试。');
+  }
 }
 
 /** 撤销角色卡脚本授权 */
-export async function revokeScriptAuthorization(characterId: string): Promise<void> {
+export async function revokeScriptAuthorization(characterId: string, generation?: string): Promise<void> {
   const qs = new URLSearchParams({ character_id: characterId });
-  await request<{ ok: boolean }>(`/script-authorizations?${qs}`, { method: 'DELETE' });
+  if (generation !== undefined) {
+    if (!validScriptGeneration(generation)) throw new Error('角色授权版本无效，请刷新角色详情。');
+    qs.set('script_authorization_generation', generation);
+  }
+  const result = await request<{ ok: boolean }>(`/script-authorizations?${qs}`, { method: 'DELETE' });
+  if (result?.ok !== true) throw new Error('服务未确认已撤销角色卡脚本授权，请重试。');
 }

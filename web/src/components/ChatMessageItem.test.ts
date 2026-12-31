@@ -5,6 +5,7 @@
 // 却一直没有测试;仓库现有组件测试多为「字符串匹配式弱断言」。本文件按行为断言:
 // 角色分流(owner/assistant/plain)、markdown 渲染、状态栏注入与隐藏、
 // swipe 角标、流式光标、以及批次 G.1 引入的「流式渲染节流」语义。
+import { paletteId } from '../theme';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
@@ -66,16 +67,27 @@ function mountItem(m: UiMessage, over: Record<string, unknown> = {}) {
 }
 
 describe('ChatMessageItem', () => {
+  it('插画消息只展示已有的真实时间', async () => {
+    paletteId.value = 'lagoon';
+    const wrapper = mountItem({ id: 1, role: 'user', content: '测试', extra: {} });
+    expect(wrapper.find('time').exists()).toBe(false);
+    await wrapper.setProps({ m: { id: 1, role: 'user', content: '测试', extra: {}, created_at: '2026-01-01T11:24:00' } });
+    expect(wrapper.get('time').text()).toBe('11:24');
+    wrapper.unmount();
+  });
+
   beforeEach(() => {
+    paletteId.value = 'dusk';
     setActivePinia(createPinia());
     memStorage.clear();
     void useAppStore();
   });
 
-  it('自己的消息显示「你」作为署名，并保留 Markdown 和编辑入口', async () => {
+  it('自己的消息同时显示用户昵称和「我」，并保留 Markdown 和编辑入口', async () => {
     const m = msg({ role: 'user', content: '> 北岸：复核 **A-07**' });
     const w = mountItem(m);
-    expect(w.get('.sv-msg.user .sv-msg-name').text()).toBe('你');
+    expect(w.get('.sv-msg.user .sv-msg-name').text()).toContain('用户');
+    expect(w.get('.sv-msg.user .sv-msg-name small').text()).toBe('我');
     expect(w.find('.sv-msg.assistant').exists()).toBe(false);
     expect(w.get('blockquote strong').text()).toBe('A-07');
     const editButton = w.findAll('button').find((button) => button.text() === '编辑');

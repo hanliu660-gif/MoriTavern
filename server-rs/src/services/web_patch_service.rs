@@ -5,13 +5,14 @@
 //! - 绝不静默联网：仅用户于「关于 → 检查更新」手动点击「安装轻量化热补丁」后才触发下载；
 //! - 严格安全门：仅放行官方 HTTPS 白名单（`ota.huyasi.top/dl/Apps/MoriTavern-WebPatch/` 与官方 GitHub Releases），
 //!   强制校验 64 位 SHA-256，校验失败立刻删除临时包并中止；
-//! - 基线强绑定：补丁绑定核心三段版本（如 `0.4.7`），后续安装新整包（如 `0.4.8`）时旧补丁自动失效并被忽略；
+//! - 基线强绑定：同时核对版本、内置入口和整套静态资源指纹，换包后忽略旧补丁；
 //! - 随时回滚：支持一键「回滚内置界面」清空补丁，回到二进制编译期嵌入的 `web/dist`。
 
-use crate::parsing::card_containers::read_zip_entries_filtered;
+use crate::parsing::card_containers::{read_zip_entries_filtered, sanitize_zip_entry_path};
 use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
@@ -23,6 +24,9 @@ const MAX_WEB_PATCH_TOTAL_BYTES: usize = 40 * 1024 * 1024;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WebPatchMeta {
     pub base_core: String,
+    // 旧元数据缺少这两项时直接忽略，不猜测兼容性。
+    pub base_assets: String,
+    pub files: BTreeMap<String, String>,
     pub patch_version: String,
     pub sha256: String,
     pub applied_at: String,
@@ -79,6 +83,98 @@ pub fn current_base_core() -> String {
     core_semver(env!("CARGO_PKG_VERSION"))
 }
 
+/// 原始 dist 指纹包含所有静态资源；入口另算内容摘要。构建时间不参与，重编相同资源保持兼容。
+fn embedded_ui_fingerprint() -> Option<&'static str> {
+    static UI: OnceLock<Option<String>> = OnceLock::new();
+    UI.get_or_init(|| {
+        let dist = crate::assets_dist_hash();
+        let index = crate::assets_get_file("index.html");
+        #[cfg(test)]
+        let (dist, index) = if dist == "unregistered" {
+            // 后端单测未注册顶层资源，使用同一个资源 crate，允许不带 dist 的纯源码测试。
+            (
+                mori_assets::dist_hash(),
+                Some(mori_assets::get_file("index.html").unwrap_or_else(|| b"test-index".to_vec())),
+            )
+        } else {
+            (dist, index)
+        };
+        if dist == "unregistered" || dist.is_empty() {
+            return None;
+        }
+        Some(format!("{dist}:{:x}", Sha256::digest(index?)))
+    })
+    .as_deref()
+}
+
+/// 发行包入口由 Vite 生成。引用缺项须在旧补丁让位前拒绝，不能等到用户刷新才发现。
+fn validate_entry_assets(index: &[u8], files: &BTreeMap<String, String>) -> Result<(), String> {
+    let html = std::str::from_utf8(index).map_err(|_| "补丁入口格式无效")?;
+    if html.trim().is_empty() {
+        return Err("补丁入口为空".into());
+    }
+    let tags =
+        regex::Regex::new(r"(?is)<(script|link)\b([^>]*)>").map_err(|_| "无法检查补丁入口标签")?;
+    let attrs = regex::Regex::new(r#"(?i)\s(src|href)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s'">]+))"#)
+        .map_err(|_| "无法检查补丁入口标签")?;
+    for tag in tags.captures_iter(html) {
+        let script = tag[1].eq_ignore_ascii_case("script");
+        for attr in attrs.captures_iter(&tag[2]) {
+            if script != attr[1].eq_ignore_ascii_case("src") {
+                continue;
+            }
+            let raw = attr
+                .get(2)
+                .or_else(|| attr.get(3))
+                .or_else(|| attr.get(4))
+                .ok_or("补丁入口缺少资源路径")?
+                .as_str();
+            let path = raw.split(['?', '#']).next().unwrap_or_default().trim();
+            if !script
+                && ![".js", ".css", ".mjs"]
+                    .iter()
+                    .any(|ext| path.ends_with(ext))
+            {
+                continue;
+            }
+            let rel = path
+                .strip_prefix('/')
+                .or_else(|| path.strip_prefix("./"))
+                .unwrap_or(path);
+            if !files.contains_key(rel) {
+                return Err("补丁入口缺少脚本或样式文件，已保留当前界面。".into());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn verify_patch_files(dir: &Path, meta: &WebPatchMeta) -> Option<()> {
+    if !meta.files.contains_key("index.html") || meta.files.len() != meta.file_count {
+        return None;
+    }
+    let mut total = 0u64;
+    for (rel, hash) in &meta.files {
+        if sanitize_zip_entry_path(rel).as_deref() != Some(rel.as_str()) {
+            return None;
+        }
+        let path = dir.join(rel);
+        let info = path.symlink_metadata().ok()?;
+        total = total.checked_add(info.len())?;
+        if !info.is_file()
+            || info.len() > MAX_WEB_PATCH_ENTRY_BYTES as u64
+            || total > MAX_WEB_PATCH_TOTAL_BYTES as u64
+        {
+            return None;
+        }
+        let bytes = std::fs::read(path).ok()?;
+        if format!("{:x}", Sha256::digest(&bytes)) != *hash {
+            return None;
+        }
+    }
+    Some(())
+}
+
 pub fn patch_root_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("web-patches")
 }
@@ -97,9 +193,10 @@ pub fn load_compatible_meta(data_dir: &Path) -> Option<WebPatchMeta> {
     }
     let raw = std::fs::read_to_string(&meta_path).ok()?;
     let meta: WebPatchMeta = serde_json::from_str(&raw).ok()?;
-    if meta.base_core != current_base_core() {
+    if meta.base_core != current_base_core() || meta.base_assets != embedded_ui_fingerprint()? {
         return None;
     }
+    verify_patch_files(&active_dir, &meta)?;
     Some(meta)
 }
 
@@ -215,7 +312,7 @@ pub fn install_web_patch_bytes(
     // 剥离可能存在的单层 dist/ 前缀
     let strip_dist = !entries.contains_key("index.html") && entries.contains_key("dist/index.html");
     let mut normalized: Vec<(String, Vec<u8>)> = Vec::with_capacity(entries.len());
-    let mut has_index = false;
+    let mut files = BTreeMap::new();
     for (k, v) in entries {
         let rel = if strip_dist {
             k.strip_prefix("dist/").unwrap_or(&k).to_string()
@@ -225,14 +322,22 @@ pub fn install_web_patch_bytes(
         if rel.is_empty() || rel == "patch.json" {
             continue;
         }
-        if rel == "index.html" {
-            has_index = true;
+        if files
+            .insert(rel.clone(), format!("{:x}", Sha256::digest(&v)))
+            .is_some()
+        {
+            return Err("补丁中有重复的文件路径，已拒绝安装。".into());
         }
         normalized.push((rel, v));
     }
-    if !has_index {
-        return Err("热补丁包缺少 index.html，已拒绝安装".into());
-    }
+    let (_, index) = normalized
+        .iter()
+        .find(|(rel, _)| rel == "index.html")
+        .ok_or("热补丁包缺少 index.html，已拒绝安装")?;
+    validate_entry_assets(index, &files)?;
+    let base_assets = embedded_ui_fingerprint()
+        .ok_or("无法核对内置界面，请先安装完整程序。")?
+        .to_owned();
 
     let root = patch_root_dir(data_dir);
     std::fs::create_dir_all(&root).map_err(|e| format!("创建热补丁目录失败: {e}"))?;
@@ -250,6 +355,8 @@ pub fn install_web_patch_bytes(
         }
         let meta = WebPatchMeta {
             base_core: cur_core.clone(),
+            base_assets,
+            files,
             patch_version: patch_ver.to_string(),
             sha256: actual.clone(),
             applied_at: chrono::Utc::now().to_rfc3339(),
@@ -259,6 +366,7 @@ pub fn install_web_patch_bytes(
             .map_err(|e| format!("序列化补丁元数据失败: {e}"))?;
         std::fs::write(staging.join("patch.json"), meta_json)
             .map_err(|e| format!("写入 patch.json 失败: {e}"))?;
+        verify_patch_files(&staging, &meta).ok_or("补丁写入后校验失败，已保留当前界面。")?;
         Ok(normalized.len())
     })();
 
@@ -277,11 +385,12 @@ pub fn install_web_patch_bytes(
         }
     }
     if let Err(e) = std::fs::rename(&staging, &active) {
-        if had_active {
-            let _ = std::fs::rename(&backup, &active);
-        }
         let _ = std::fs::remove_dir_all(&staging);
-        return Err(format!("激活新热补丁失败（已回滚）: {e}"));
+        if had_active && std::fs::rename(&backup, &active).is_err() {
+            invalidate_cache();
+            return Err("补丁激活与回退均失败，已保留旧补丁副本，请重启使用内置界面。".into());
+        }
+        return Err(format!("激活新热补丁失败，已保留原界面: {e}"));
     }
     if had_active {
         let _ = std::fs::remove_dir_all(&backup);
@@ -337,7 +446,7 @@ pub async fn download_and_install_web_patch(
         buf.extend_from_slice(&chunk);
     }
 
-    tokio::task::spawn_blocking(move || {
+    crate::models::data_activity::spawn_blocking(move || {
         install_web_patch_bytes(&data_dir, &buf, &expected, &patch_ver)
     })
     .await
@@ -438,6 +547,39 @@ mod tests {
             "https://ota.huyasi.top/dl/Apps/MoriTavern-WebPatch/evil.exe"
         )
         .is_err());
+    }
+
+    #[test]
+    fn data_guard_incompatible_embedded_ui_and_legacy_patch_are_ignored() {
+        let tmp = crate::utils::test_support::TempDataDir::new("guard-patch");
+        let zip = build_zip(&[("index.html", b"<!doctype html><title>test</title>")]);
+        let patch_ver = format!("{}.7", current_base_core());
+        install_web_patch_bytes(&tmp, &zip, &sha256_hex(&zip), &patch_ver).unwrap();
+        let meta = active_patch_dir(&tmp).join("patch.json");
+        let mut value: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&meta).unwrap()).unwrap();
+        value["base_assets"] = "previous-package".into();
+        std::fs::write(&meta, serde_json::to_vec(&value).unwrap()).unwrap();
+        invalidate_cache();
+        assert!(active_patch_dir_if_valid(&tmp).is_none());
+        value.as_object_mut().unwrap().remove("base_assets");
+        std::fs::write(&meta, serde_json::to_vec(&value).unwrap()).unwrap();
+        assert!(!get_web_patch_status(&tmp).active);
+    }
+
+    #[test]
+    fn data_guard_missing_patch_script_never_replaces_working_ui() {
+        let tmp = crate::utils::test_support::TempDataDir::new("guard-patch-assets");
+        let html: &[u8] = br#"<script type="module" crossorigin src="/assets/app.js"></script>"#;
+        let good = build_zip(&[("index.html", html), ("assets/app.js", b"void 0")]);
+        let bad = build_zip(&[("index.html", html)]);
+        let version = format!("{}.7", current_base_core());
+        install_web_patch_bytes(&tmp, &good, &sha256_hex(&good), &version).unwrap();
+        assert!(install_web_patch_bytes(&tmp, &bad, &sha256_hex(&bad), &version).is_err());
+        assert_eq!(get_web_patch_status(&tmp).sha256, Some(sha256_hex(&good)));
+        std::fs::write(active_patch_dir(&tmp).join("assets/app.js"), b"damaged").unwrap();
+        invalidate_cache();
+        assert!(active_patch_dir_if_valid(&tmp).is_none());
     }
 
     #[test]

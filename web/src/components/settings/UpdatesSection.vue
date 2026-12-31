@@ -1,6 +1,7 @@
 <script setup lang="ts">
-// 设置区：版本与更新（独立自「关于与教程」，统一卡片宽度与主题按钮质感）
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { formatBuildInfoText } from './settingsRoutes';
+// 设置区：检查更新和恢复内置界面
+import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue';
 import { health } from '../../api/health';
 import {
   applyAppUpdate,
@@ -35,60 +36,68 @@ const props = withDefaults(
   },
 );
 
-const FALLBACK_VERSION = '0.5.3';
+const FALLBACK_VERSION = '0.5.5';
 const version = ref(FALLBACK_VERSION);
+const buildInfo = ref('');
 const checkingUpdate = ref(false);
 const updateResult = ref<UpdateCheckResult | null>(null);
 const updateJob = ref<AppUpdateStatus | null>(null);
 const webPatch = ref<WebPatchStatus | null>(null);
-const applyingUpdate = ref(false);
 const applyingWebPatch = ref(false);
 const loadingNotes = ref(false);
 const liveNotesSource = ref<'github' | 'ota' | null>(null);
 const liveNotes = ref<LiveChangelogEntry[]>([]);
 const liveNotesError = ref('');
-let pollTimer: ReturnType<typeof setInterval> | null = null;
-let autoApplyTriggered = false;
-
+const jobBusy = ref(false);
+const readFailed = ref(false);
+const jobWarning = ref('');
+let poll: number | undefined;
+let view = 0;
+let reading = 0;
+const active = (id: number) => id === view && props.show;
 const activeDisplayVersion = computed(() =>
   formatVersionLabel(webPatch.value?.active && webPatch.value.patch_version ? webPatch.value.patch_version : version.value),
 );
 
-onMounted(async () => {
-  try {
-    const info = await health();
+function leave() {
+  ++view;
+  ++reading;
+  window.clearTimeout(poll);
+}
+function open() {
+  leave();
+  if (!props.show) return;
+  const id = view;
+  jobBusy.value = checkingUpdate.value = applyingWebPatch.value = loadingNotes.value = false;
+  updateResult.value = updateJob.value = null;
+  jobWarning.value = '';
+  void readStatus();
+  void health().then(info => {
+    if (!active(id)) return;
     if (info.version) version.value = info.version;
-  } catch {
-    // 后端不可达:保留兜底版本号
-  }
-  try {
-    const [job, patch] = await Promise.all([
-      getAppUpdateStatus().catch(() => null),
-      getWebPatchStatus().catch(() => null),
-    ]);
-    if (job) {
-      updateJob.value = job;
-      if (job.phase === 'downloading' || job.phase === 'verifying') {
-        startPollingJob();
-      }
-    }
-    if (patch) webPatch.value = patch;
-  } catch {
-    // 忽略旧后端无此端点
-  }
-});
+    buildInfo.value = formatBuildInfoText(info);
+  }).catch(() => { /* 保留本机构建信息 */ });
+  void getWebPatchStatus().then(patch => {
+    if (active(id) && !applyingWebPatch.value) webPatch.value = patch;
+  }).catch(() => { /* 主程序版本仍可见 */ });
+}
+onMounted(open);
+watch(() => props.show, open, { flush: 'sync' });
+onBeforeUnmount(leave);
 
-onUnmounted(() => {
-  stopPollingJob();
+const canInAppUpgrade = computed(() => inTauri && updateJob.value?.can_apply_in_app === true &&
+  updateJob.value.platform === (isAndroid ? 'android' : 'windows'));
+const jobActive = computed(() => ['downloading', 'verifying'].includes(updateJob.value?.phase ?? ''));
+const staged = computed(() => ['ready', 'need_permission', 'applying'].includes(updateJob.value?.phase ?? ''));
+const verified = computed(() => {
+  const job = updateJob.value;
+  return !!job?.file_name?.trim() && !!job.expected_sha256 && /^[a-f0-9]{64}$/i.test(job.expected_sha256) &&
+    job.expected_sha256.toLowerCase() === job.verified_sha256?.toLowerCase();
 });
-
-const canInAppUpgrade = computed(() => {
-  return inTauri && Boolean(updateJob.value?.can_apply_in_app);
-});
-
-const jobActive = computed(() => {
-  const p = updateJob.value?.phase;
-  return p === 'downloading' || p === 'verifying';
+const manifestChanged = computed(() => {
+  const result = updateResult.value;
+  return result?.status === 'update-available' && result.updateKind === 'full' &&
+    result.file.sha256.toLowerCase() !== updateJob.value?.expected_sha256?.toLowerCase();
 });
 
 function formatSpeed(bps: number): string {
@@ -96,74 +105,64 @@ function formatSpeed(bps: number): string {
   return `${formatFileSize(bps)}/s`;
 }
 
-function stopPollingJob(): void {
-  if (pollTimer !== null) {
-    clearInterval(pollTimer);
-    pollTimer = null;
-  }
+// 只跟随本机任务，轮询不会触发安装。切换页面使所有在途读取失效。
+function displayJob(job: AppUpdateStatus) {
+  ++reading;
+  window.clearTimeout(poll);
+  updateJob.value = job;
+  readFailed.value = false;
+  if (jobActive.value) poll = window.setTimeout(() => { void readStatus(); }, 320);
 }
-
-function startPollingJob(): void {
-  stopPollingJob();
-  pollTimer = setInterval(() => {
-    void pollUpdateJobOnce();
-  }, 320);
-}
-
-async function pollUpdateJobOnce(): Promise<void> {
+async function readStatus(): Promise<AppUpdateStatus | undefined> {
+  const request = ++reading;
   try {
-    const st = await getAppUpdateStatus();
-    updateJob.value = st;
-    if (st.phase === 'ready') {
-      stopPollingJob();
-      if (!autoApplyTriggered) {
-        autoApplyTriggered = true;
-        await onApplyInAppUpdate();
-      }
-    } else if (st.phase === 'error' || st.phase === 'idle' || st.phase === 'restarting') {
-      stopPollingJob();
-    }
+    const job = await getAppUpdateStatus();
+    if (request !== reading) return;
+    displayJob(job);
+    return job;
   } catch {
-    stopPollingJob();
+    if (request === reading) readFailed.value = true;
   }
 }
 
 async function onCheckUpdate(): Promise<void> {
   if (checkingUpdate.value) return;
+  const id = view;
   checkingUpdate.value = true;
   try {
     const patch = await getWebPatchStatus().catch(() => webPatch.value);
+    if (!active(id)) return;
     if (patch) webPatch.value = patch;
-    const [res, job] = await Promise.all([
-      checkForAppUpdate(version.value, {
-        activeWebPatchVersion: patch?.active ? patch.patch_version : null,
-      }),
-      getAppUpdateStatus().catch(() => updateJob.value),
-    ]);
+    const res = await checkForAppUpdate(version.value, {
+      activeWebPatchVersion: patch?.active ? patch.patch_version : null,
+    });
+    if (!active(id)) return;
     updateResult.value = res;
-    if (job) updateJob.value = job;
     const otaFallback = res.status === 'update-available' || res.status === 'up-to-date' ? res.recentOta : undefined;
     void loadLiveNotes(otaFallback);
   } finally {
-    checkingUpdate.value = false;
+    if (active(id)) checkingUpdate.value = false;
   }
 }
 
 async function loadLiveNotes(fallbackOta?: LiveChangelogEntry[]): Promise<void> {
   if (loadingNotes.value) return;
+  const id = view;
   loadingNotes.value = true;
   liveNotesError.value = '';
   try {
     const out = await fetchLiveChangelog({ fallbackOta });
+    if (!active(id)) return;
     liveNotesSource.value = out.source;
     liveNotes.value = out.items;
     if (out.items.length === 0) {
-      liveNotesError.value = '暂未获取到近期更新记录，可点右侧直接打开开源仓库查看。';
+      liveNotesError.value = '暂未获取到近期更新记录，可点右侧直接打开源码仓库查看。';
     }
   } catch {
-    liveNotesError.value = '获取实时更新记录失败，请检查网络或直接查看开源仓库。';
+    if (!active(id)) return;
+    liveNotesError.value = '获取实时更新记录失败，请检查网络或直接查看源码仓库。';
   } finally {
-    loadingNotes.value = false;
+    if (active(id)) loadingNotes.value = false;
   }
 }
 
@@ -186,89 +185,123 @@ async function onApplyWebPatch(): Promise<void> {
   ) {
     return;
   }
+  const id = view;
   applyingWebPatch.value = true;
   try {
     const { file, remoteVersion } = updateResult.value;
-    webPatch.value = await applyWebPatch({
+    const result = await applyWebPatch({
       url: file.url,
       expected_sha256: file.sha256,
       patch_version: remoteVersion,
     });
+    if (!active(id)) return;
+    if (!result?.active) throw new Error('未确认补丁状态，请先核对版本。');
+    webPatch.value = result;
     showToast(`轻量化热补丁 ${remoteVersion} 校验通过，正在刷新界面…`, 'success');
     setTimeout(() => {
-      hardReloadAfterPatch();
+      if (active(id)) hardReloadAfterPatch();
     }, 550);
   } catch (e) {
-    showToast(e instanceof Error ? e.message : '安装轻量化热补丁失败', 'error');
+    if (active(id)) showToast(e instanceof Error ? e.message : '安装轻量化热补丁失败', 'error');
   } finally {
-    applyingWebPatch.value = false;
+    if (active(id)) applyingWebPatch.value = false;
   }
 }
 
 async function onRollbackWebPatch(): Promise<void> {
   if (applyingWebPatch.value) return;
+  const id = view;
   applyingWebPatch.value = true;
   try {
-    webPatch.value = await rollbackWebPatch();
+    const result = await rollbackWebPatch();
+    if (!active(id)) return;
+    if (result?.active !== false) throw new Error('未确认回滚结果，请先核对版本。');
+    webPatch.value = result;
     showToast('已回滚至应用内置界面，正在刷新…', 'success');
     setTimeout(() => {
-      hardReloadAfterPatch();
+      if (active(id)) hardReloadAfterPatch();
     }, 450);
   } catch (e) {
-    showToast(e instanceof Error ? e.message : '回滚失败', 'error');
+    if (active(id)) showToast(e instanceof Error ? e.message : '回滚失败', 'error');
   } finally {
-    applyingWebPatch.value = false;
+    if (active(id)) applyingWebPatch.value = false;
   }
 }
 
 async function onStartInAppUpgrade(): Promise<void> {
-  if (!updateResult.value || updateResult.value.status !== 'update-available') return;
-  const { file, remoteVersion } = updateResult.value;
-  autoApplyTriggered = false;
+  const result = updateResult.value;
+  if (!result || result.status !== 'update-available' || result.updateKind !== 'full' ||
+      !canInAppUpgrade.value || jobBusy.value || readFailed.value || jobActive.value) return;
+  const id = view;
+  jobBusy.value = true;
+  jobWarning.value = '';
+  const { file, remoteVersion } = result;
   try {
-    updateJob.value = await startAppUpdateDownload({
-      url: file.url,
-      expected_sha256: file.sha256,
-      version: remoteVersion,
-      file_name: file.name,
+    const job = await startAppUpdateDownload({
+      url: file.url, expected_sha256: file.sha256, version: remoteVersion, file_name: file.name,
     });
-    startPollingJob();
-  } catch (e) {
-    showToast(e instanceof Error ? e.message : '启动更新下载失败', 'error');
-  }
-}
-
-async function onApplyInAppUpdate(): Promise<void> {
-  if (applyingUpdate.value) return;
-  applyingUpdate.value = true;
-  try {
-    const res = await applyAppUpdate();
-    updateJob.value = await getAppUpdateStatus().catch(() => updateJob.value);
-    if (res.action === 'restart') {
-      showToast('SHA-256 校验通过，正在自动重启并切换到新版本…', 'success');
-      setTimeout(() => {
-        void restartApp();
-      }, 450);
-    } else if (res.action === 'need_permission') {
-      showToast(res.message, 'info');
-    } else {
-      showToast(res.message || '已拉起系统覆盖安装', 'success');
-    }
-  } catch (e) {
-    showToast(e instanceof Error ? e.message : '应用更新失败', 'error');
-    updateJob.value = await getAppUpdateStatus().catch(() => updateJob.value);
-  } finally {
-    applyingUpdate.value = false;
-  }
-}
-
-async function onResetInAppUpdate(): Promise<void> {
-  stopPollingJob();
-  autoApplyTriggered = false;
-  try {
-    updateJob.value = await resetAppUpdate();
+    if (active(id)) displayJob(job);
   } catch {
-    // ignore
+    if (active(id)) {
+      jobWarning.value = '未确认下载结果，请核对本机更新状态。';
+      await readStatus();
+    }
+  } finally {
+    if (active(id)) jobBusy.value = false;
+  }
+}
+
+async function restart(id: number) {
+  const started = await restartApp().catch(() => false);
+  if (active(id) && !started) jobWarning.value = '未能自动重启，请手动退出后重新打开酒馆。';
+}
+
+// “应用”和“清理”都作用于服务端当前唯一的暂存包。先重新读取并核对展示给用户的目标。
+async function actOnJob(action: 'apply' | 'clear' | 'restart') {
+  const before = updateJob.value;
+  if (!before || jobBusy.value || readFailed.value || !canInAppUpgrade.value) return;
+  const id = view;
+  jobBusy.value = true;
+  jobWarning.value = '';
+  try {
+    const now = await readStatus();
+    if (!now || !active(id)) return;
+    if (!canInAppUpgrade.value || before.phase !== now.phase || before.platform !== now.platform ||
+        before.file_name !== now.file_name || before.version !== now.version ||
+        before.expected_sha256 !== now.expected_sha256 || before.verified_sha256 !== now.verified_sha256) {
+      jobWarning.value = '本机更新任务已变化，请重新核对版本和文件后再操作。';
+      return;
+    }
+    if (action === 'clear') {
+      const cleared = await resetAppUpdate();
+      if (active(id)) displayJob(cleared);
+      return;
+    }
+    if (!verified.value) return;
+    if (action === 'restart') {
+      if (!isAndroid && now.phase === 'restarting') await restart(id);
+      return;
+    }
+    if (!staged.value || manifestChanged.value) return;
+    const res = await applyAppUpdate();
+    if (!active(id)) return;
+    if (res?.ok !== true) throw new Error();
+    if (isAndroid && res.action === 'need_permission') {
+      showToast('请在系统设置中允许安装未知应用，再返回检查权限。', 'info');
+    } else if (isAndroid && res.action === 'install_started') {
+      showToast('已请求系统打开安装确认，请在系统界面完成更新。', 'info');
+    } else if (!isAndroid && res.action === 'restart') {
+      showToast('新版程序已就位，即将重启。', 'success');
+      window.setTimeout(() => { if (active(id)) void restart(id); }, 450);
+    } else throw new Error();
+    await readStatus();
+  } catch {
+    if (!active(id)) return;
+    jobWarning.value = '未确认操作结果，请核对本机任务和系统提示后再操作。';
+    showToast(jobWarning.value, 'error');
+    await readStatus();
+  } finally {
+    if (active(id)) jobBusy.value = false;
   }
 }
 
@@ -299,25 +332,11 @@ async function copySha256(sha: string): Promise<void> {
         <span v-if="webPatch?.active" class="upd-patch-row">
           主程序基线：{{ formatVersionLabel(version) }} · 已加载轻量化界面热补丁（{{ webPatch.file_count }} 个文件）
         </span>
-        <span>作者：千飞夏 · 基于 Sata1949/kedai（MIT 协议，鸣谢原作者十七凌云）深度二次开发</span>
-        <span>本地优先、免费开源，绝不上传聊天记录与 API 密钥。</span>
+        <span v-if="buildInfo" class="upd-build">{{ buildInfo }}</span>
       </div>
-      <div class="upd-head-actions">
-        <button
-          v-if="webPatch?.active"
-          type="button"
-          class="sv-btn ghost sv-btn-sm shrink-0 whitespace-nowrap"
-          :disabled="applyingWebPatch"
-          @click="onRollbackWebPatch"
-        >
-          回滚内置界面
-        </button>
-        <button
-          type="button"
-          class="sv-btn ghost sv-btn-sm shrink-0 whitespace-nowrap"
-          @click="openDownload('https://github.com/hanliu660-gif/MoriTavern')"
-        >
-          开源仓库 →
+      <div v-if="webPatch?.active" class="upd-head-actions">
+        <button type="button" class="sv-btn ghost sv-btn-sm" :disabled="applyingWebPatch" @click="onRollbackWebPatch">
+          恢复内置界面
         </button>
       </div>
     </div>
@@ -328,7 +347,7 @@ async function copySha256(sha: string): Promise<void> {
       <div class="upd-ota-top">
         <div class="info">
           <b>在线检查更新</b>
-          <span>仅在你手动点击时获取官方版本清单并校验 SHA-256，绝不静默联网或后台自动更新。</span>
+          <span>检查更新会联网读取官方清单。应用内下载完成后会校验 SHA-256，整包安装需另行确认。</span>
         </div>
         <div class="upd-ota-btns">
           <button
@@ -348,6 +367,41 @@ async function copySha256(sha: string): Promise<void> {
           </button>
         </div>
       </div>
+
+      <p v-if="jobWarning" class="upd-job-err" role="alert">{{ jobWarning }}</p>
+      <div v-if="readFailed" role="alert" class="upd-status-card">
+        未能读取本机更新状态。请重新读取，避免重复下载或安装。
+        <button type="button" class="sv-btn ghost" :disabled="jobBusy" @click="readStatus">重新读取状态</button>
+      </div>
+      <section v-else-if="updateJob && updateJob.phase !== 'idle'" class="upd-status-card" aria-label="本机更新任务">
+        <b class="upd-meta">本机更新任务 {{ updateJob.version }} · {{ updateJob.file_name }}</b>
+        <div v-if="jobActive" class="upd-job-box" role="status">
+          <div class="upd-job-head">
+            <span>{{ updateJob.phase === 'verifying' ? '正在校验安装包' : '正在下载' }}</span>
+            <span class="upd-job-stats">{{ updateJob.percent.toFixed(1) }}% · {{ formatFileSize(updateJob.downloaded_bytes) }} {{ formatSpeed(updateJob.speed_bps) }}</span>
+          </div>
+          <div class="upd-job-bar"><div class="upd-job-fill" :style="{ width: updateJob.percent + '%' }" /></div>
+          离开后下载可以继续，完成后请返回这里确认安装。
+        </div>
+        <span v-else-if="updateJob.phase === 'error'" class="upd-job-err" role="alert">{{ updateJob.error || '更新失败，请重新下载。' }}</span>
+        <span v-else-if="!verified" class="upd-job-err" role="alert">文件名或校验信息不完整，请清理后重新下载。</span>
+        <template v-else>
+          <span class="upd-sha">已校验 SHA-256 · {{ updateJob.verified_sha256 }}</span>
+          <span v-if="updateJob.phase === 'restarting'">新版程序已就位，请重启以完成更新。</span>
+          <span v-else-if="manifestChanged" class="upd-job-err">本机安装包与当前清单不一致，请清理后重新下载。</span>
+          <span v-else-if="updateJob.phase === 'need_permission'">请在系统设置中选择“允许安装未知应用”，返回后重新检查权限。</span>
+          <span v-else-if="isAndroid && updateJob.phase === 'applying'">已请求系统打开安装确认，安装结果以系统提示为准。如已取消，可再次打开。</span>
+          <span v-else>请核对版本和文件名，并保存当前工作。{{ isAndroid ? '安装还需在系统中确认。' : '确认后会替换程序并重启。' }}</span>
+          <span class="upd-note">离开此页不会撤销已提交的安装或替换请求。</span>
+        </template>
+        <div v-if="canInAppUpgrade" class="upd-actions">
+          <button v-if="staged && verified && !manifestChanged" type="button" class="sv-btn primary" :disabled="jobBusy" @click="actOnJob('apply')">
+            {{ !isAndroid ? '确认覆盖并重启' : updateJob.phase === 'need_permission' ? '重新检查安装权限' : '打开系统安装确认' }}
+          </button>
+          <button v-if="!isAndroid && updateJob.phase === 'restarting' && verified" type="button" class="sv-btn primary" :disabled="jobBusy" @click="actOnJob('restart')">重启以完成更新</button>
+          <button v-if="staged || updateJob.phase === 'error'" type="button" class="sv-btn ghost" :disabled="jobBusy" @click="actOnJob('clear')">清理重来</button>
+        </div>
+      </section>
 
       <div v-if="updateResult" class="upd-status-card">
         <template v-if="updateResult.status === 'update-available'">
@@ -379,74 +433,18 @@ async function copySha256(sha: string): Promise<void> {
               </button>
             </div>
             <span class="upd-note">
-              仅更新前端界面与脚本垫片，无需重装整包；若遇异常可随时点上方「回滚内置界面」。
+              只更新界面和脚本。恢复内置界面只会移除当前界面补丁，不会降级应用或恢复旧聊天。
             </span>
           </template>
 
           <!-- 整包覆盖升级分支 -->
           <template v-else>
-            <div v-if="updateJob && updateJob.phase !== 'idle'" class="upd-job-box">
-              <div class="upd-job-head">
-                <span class="upd-job-msg">{{ updateJob.message || '准备中…' }}</span>
-                <span v-if="jobActive" class="upd-job-stats">
-                  {{ updateJob.percent.toFixed(1) }}%
-                  <template v-if="updateJob.total_bytes">
-                    · {{ formatFileSize(updateJob.downloaded_bytes) }} / {{ formatFileSize(updateJob.total_bytes) }}
-                  </template>
-                  <template v-if="updateJob.speed_bps > 0">
-                    · {{ formatSpeed(updateJob.speed_bps) }}
-                  </template>
-                </span>
-              </div>
-              <div v-if="jobActive || updateJob.phase === 'ready'" class="upd-job-bar">
-                <div
-                  class="upd-job-fill"
-                  :class="{ 'is-done': updateJob.phase === 'ready' }"
-                  :style="{ width: `${Math.max(4, Math.min(100, updateJob.percent))}%` }"
-                />
-              </div>
-              <span v-if="updateJob.verified_sha256" class="upd-job-ok">
-                ✔ SHA-256 完整性已校验通过（与官方清单完全一致）
-              </span>
-              <span v-if="updateJob.phase === 'error' && updateJob.error" class="upd-job-err">
-                {{ updateJob.error }}
-              </span>
-            </div>
-
             <div class="upd-actions">
               <button
-                v-if="canInAppUpgrade && (!updateJob || updateJob.phase === 'idle' || updateJob.phase === 'error')"
-                type="button"
-                class="sv-btn primary sv-btn-sm"
+                v-if="canInAppUpgrade && !readFailed && (updateJob?.phase === 'idle' || updateJob?.phase === 'error')"
+                type="button" class="sv-btn primary sv-btn-sm" :disabled="jobBusy || checkingUpdate"
                 @click="onStartInAppUpgrade"
-              >
-                {{ isAndroid ? '应用内下载并覆盖安装' : '一键下载并覆盖重启' }}
-              </button>
-              <button
-                v-else-if="canInAppUpgrade && (updateJob?.phase === 'ready' || updateJob?.phase === 'need_permission' || updateJob?.phase === 'applying')"
-                type="button"
-                class="sv-btn primary sv-btn-sm"
-                :disabled="applyingUpdate"
-                @click="onApplyInAppUpdate"
-              >
-                {{
-                  applyingUpdate
-                    ? '正在拉起升级…'
-                    : updateJob?.phase === 'need_permission'
-                      ? '已开启权限，立即安装更新'
-                      : isAndroid
-                        ? '立即拉起覆盖安装'
-                        : '立即覆盖并重启'
-                }}
-              </button>
-              <button
-                v-if="updateJob && (updateJob.phase === 'error' || updateJob.phase === 'ready' || updateJob.phase === 'need_permission')"
-                type="button"
-                class="sv-btn ghost sv-btn-sm"
-                @click="onResetInAppUpdate"
-              >
-                清理重来
-              </button>
+              >{{ jobBusy ? '正在请求下载…' : '下载并校验安装包' }}</button>
               <button
                 type="button"
                 class="sv-btn sv-btn-sm"

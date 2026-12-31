@@ -56,7 +56,12 @@ export type VersionTuple = [number, number, number, number];
 
 /** 从版本号或安装包文件名中解析 [major, minor, patch, revision]（支持 0.4.7.1 / 0.4.7+1 / 0.4.5+st.2） */
 export function parseVersionTuple(input: string): VersionTuple | null {
-  const m = input.match(/v?(\d+)\.(\d+)\.(\d+)(?:(?:\.|[+_-](?:st[._-]?)?)(\d+))?/i);
+  // 安卓包名 0.5.4-5004-arm64-v8a.apk 的纯数字后缀是 versionCode。
+  // 升级基线取应用版本，仍识别 .N、+N 和 -st.N 等显式修订号。
+  const version = /\.apk(?:[?#]|$)/i.test(input)
+    ? input.replace(/(\d+\.\d+\.\d+)-\d+(?=[._-])/, '$1')
+    : input;
+  const m = version.match(/v?(\d+)\.(\d+)\.(\d+)(?:(?:\.|[+_-](?:st[._-]?)?)(\d+))?/i);
   if (!m) return null;
   return [
     Number(m[1]),
@@ -90,21 +95,44 @@ export function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
-function matchesPlatform(name: string, android: boolean): boolean {
+type UpdatePlatform = 'android' | 'windows' | 'linux' | 'macos' | 'unknown';
+
+function updatePlatform(opts: { isAndroid?: boolean; platform?: UpdatePlatform }): UpdatePlatform {
+  if (opts.platform) return opts.platform;
+  if (opts.isAndroid ?? isAndroid) return 'android';
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+  if (/Linux|X11/i.test(ua)) return 'linux';
+  if (/Macintosh/i.test(ua)) return 'macos';
+  if (/Windows/i.test(ua) || opts.isAndroid === false) return 'windows';
+  return 'unknown';
+}
+
+function channelFor(platform: UpdatePlatform) {
+  if (platform === 'android') return 'MoriTavern-Android';
+  if (platform === 'windows') return 'MoriTavern-Windows';
+  return 'MoriTavern';
+}
+
+function matchesPlatform(name: string, platform: UpdatePlatform): boolean {
   const lower = name.toLowerCase();
-  if (android) return lower.endsWith('.apk');
-  return lower.endsWith('.zip') || lower.endsWith('.7z') || lower.endsWith('.exe');
+  if (platform === 'android') return lower.endsWith('.apk');
+  if (platform === 'linux') return /\.(appimage|deb|rpm)$/.test(lower)
+    || (/linux/.test(lower) && /\.(tar\.(gz|xz|zst)|zip|7z)$/.test(lower));
+  if (platform === 'macos') return lower.endsWith('.dmg') || /mac(os)?[-_.].*\.zip$/.test(lower);
+  if (platform === 'windows') return !/linux|macos|darwin|android|web[-_]?patch/.test(lower)
+    && /\.(zip|7z|exe|msi)$/.test(lower);
+  return false;
 }
 
 /** 从清单中挑出当前平台版本号最高的安装包 */
-export function pickPlatformFile(manifest: OtaChannelManifest, android: boolean): OtaFileEntry | null {
+export function pickPlatformFile(manifest: OtaChannelManifest, target: UpdatePlatform | boolean): OtaFileEntry | null {
   const pool = (manifest.files && manifest.files.length > 0)
     ? manifest.files
     : manifest.latest
       ? [manifest.latest]
       : [];
-  const filtered = pool.filter((f) => matchesPlatform(f.name, android));
-  const candidates = filtered.length > 0 ? filtered : pool;
+  const platform = typeof target === 'boolean' ? (target ? 'android' : 'windows') : target;
+  const candidates = pool.filter(f => matchesPlatform(f.name, platform));
   if (candidates.length === 0) return null;
 
   let best = candidates[0];
@@ -144,6 +172,7 @@ async function fetchManifest(
 
 export interface CheckUpdateOptions {
   isAndroid?: boolean;
+  platform?: UpdatePlatform;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
   /** 当前已激活的前端热补丁版本（若有，用于与远端热补丁对比，避免重复提示） */
@@ -182,7 +211,7 @@ export function pickCompatibleWebPatch(
 function buildOtaTimeline(
   primary: OtaChannelManifest | null,
   patches: OtaChannelManifest | null,
-  android: boolean,
+  platform: UpdatePlatform,
 ): LiveChangelogEntry[] {
   const out: LiveChangelogEntry[] = [];
   const patchFiles = patches?.files?.length ? patches.files : patches?.latest ? [patches.latest] : [];
@@ -197,7 +226,7 @@ function buildOtaTimeline(
     });
   }
   const fullFiles = (primary?.files?.length ? primary.files : primary?.latest ? [primary.latest] : []).filter((f) =>
-    matchesPlatform(f.name, android),
+    matchesPlatform(f.name, platform),
   );
   for (const f of fullFiles.slice(0, 3)) {
     out.push({
@@ -215,6 +244,7 @@ function buildOtaTimeline(
 /** 仅手动触发的实时更新记录拉取：优先读 GitHub 近期提交（含真实改动说明），超时/不可达自动回退 OTA 发版时间线 */
 export async function fetchLiveChangelog(opts: {
   isAndroid?: boolean;
+  platform?: UpdatePlatform;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
   fallbackOta?: LiveChangelogEntry[];
@@ -268,8 +298,8 @@ export async function fetchLiveChangelog(opts: {
   if (opts.fallbackOta && opts.fallbackOta.length > 0) {
     return { source: 'ota', items: opts.fallbackOta };
   }
-  const android = opts.isAndroid ?? isAndroid;
-  const primaryChannel = android ? 'MoriTavern-Android' : 'MoriTavern-Windows';
+  const platform = updatePlatform(opts);
+  const primaryChannel = channelFor(platform);
   const [primaryResp, patchResp] = await Promise.all([
     fetchManifest(`${OTA_META_BASE}/${encodeURIComponent(primaryChannel)}.json`, fetchImpl, timeoutMs).catch(() => ({
       ok: false as const,
@@ -283,7 +313,7 @@ export async function fetchLiveChangelog(opts: {
   const otaItems = buildOtaTimeline(
     primaryResp.ok ? primaryResp.data : null,
     patchResp.ok ? patchResp.data : null,
-    android,
+    platform,
   );
   return { source: 'ota', items: otaItems };
 }
@@ -292,13 +322,13 @@ export async function checkForAppUpdate(
   currentVersion: string,
   opts: CheckUpdateOptions = {},
 ): Promise<UpdateCheckResult> {
-  const android = opts.isAndroid ?? isAndroid;
+  const platform = updatePlatform(opts);
   const fetchImpl = opts.fetchImpl ?? fetch;
   const timeoutMs = opts.timeoutMs ?? 8000;
-  const primaryChannel = android ? 'MoriTavern-Android' : 'MoriTavern-Windows';
+  const primaryChannel = channelFor(platform);
 
   try {
-    let channel = primaryChannel;
+    let channel: string = primaryChannel;
     const [primaryResp, webPatchResp] = await Promise.all([
       fetchManifest(
         `${OTA_META_BASE}/${encodeURIComponent(primaryChannel)}.json`,
@@ -310,37 +340,11 @@ export async function checkForAppUpdate(
       ),
     ]);
     let resp = primaryResp;
-    if (!resp.ok && resp.status === 404) {
+    if (!resp.ok && resp.status === 404 && channel !== 'MoriTavern') {
       channel = 'MoriTavern';
       resp = await fetchManifest(`${OTA_META_BASE}/MoriTavern.json`, fetchImpl, timeoutMs);
     }
-    if (!resp.ok) {
-      if (resp.status === 404) {
-        return {
-          status: 'empty',
-          currentVersion,
-          channel,
-          message: '下载站尚未发布该平台的安装包，可稍后重试或直接打开下载站查看。',
-        };
-      }
-      return {
-        status: 'error',
-        currentVersion,
-        channel,
-        message: `更新服务返回状态 ${resp.status}，请稍后重试。`,
-      };
-    }
-
-    const picked = pickPlatformFile(resp.data, android);
-    if (!picked) {
-      return {
-        status: 'empty',
-        currentVersion,
-        channel,
-        message: '下载站清单中暂无可用安装包。',
-      };
-    }
-
+    const picked = resp.ok ? pickPlatformFile(resp.data, platform) : null;
     const baseTuple = parseVersionTuple(currentVersion);
     const patchActiveTuple = opts.activeWebPatchVersion
       ? parseVersionTuple(opts.activeWebPatchVersion)
@@ -349,17 +353,17 @@ export async function checkForAppUpdate(
       baseTuple && patchActiveTuple && compareVersionTuples(patchActiveTuple, baseTuple) > 0
         ? patchActiveTuple
         : baseTuple;
-    const remoteTuple = parseVersionTuple(picked.name);
-    const remoteVersion = formatVersionLabel(picked.name);
+    const remoteTuple = picked ? parseVersionTuple(picked.name) : null;
+    const remoteVersion = picked ? formatVersionLabel(picked.name) : '';
 
-    const recentOta = buildOtaTimeline(resp.data, webPatchResp.ok ? webPatchResp.data : null, android);
+    const recentOta = buildOtaTimeline(resp.ok ? resp.data : null, webPatchResp.ok ? webPatchResp.data : null, platform);
 
     // 规则 1：整包版本高于当前主程序（说明有 Rust 后端 / 原生壳升级）→ 强制走整包覆盖
     const hasFullUpdate =
       baseTuple !== null && remoteTuple !== null
         ? compareVersionTuples(remoteTuple, baseTuple) > 0
         : false;
-    if (hasFullUpdate) {
+    if (picked && hasFullUpdate) {
       return {
         status: 'update-available',
         updateKind: 'full',
@@ -392,6 +396,26 @@ export async function checkForAppUpdate(
       }
     }
 
+    if (!resp.ok) {
+      if (resp.status === 404) {
+        return {
+          status: 'empty',
+          currentVersion,
+          channel,
+          message: '下载站尚未发布该平台的安装包，可稍后重试或直接打开下载站查看。',
+        };
+      }
+      return {
+        status: 'error',
+        currentVersion,
+        channel,
+        message: `更新服务返回状态 ${resp.status}，请稍后重试。`,
+      };
+    }
+
+    if (!picked) {
+      return { status: 'empty', currentVersion, channel, message: '暂无匹配当前系统的整包或可用界面补丁。' };
+    }
     return {
       status: 'up-to-date',
       updateKind: 'full',

@@ -1,319 +1,81 @@
-<!DOCTYPE html>
-<html lang="zh-CN" data-palette="mori" data-theme="light">
+<!doctype html>
+<html lang="zh-CN">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="color-scheme" content="light dark" />
-  <title>其他平台版本 — MoriTavern（森屿酒馆）</title>
-  <meta name="description" content="选择 MoriTavern（森屿酒馆）的目标平台和安装格式：Windows、macOS、Linux、Android、iOS 与鸿蒙 HarmonyOS NEXT，支持正式版与 Canary 渠道。" />
-  <link rel="icon" type="image/x-icon" href="./favicon.ico" />
-  <link rel="apple-touch-icon" href="./logo.png" />
-  <script>
-    (function () {
-      try {
-        var p = localStorage.getItem('mori_site_palette') || 'mori';
-        var s = localStorage.getItem('mori_site_color_scheme') || localStorage.getItem('mori_site_scheme') || (localStorage.getItem('mori_site_dark') === '1' ? 'dark' : 'system');
-        var dark = s === 'dark' || (s !== 'light' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
-        document.documentElement.setAttribute('data-palette', p);
-        if (dark) document.documentElement.setAttribute('data-theme', 'dark');
-        else document.documentElement.removeAttribute('data-theme');
-        var m = document.querySelector('meta[name="color-scheme"]');
-        if (m) m.setAttribute('content', s === 'dark' || s === 'light' ? s : 'light dark');
-      } catch (_) {}
-    })();
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>全部平台 · MoriTavern</title>
+  <meta name="description" content="选择系统和处理器架构，查看可用版本与安装方法。查看 Windows、macOS、Linux、Android、iOS 与鸿蒙版本，支持国内镜像、GitHub 和 SHA-256 校验。" />
+  <link rel="icon" href="./assets/sail.svg">
+  <link rel="preload" as="image" href="./assets/harbor.webp" fetchpriority="high">
+  <script data-initial-scheme>
+    try {
+      const scheme = localStorage.getItem('mori_site_color_scheme');
+      if (scheme === 'dark' || (scheme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches)) document.documentElement.dataset.theme = 'dark';
+    } catch {}
   </script>
-  <link rel="stylesheet" href="./assets/site-common.css" />
+  <link rel="stylesheet" href="./assets/site-common.css">
   <link rel="stylesheet" href="./assets/download-portal.css" data-page-css="portal" />
 </head>
 <body class="dl-portal" data-mori-page="platforms">
   <header class="site-header">
     <div class="site-header-inner">
-      <a class="site-brand" href="./index.html">
-        <img src="./logo.png" alt="MoriTavern 图标" width="32" height="32" />
-        <span class="site-brand-name">
-          <span>MoriTavern<span class="site-brand-extra"> · 森屿酒馆</span></span>
-          <span id="nav-ver" class="ver-pill">v0.5.3</span>
-        </span>
-      </a>
-
-      <nav class="site-nav" aria-label="主导航">
-        <button type="button" class="site-menu-btn" popovertarget="site-menu" popovertargetaction="toggle" aria-controls="site-menu">
-          <span aria-hidden="true">☰</span>
-          <span>菜单</span>
-        </button>
-        <ul id="site-menu" class="site-menu" popover="auto">
-          <li><a href="./index.html">首页</a></li>
-          <li><a href="./downloads.html" aria-current="page">下载</a></li>
-          <li><a href="./docs/index.html">文档</a></li>
-          <li><a href="./docs/agent-workspace.html">Agent</a></li>
-          <li><a href="./docs/sync-server.html">多端同步</a></li>
-          <li><a href="./docs/widget-plugin-sdk.html">API</a></li>
-          <li><a href="./docs/changelog.html">更新日志</a></li>
-          <li class="menu-mobile-only"><a href="https://github.com/hanliu660-gif/MoriTavern" target="_blank" rel="noopener">GitHub ↗</a></li>
-        </ul>
+      <a class="site-brand" href="./index.html"><svg viewBox="0 0 44 44" width="39" height="39" fill="none" aria-hidden="true">
+  <path d="M22 4C12 13 8 19 5 27l13-3L22 4Zm2 5-2 15 13 4L24 9Z" fill="currentColor"/>
+  <path d="M3 31c14-9 24 7 38-2C32 46 16 28 3 35zM32 2l1.4 4.6L38 8l-4.6 1.4L32 14l-1.4-4.6L26 8l4.6-1.4L32 2Z" fill="var(--gilt)"/>
+</svg><span>森屿酒馆</span></a>
+      <nav class="site-links" id="site-menu" aria-label="主导航">
+        <a href="./index.html">首页</a>
+        <a href="./downloads.html" aria-current="page">下载中心</a>
+        <a href="./docs/index.html">使用指南</a>
+        <a href="./docs/changelog.html">更新日志</a>
+        <a class="nav-small" href="./platforms.html">所有平台</a>
       </nav>
-
       <div class="site-tools">
-        <div class="palette-dots" role="group" aria-label="切换站点皮肤">
-          <button type="button" class="palette-dot active" data-set-palette="mori" title="森屿木屋" aria-label="森屿木屋皮肤" style="background:#c69638"></button>
-          <button type="button" class="palette-dot" data-set-palette="synth" title="实体合成器" aria-label="实体合成器皮肤" style="background:#ef5a08"></button>
-          <button type="button" class="palette-dot" data-set-palette="clay" title="重浮雕陶瓷" aria-label="重浮雕陶瓷皮肤" style="background:#24614b"></button>
-          <button type="button" class="palette-dot" data-set-palette="aqua" title="晨露晶透" aria-label="晨露晶透皮肤" style="background:#33b07f"></button>
-          <button type="button" class="palette-dot" data-set-palette="glass" title="深海液态玻璃" aria-label="深海液态玻璃皮肤" style="background:#38bdf8"></button>
-        </div>
-        <button type="button" class="t-pill" data-theme-toggle aria-pressed="false">🌙 黑夜</button>
-        <a class="t-pill nav-gh-desktop" href="https://github.com/hanliu660-gif/MoriTavern" target="_blank" rel="noopener">GitHub ↗</a>
+        <button class="scheme" type="button" data-theme-toggle aria-label="切换明暗主题"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.7 13.4A9 9 0 0 1 10.6 3.3a9 9 0 1 0 10.1 10.1Z"/><path d="M17.5 3v5M15 5.5h5"/></svg><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg></button>
+        <a class="git-link" href="https://github.com/hanliu660-gif/MoriTavern" aria-label="GitHub 项目" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .9a11.3 11.3 0 0 0-3.6 22c.6.1.8-.2.8-.5v-2.2c-3.2.7-3.9-1.3-3.9-1.3-.5-1.3-1.2-1.6-1.2-1.6-1-.7.1-.7.1-.7 1.1 0 1.7 1.2 1.7 1.2 1 1.8 2.8 1.3 3.4 1 .1-.7.4-1.2.7-1.5-2.5-.3-5.2-1.3-5.2-5.6 0-1.2.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2a11 11 0 0 1 5.8 0c2.2-1.5 3.2-1.2 3.2-1.2.6 1.6.2 2.8.1 3.1.7.8 1.2 1.9 1.2 3.1 0 4.3-2.7 5.3-5.2 5.6.4.4.8 1.1.8 2.2v2.9c0 .3.2.6.8.5A11.3 11.3 0 0 0 12 .9Z"/></svg><span>GitHub</span></a>
+        <button type="button" class="menu-toggle" aria-controls="site-menu" aria-expanded="false" aria-label="打开导航"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
       </div>
     </div>
   </header>
-
-  <div class="dl-ambient" aria-hidden="true">
-    <svg class="dl-orbit-svg" viewBox="0 0 800 800" fill="none">
-      <circle cx="460" cy="400" r="170" />
-      <circle cx="460" cy="400" r="275" />
-      <circle cx="460" cy="400" r="380" />
-      <circle class="orbit-dot" cx="290" cy="400" r="3.5" />
-      <circle class="orbit-dot" cx="460" cy="125" r="3" />
-    </svg>
-  </div>
-
-  <main class="pf-wrap">
-    <a id="pf-back-link" class="pf-back" href="./downloads.html">← 返回推荐下载</a>
-
-    <header class="pf-head">
-      <h1>其他平台版本</h1>
-      <p class="pf-head-sub">选择你的平台和安装格式。</p>
-      <div class="pf-channel-row">
-        <button type="button" id="pf-switch-btn" class="dl-switch-inline">
-          切换到<span id="pf-switch-target">Canary 版本</span>
-        </button>
-        <span id="pf-channel-pill" class="dl-meta-pill dl-meta-pill--stable">正式版 · v0.5.3</span>
-      </div>
-    </header>
-
-    <div id="pf-canary-alert" class="dl-inline-alert" role="status">
-      当前暂无高于正式版 <code id="pf-canary-stable-ver">v0.5.3</code> 的测试包，下方展示最新正式版。
+  <main id="main" class="dc-page">
+    <div class="dc-banner">
+      <div class="dc-brand" aria-hidden="true">MoriTavern</div>
+      <h1>全部平台</h1>
+      <p>选择系统和处理器架构，查看可用版本与安装方法。</p>
     </div>
 
-    <div id="pf-tabs-root">
-      <div class="pf-tablist" role="tablist" aria-label="选择目标平台">
-        <button type="button" role="tab" class="pf-tab" id="pf-tab-windows" data-os="windows" aria-selected="true" tabindex="0">Windows</button>
-        <button type="button" role="tab" class="pf-tab" id="pf-tab-macos" data-os="macos" aria-selected="false" tabindex="-1">macOS</button>
-        <button type="button" role="tab" class="pf-tab" id="pf-tab-linux" data-os="linux" aria-selected="false" tabindex="-1">Linux</button>
-        <button type="button" role="tab" class="pf-tab" id="pf-tab-android" data-os="android" aria-selected="false" tabindex="-1">Android</button>
-        <button type="button" role="tab" class="pf-tab" id="pf-tab-ios" data-os="ios" aria-selected="false" tabindex="-1">iOS <span class="pf-tab-beta">Beta</span></button>
-        <button type="button" role="tab" class="pf-tab" id="pf-tab-ohos" data-os="ohos" aria-selected="false" tabindex="-1">鸿蒙 <span class="pf-tab-beta">Beta</span></button>
+    <section class="dc-sheet" aria-label="选择下载">
+      <div class="dc-tools">
+        <strong class="dc-stable">稳定版下载</strong>
+        <a id="pf-back-link" class="dc-other" href="./downloads.html">返回下载中心</a>
       </div>
-
-      <div class="pf-panels">
-        <section role="tabpanel" aria-labelledby="pf-tab-windows">
-          <div class="pf-panel-inner">
-            <div class="pf-sec-head">
-              <h2>Windows</h2>
-              <p class="pf-sec-hint">便携版解压即用，不写注册表。</p>
-            </div>
-            <ul class="pf-list">
-              <li class="pf-row">
-                <div class="pf-row-label">便携版 <span class="pf-row-tag">推荐</span></div>
-                <div class="pf-row-file">
-                  <span id="row-win-portable-name" class="pf-filename">MoriTavern-v0.5.3-win64-portable.zip</span>
-                  <button type="button" id="row-win-portable-sha" class="dl-copy-chip" data-sha="6c3cb2e295155d38fb46f90687322b9092f2b3dc176da721e39a8fa075647dfe">SHA256</button>
-                </div>
-                <span id="row-win-portable-size" class="pf-size">12.57 MB</span>
-                <a id="row-win-portable-dl" class="pf-action" href="https://ota.huyasi.top/dl/Apps/MoriTavern-Windows/MoriTavern-v0.5.3-win64-portable.zip">下载</a>
-              </li>
-              <li class="pf-row" id="row-win-setup" hidden>
-                <div class="pf-row-label">安装版（NSIS）</div>
-                <div class="pf-row-file">
-                  <span id="row-win-setup-name" class="pf-filename">MoriTavern-v0.5.3-win64-setup.exe</span>
-                  <button type="button" id="row-win-setup-sha" class="dl-copy-chip" hidden>SHA256</button>
-                </div>
-                <span id="row-win-setup-size" class="pf-size">—</span>
-                <a id="row-win-setup-dl" class="pf-action" href="https://github.com/hanliu660-gif/MoriTavern/releases" target="_blank" rel="noopener">下载</a>
-              </li>
-              <li class="pf-row" id="row-win-msi" hidden>
-                <div class="pf-row-label">MSI 安装包</div>
-                <div class="pf-row-file">
-                  <span id="row-win-msi-name" class="pf-filename">MoriTavern-v0.5.3-win64.msi</span>
-                  <button type="button" id="row-win-msi-sha" class="dl-copy-chip" hidden>SHA256</button>
-                </div>
-                <span id="row-win-msi-size" class="pf-size">—</span>
-                <a id="row-win-msi-dl" class="pf-action" href="https://github.com/hanliu660-gif/MoriTavern/releases" target="_blank" rel="noopener">下载</a>
-              </li>
-            </ul>
-            <p class="pf-note">
-              未购商业签名，若弹出 SmartScreen 点「更多信息 → 仍要运行」；覆盖程序文件升级不会影响本地数据。
-            </p>
-          </div>
-        </section>
-
-        <section role="tabpanel" aria-labelledby="pf-tab-macos" hidden="until-found">
-          <div class="pf-panel-inner">
-            <div class="pf-sec-head">
-              <h2>macOS</h2>
-              <p class="pf-sec-hint">支持 macOS 12+ · Apple Silicon 优先选 ARM64，老款机型选 Intel。</p>
-            </div>
-            <ul class="pf-list">
-              <li class="pf-row">
-                <div class="pf-row-label">Apple Silicon <span class="pf-row-tag">M1–M4</span></div>
-                <div class="pf-row-file">
-                  <span id="row-mac-arm-name" class="pf-filename">MoriTavern-v0.4.12-macos-arm64.dmg</span>
-                  <button type="button" id="row-mac-arm-sha" class="dl-copy-chip" data-sha="6365de931ec9ba37cac4d32ee0d788a62625437c1a5be3ff41a9bae5097807bb">SHA256</button>
-                </div>
-                <span id="row-mac-arm-size" class="pf-size">26.99 MB</span>
-                <a id="row-mac-arm-dl" class="pf-action" href="https://github.com/hanliu660-gif/MoriTavern/releases/download/v0.4.12/MoriTavern-v0.4.12-macos-arm64.dmg">下载</a>
-              </li>
-              <li class="pf-row">
-                <div class="pf-row-label">Intel Mac</div>
-                <div class="pf-row-file">
-                  <span id="row-mac-x64-name" class="pf-filename">MoriTavern-v0.4.12-macos-x64.dmg</span>
-                  <button type="button" id="row-mac-x64-sha" class="dl-copy-chip" data-sha="346adc8d6d7149870899f8deff0970d062569678ac9a88d888016a74bdf891b6">SHA256</button>
-                </div>
-                <span id="row-mac-x64-size" class="pf-size">28.30 MB</span>
-                <a id="row-mac-x64-dl" class="pf-action" href="https://github.com/hanliu660-gif/MoriTavern/releases/download/v0.4.12/MoriTavern-v0.4.12-macos-x64.dmg">下载</a>
-              </li>
-            </ul>
-            <div class="pf-note">
-              未公证社区版首次打开如提示无法验证开发者，执行：
-              <div class="pf-cmd">
-                <code id="cmd-mac-xattr">xattr -cr /Applications/MoriTavern.app</code>
-                <button type="button" class="dl-copy-chip" data-copy-target="cmd-mac-xattr">复制</button>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <section role="tabpanel" aria-labelledby="pf-tab-linux" hidden="until-found">
-          <div class="pf-panel-inner">
-            <div class="pf-sec-head">
-              <h2>Linux</h2>
-              <p class="pf-sec-hint">x86_64 架构 · AppImage 免安装通用，Debian / Fedora 可选原生包。</p>
-            </div>
-            <ul class="pf-list">
-              <li class="pf-row">
-                <div class="pf-row-label">AppImage <span class="pf-row-tag">通用</span></div>
-                <div class="pf-row-file">
-                  <span id="row-lin-appimage-name" class="pf-filename">MoriTavern-v0.4.12-linux-x64.AppImage</span>
-                  <button type="button" id="row-lin-appimage-sha" class="dl-copy-chip" data-sha="ee73ebb93563154927046ebbfc074e74c4981f7ad42a662820dfe63e50b31d0d">SHA256</button>
-                </div>
-                <span id="row-lin-appimage-size" class="pf-size">99.43 MB</span>
-                <a id="row-lin-appimage-dl" class="pf-action" href="https://github.com/hanliu660-gif/MoriTavern/releases/download/v0.4.12/MoriTavern-v0.4.12-linux-x64.AppImage">下载</a>
-              </li>
-              <li class="pf-row">
-                <div class="pf-row-label">Debian / Ubuntu</div>
-                <div class="pf-row-file">
-                  <span id="row-lin-deb-name" class="pf-filename">MoriTavern-v0.4.12-linux-x64.deb</span>
-                  <button type="button" id="row-lin-deb-sha" class="dl-copy-chip" data-sha="e614c469dbff558b4f21024957152a990b8bf14bbcbacf13740f87c986ffe124">SHA256</button>
-                </div>
-                <span id="row-lin-deb-size" class="pf-size">27.05 MB</span>
-                <a id="row-lin-deb-dl" class="pf-action" href="https://github.com/hanliu660-gif/MoriTavern/releases/download/v0.4.12/MoriTavern-v0.4.12-linux-x64.deb">下载</a>
-              </li>
-              <li class="pf-row">
-                <div class="pf-row-label">Fedora / RHEL</div>
-                <div class="pf-row-file">
-                  <span id="row-lin-rpm-name" class="pf-filename">MoriTavern-v0.4.12-linux-x64.rpm</span>
-                  <button type="button" id="row-lin-rpm-sha" class="dl-copy-chip" data-sha="ae1facd4e4b41aa4918c935cc7ed68f2ece305abc35acb6fc9e7ac297e9ad531">SHA256</button>
-                </div>
-                <span id="row-lin-rpm-size" class="pf-size">27.05 MB</span>
-                <a id="row-lin-rpm-dl" class="pf-action" href="https://github.com/hanliu660-gif/MoriTavern/releases/download/v0.4.12/MoriTavern-v0.4.12-linux-x64.rpm">下载</a>
-              </li>
-            </ul>
-            <div class="pf-note">
-              AppImage 赋权后启动（Ubuntu 22.04+ 建议直接用 <code>.deb</code>）：
-              <div class="pf-cmd">
-                <code id="cmd-linux-appimage">chmod +x MoriTavern-*-linux-x64.AppImage &amp;&amp; ./MoriTavern-*-linux-x64.AppImage</code>
-                <button type="button" class="dl-copy-chip" data-copy-target="cmd-linux-appimage">复制</button>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <section role="tabpanel" aria-labelledby="pf-tab-android" hidden="until-found">
-          <div class="pf-panel-inner">
-            <div class="pf-sec-head">
-              <h2>Android</h2>
-              <p class="pf-sec-hint">Android 11+（arm64-v8a）· 原生内嵌 Rust 内核，免装 Termux。</p>
-            </div>
-            <ul class="pf-list">
-              <li class="pf-row">
-                <div class="pf-row-label">ARM64 签名版 <span class="pf-row-tag">推荐</span></div>
-                <div class="pf-row-file">
-                  <span id="row-apk-name" class="pf-filename">MoriTavern-v0.5.3-android-arm64.apk</span>
-                  <button type="button" id="row-apk-sha" class="dl-copy-chip" data-sha="e45e637cd40bf01ce256faa1a08a488bf82c4110607b96ca478aa87b85381c5b">SHA256</button>
-                </div>
-                <span id="row-apk-size" class="pf-size">20.39 MB</span>
-                <a id="row-apk-dl" class="pf-action" href="https://ota.huyasi.top/dl/Apps/MoriTavern-Android/MoriTavern-v0.5.3-android-arm64.apk">下载</a>
-              </li>
-            </ul>
-            <p class="pf-note">
-              建议授予通知权限并关闭省电限制，支持息屏等待回复系统通知。
-            </p>
-          </div>
-        </section>
-
-        <section role="tabpanel" aria-labelledby="pf-tab-ios" hidden="until-found">
-          <div class="pf-panel-inner">
-            <div class="pf-sec-head">
-              <h2>iOS <span class="pf-tab-beta">Beta</span></h2>
-              <p class="pf-sec-hint">iOS 14+ · 开源未签名 IPA，支持 AltStore / SideStore / TrollStore 自签侧载。</p>
-            </div>
-            <ul class="pf-list">
-              <li class="pf-row">
-                <div class="pf-row-label">ARM64 侧载版</div>
-                <div class="pf-row-file">
-                  <span id="row-ios-name" class="pf-filename">MoriTavern-v0.4.12-ios-arm64.ipa</span>
-                  <button type="button" id="row-ios-sha" class="dl-copy-chip" hidden>SHA256</button>
-                </div>
-                <span id="row-ios-size" class="pf-size">Beta 流水线就绪</span>
-                <a id="row-ios-dl" class="pf-action pf-action--muted" href="https://github.com/hanliu660-gif/MoriTavern/releases" target="_blank" rel="noopener">Releases ↗</a>
-              </li>
-            </ul>
-            <p class="pf-note">
-              可用普通 Apple ID 通过 <strong>SideStore</strong> / <strong>AltStore</strong> 或 <strong>TrollStore</strong> 自签安装，详见 <a href="./docs/channels.html">安装说明</a>。
-            </p>
-          </div>
-        </section>
-
-        <section role="tabpanel" aria-labelledby="pf-tab-ohos" hidden="until-found">
-          <div class="pf-panel-inner">
-            <div class="pf-sec-head">
-              <h2>鸿蒙 HarmonyOS NEXT <span class="pf-tab-beta">Beta</span></h2>
-              <p class="pf-sec-hint">API 12+ 纯血鸿蒙原生未签名 HAP（嵌入 Rust 本地内核与离线 SQLite）。</p>
-            </div>
-            <ul class="pf-list">
-              <li class="pf-row">
-                <div class="pf-row-label">ARM64 原生包 <span class="pf-row-tag">OTA 直链</span></div>
-                <div class="pf-row-file">
-                  <span id="row-ohos-name" class="pf-filename">MoriTavern-v0.5.3-ohos-arm64-v8a.hap</span>
-                  <button type="button" id="row-ohos-sha" class="dl-copy-chip" data-sha="4adf8877958f0c9dfe4e013011ec734fc60b668f8d166a6ea22d97267a28791a">SHA256</button>
-                </div>
-                <span id="row-ohos-size" class="pf-size">12.82 MB</span>
-                <a id="row-ohos-dl" class="pf-action" href="https://ota.huyasi.top/dl/Apps/MoriTavern-HarmonyOS/MoriTavern-v0.5.3-ohos-arm64-v8a.hap">下载</a>
-              </li>
-            </ul>
-            <p class="pf-note">
-              开启开发者选项后可通过 <strong>Auto-Installer</strong> 或 <strong>小白调试助手</strong> 自签安装；HarmonyOS 4.x 设备请直接 <button type="button" id="pf-jump-android" class="pf-inline-jump">下载 Android APK</button>。
-            </p>
-          </div>
-        </section>
+      <div id="pf-tabs-root">
+        <div class="dc-systems" role="tablist" aria-label="操作系统"></div>
+        <div id="dc-panels"></div>
       </div>
+      <noscript>
+        <p>当前稳定版 v0.5.3</p>
+        <p><a href="https://ota.huyasi.top/dl/Apps/MoriTavern-Windows/MoriTavern-v0.5.3-win64-portable.zip">Windows 便携版</a> · <a href="https://ota.huyasi.top/dl/Apps/MoriTavern-Android/MoriTavern-v0.5.3-android-arm64.apk">Android APK</a> · <a href="https://github.com/hanliu660-gif/MoriTavern/releases">其他平台</a></p>
+      </noscript>
+    </section>
+
+    <div class="dc-bottom">
+      <a href="./docs/channels.html">下载与更新说明</a>
+      <a href="./docs/changelog.html">版本记录</a>
+      <a href="./docs/sync-server.html">备份与恢复</a>
+      <a href="https://github.com/hanliu660-gif/MoriTavern/releases" target="_blank" rel="noopener">GitHub Releases</a>
     </div>
   </main>
-
-  <footer class="dl-portal-footer">
-    <span id="pf-sync-note">
-      <span class="dl-sync-dot" aria-hidden="true"></span>Huyasi OTA 与 GitHub Releases 校验一致 · MIT 开源
-    </span>
-    <span style="display:inline-flex;gap:16px;flex-wrap:wrap;">
-      <a href="./downloads.html">推荐下载</a>
-      <a href="./docs/channels.html">渠道说明</a>
-      <a href="./docs/sync-server.html">MoriSync</a>
-      <a href="./docs/changelog.html">更新日志</a>
-      <a href="./docs/index.html">官方文档</a>
-    </span>
-  </footer>
-
+  <footer class="site-footer"><div><a href="./index.html" class="site-brand"><svg viewBox="0 0 44 44" width="39" height="39" fill="none" aria-hidden="true">
+  <path d="M22 4C12 13 8 19 5 27l13-3L22 4Zm2 5-2 15 13 4L24 9Z" fill="currentColor"/>
+  <path d="M3 31c14-9 24 7 38-2C32 46 16 28 3 35zM32 2l1.4 4.6L38 8l-4.6 1.4L32 14l-1.4-4.6L26 8l4.6-1.4L32 2Z" fill="var(--gilt)"/>
+</svg><span>森屿酒馆</span></a>
+    <nav aria-label="页脚"><a href="./docs/quickstart.html">快速开始</a><a href="./platforms.html">所有平台</a><a href="https://github.com/hanliu660-gif/MoriTavern/issues">问题反馈</a><a href="./docs/license.txt">许可协议</a></nav>
+    <p>© 千飞夏 · MoriTavern 基于 <a href="https://github.com/Sata1949/kedai">Kedai</a> 开发，森屿原创部分采用 MITNC-1.0 许可。</p>
+  </div></footer>
   <script src="./assets/download-data.js" data-mori-dl-data="1"></script>
+  <script src="./assets/download-center.js"></script>
   <script src="./assets/site-pages.js"></script>
   <script src="./assets/site-shell.js"></script>
 </body>

@@ -96,6 +96,7 @@ jobs:
 
       - name: Install frontend deps & build web/dist
         run: |
+          node tools/mori-version.mjs --check
           npm ci
           npm run build -w web
 
@@ -103,7 +104,7 @@ jobs:
         shell: pwsh
         env:
           RUSTC_WRAPPER: ''
-        run: cargo build --profile dist --bin mori-portable
+        run: cargo build --locked --profile dist --bin mori-portable
 
       - name: Package MoriTavern Win64 portable ZIP
         id: pkg
@@ -113,6 +114,7 @@ jobs:
           $ch = "${{ steps.meta.outputs.channel }}"
           $stage = "dist\stage-win"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "LICENSE" "$stage\LICENSE.txt" -Force -ErrorAction Stop
           Copy-Item "target\dist\mori-portable.exe" "$stage\MoriTavern.exe" -Force
           . .\tools\Write-BuildStamp.ps1
           Write-KedaiBuildStamp -Root (Get-Location).Path -ExePath "$stage\MoriTavern.exe" | Out-Null
@@ -214,6 +216,7 @@ jobs:
 
       - name: Install frontend deps & build web/dist
         run: |
+          node tools/mori-version.mjs --check
           npm ci
           npm run build -w web
 
@@ -242,13 +245,29 @@ jobs:
           if [ "$CH" = "canary" ]; then
             PREFIX="MoriTavern-v${V}-canary"
           fi
-          APK_SRC="$(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' | head -1)"
-          test -n "$APK_SRC" || { echo "Missing Android APK output" >&2; exit 1; }
           mkdir -p dist/android-ci
           if [ "$SIGNED" = "true" ]; then
+            APK_SRC="$(node tools/select-android-apk.mjs src-tauri/gen/android/app/build/outputs/apk)"
             APK_NAME="${PREFIX}-android-arm64.apk"
           else
+            # Unsigned CI artifacts remain explicitly marked and cannot be used by the signed updater.
+            shopt -s nullglob
+            APK_LIST=(src-tauri/gen/android/app/build/outputs/apk/{release,arm64/release,universal/release}/*-unsigned.apk)
+            if [ "${#APK_LIST[@]}" -ne 1 ]; then
+              echo "Expected exactly one unsigned release APK" >&2
+              exit 1
+            fi
+            APK_SRC="${APK_LIST[0]}"
             APK_NAME="${PREFIX}-android-arm64-unsigned.apk"
+          fi
+          test -f "$APK_SRC" && test ! -L "$APK_SRC" || exit 1
+          if [ "$CH" = stable ]; then
+            # 发布 APK 必须能覆盖现网应用。这里仅比较公开签名证书指纹。
+            [[ "$APK_NAME" != *-unsigned.apk ]] || { echo "Stable APK must be signed" >&2; exit 1; }
+            signer="$(find "$ANDROID_HOME/build-tools" -name apksigner.jar -type f | sort -V | tail -1)"
+            test -f "$signer"
+            fingerprint="$(java -jar "$signer" verify --print-certs "$APK_SRC" | awk '/^Signer #1 certificate SHA-256 digest:/ {print $NF}')"
+            test "$fingerprint" = '33dd548453c4b7c1155e4f2cb48edd2e314f3d61b6ae8b9aae460728477aa945' || { echo "APK signing certificate differs from the stable release" >&2; exit 1; }
           fi
           cp "$APK_SRC" "dist/android-ci/$APK_NAME"
           SHA="$(sha256sum "dist/android-ci/$APK_NAME" | awk '{print $1}')"
@@ -266,7 +285,8 @@ jobs:
 
   build-linux:
     name: Build Linux x64 (AppImage / deb / rpm)
-    if: github.event_name == 'workflow_dispatch' && (inputs.platforms == 'all' || inputs.platforms == 'all-with-beta' || inputs.platforms == 'desktop' || inputs.platforms == 'linux-macos')
+    # 本次正式版同时交付 Linux、Windows 和 Android，保留原有手动选端规则。
+    if: github.ref == 'refs/tags/v0.5.5' || (github.event_name == 'workflow_dispatch' && (inputs.platforms == 'all' || inputs.platforms == 'all-with-beta' || inputs.platforms == 'desktop' || inputs.platforms == 'linux-macos'))
     runs-on: ubuntu-22.04
     outputs:
       version: ${{ steps.meta.outputs.version }}
@@ -337,6 +357,7 @@ jobs:
 
       - name: Install frontend deps & build web/dist
         run: |
+          node tools/mori-version.mjs --check
           npm ci
           npm run build -w web
 
@@ -786,6 +807,10 @@ jobs:
           set -euo pipefail
           V="${{ needs.build-windows.outputs.version || needs.build-android.outputs.version || needs.build-linux.outputs.version || needs.build-macos.outputs.version || needs.build-ios.outputs.version || needs.build-harmony.outputs.version }}"
           test -n "$V" || { echo "Missing version metadata from upstream build jobs" >&2; exit 1; }
+          if [[ "$GITHUB_REF" == refs/tags/v* && "$GITHUB_REF_NAME" != "v$V" ]]; then
+            echo "Tag and package version differ" >&2
+            exit 1
+          fi
           if [ "${GITHUB_REF}" = "refs/tags/canary" ] || { [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ "${INPUT_CHANNEL:-}" = "canary" ]; }; then
             CHANNEL="canary"
             TAG="canary"
@@ -849,6 +874,15 @@ jobs:
               echo "> **Canary 滚动预览版**：包含最新开发分支构建产物，仅供测试体验；正式版请下载 Latest Release。"
             else
               echo "## MoriTavern ${TAG}"
+              if [ "$TAG" = "v0.5.5" ]; then
+                echo ""
+                echo '本次更新适用于 Windows、Android 与 Linux。更新前请备份角色和会话。'
+                echo ""
+                echo '- 阅读器支持四种主题，桌面与手机都可以切换书卷和气泡布局。'
+                echo '- 小猫之神 2.1.9-3 的 23 项预设开关经确认后保存，取消或保存失败时恢复原状态。'
+                echo '- 世界书新增、删除会返回实际写入结果。拒绝写入后不会报告成功。'
+                echo '- [下载中心](https://ota.huyasi.top/mori/downloads.html) · [使用指南](https://ota.huyasi.top/mori/docs/)'
+              fi
             fi
             echo ""
             echo "### 产物与校验信息"
@@ -870,7 +904,7 @@ jobs:
               echo ""
               echo '### iOS Beta 侧载安装说明（未签名 `.ipa`）'
               echo ""
-              echo '- 免费开源未签名 `.ipa`，不依赖 App Store：可使用 **AltStore / SideStore**（免费个人 Apple ID 自签，推荐 SideStore 实现机内 7 天自动续签）或 **TrollStore（巨魔永久签名）** 侧载安装。'
+              echo '- 免费提供的未签名 `.ipa`，不依赖 App Store：可使用 **AltStore / SideStore**（免费个人 Apple ID 自签，推荐 SideStore 实现机内 7 天自动续签）或 **TrollStore（巨魔永久签名）** 侧载安装。'
               echo '- 安装后可通过 Apple「文件」App 或应用内文件选择器直接导入角色卡与世界书；本地数据格式与桌面 / Android 端完全互通。'
             fi
             if [ "$HAS_HARMONY" = "true" ]; then

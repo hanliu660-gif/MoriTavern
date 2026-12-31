@@ -163,5 +163,14 @@ describe('exportFile 统一导出核心', () => {
       new Response(JSON.stringify({ error: '系统下载目录不可写' }), { status: 500 }),
     );
     await expect(saveExportFile('bad.json', '{}')).rejects.toThrow('系统下载目录不可写');
+    for (const receipt of [
+      {},
+      { ok: true, file_name: 'a.json', location: '', mode: 'downloads' },
+      { ok: false, file_name: 'a.json', location: '下载/MoriTavern/a.json', mode: 'downloads' },
+      { ok: true, file_name: 'a.json', location: '下载/MoriTavern/b.json', mode: 'downloads' },
+    ]) {
+      fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify(receipt), { status: 200 }));
+      await expect(saveExportFile('a.json', '{}')).rejects.toThrow('回执');
+    }
   });
 });

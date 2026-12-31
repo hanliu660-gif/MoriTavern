@@ -1,0 +1,91 @@
+/* Follow the active material and use the chapter typeface for the trial guide. */
+.tryBtn{color:var(--accent);font-weight:600}
+.hleft,.hright,.who,.who .names,.modelBtn{min-width:0}
+.hright,.tryBtn{flex:none}
+.modelBtn span,.pinned span{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.pinned span{max-width:9em}
+.pinned strong{font-size:11px;color:var(--accent)}
+.attachment,.versions,.replyLine{display:flex;align-items:center;gap:6px;min-width:0}
+.attachment{font-size:13px;color:var(--accent);margin-bottom:4px;padding-left:8px;width:max-content;background:var(--soft);border-radius:9px}
+.versions{color:var(--muted);font-size:12px;margin-top:5px}
+.replyLine .paper,.replyLine .row{min-width:0;flex:1}
+.replyLine+.replyLine{margin-top:6px}
+.replyLine .paper{margin:0}
+.drawer .option b,.drawer .tiny b,.drawer h3,.drawer .tile span{white-space:normal;overflow-wrap:anywhere}
+.drawer .option b{line-height:1.55}
+.drawer .option .names small{margin-top:2px}
+.drawer .panelHead h2{line-height:1.35}
+.drawer .option .names{min-width:0}
+.drawer details{border-top:1px solid var(--line);padding:2px 0}
+.drawer details[open]{padding-bottom:9px}
+.drawer summary{cursor:pointer;line-height:1.6;color:var(--accent);padding:12px 5px;overflow-wrap:anywhere}
+.drawer summary:focus-visible{outline:2px solid var(--focus)}
+.drawer .paper{font-size:14px;line-height:1.8}
+.drawer .paper p{margin-block:4px}
+.drawer .paper p b{font-weight:550}
+.drawerBody{min-height:0}
+.drawer .tabs button{padding:4px 2px}
+.page-exit .outline{color:var(--red)}
+.drawer .trialView{height:100px;display:flex;align-items:start;justify-content:center;flex-direction:column;padding-inline:22px;gap:5px}
+.trialView .scene{position:absolute;inset:0;z-index:-2}
+.trialView:after{z-index:-1;background:linear-gradient(95deg,#080925e8,transparent)}
+.trialView b,.trialView span{position:static;color:#fff8ed;text-shadow:0 1px 6px #0d0918}
+.trialView b{font:700 23px/1.35 var(--book);letter-spacing:.1em}
+.trialView span{font-size:12px;letter-spacing:.18em}
+.page-trial h3{margin:18px 9px 5px;padding-top:13px;border-top:1px solid var(--line)}
+.page-trial .row{padding-block:9px}
+.page-trial .option .icon:first-child,.versions .ib{color:var(--gold)}
+.page-trial .danger .icon:first-child{color:var(--red)}
+.thumb>div:not(.scene){height:100%}
+.largeImage{height:clamp(128px,28vh,245px)}
+.effect1 .scene{filter:sepia(.6) saturate(1.45)}
+.effect2 .scene{filter:hue-rotate(35deg) brightness(.78)}
+.blurred .scene{filter:blur(16px);transform:scale(1.2)}
+#away:not([hidden]){position:absolute;inset:0;z-index:9;display:grid;place-items:center;background:linear-gradient(var(--shade),var(--shade)),var(--plate) 75% 50%/cover}
+#away .bio{padding:30px;background:var(--panel);border:1px solid var(--stroke);border-radius:18px;color:var(--accent);margin:18px}
+#away .emblem{width:52px;height:52px}
+@container stage (min-width:691px) and (max-width:1120px){
+ .hright{gap:5px}.topPills{gap:4px;padding-right:5px}
+ .hright .pill,.hright .toolBtn{padding-inline:8px;gap:5px}
+ .hleft{gap:5px}.who{gap:7px}.who .names small{max-width:12vw}
+}
+@container stage (max-width:690px){
+ header .hleft{gap:3px}
+ header .tryBtn{height:35px;padding-inline:8px}
+ header .hright{gap:4px}
+ header .who .names small{max-width:22vw}
+ .modelBtn{max-width:50%}
+ .composeBottom .ib{width:32px}
+ .drawer .replyLine>.ib{width:40px;height:40px}
+ .drawer .option{padding-inline:9px}
+ .page-trial .trialView{height:85px}
+ .page-trial .option{padding-block:8px}
+}
+@container stage (max-width:460px){
+ header .toolBtn span{display:none}
+ header .toolBtn{width:38px}
+ header .tryBtn{gap:4px}
+ header .who{gap:7px}
+ .composeBottom{gap:3px}
+}
+@container stage (max-width:380px){
+ header{padding-inline:6px;gap:4px}
+ header .hleft{gap:1px}
+ header .tryBtn .icon{display:none}
+ header .hright .ib{width:34px}
+ header .who .names small{max-width:20vw}
+ .composeBottom .ib{width:29px}
+ .composeBottom .send{padding-inline:11px}
+ .modelBtn{max-width:calc(100% - 142px)}
+ .actions .ib{width:31px}
+ .mine .speaker time{display:none}
+ .panelHead h2{font-size:16px}
+}
+@container stage (max-width:342px){
+ header .who{gap:4px}
+ header .who .names small{max-width:23vw}
+ .composeBottom .send{gap:4px}
+ .actions .ib{width:30px}
+ .page-resetStory .panelHead h2{font-size:15px}
+}
+@media(prefers-reduced-motion:reduce){.versions button,.tryBtn{transition:none}}

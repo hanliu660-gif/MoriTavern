@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ToolWindowHead from './reader/ToolWindowHead.vue';
 // 事件监控面板(阶段六 6c):SSE 事件日志查看。
 // 采集在 store.onSseEvent 一处埋点(100% 事件流经此处,含本地合成事件);
 // 本面板仅消费:类型过滤 / 暂停-恢复实时采集 / 清空 / 当前会话过滤。
@@ -15,6 +16,7 @@ import {
   type ApiEventLogEntry,
 } from '../devTools';
 
+const props = defineProps<{ embedded?: boolean }>();
 const store = useAppStore();
 const { eventLog, currentSessionId } = storeToRefs(store);
 
@@ -84,38 +86,22 @@ const modalMask = ref<HTMLElement | null>(null);
 const close = (): void => {
   store.eventsOpen = false;
 };
-useDialogFocus(modalMask, close);
+if (!props.embedded) useDialogFocus(modalMask, close);
 </script>
 
 <template>
-  <div ref="modalMask" class="sv-modal-mask" @click.self="close">
-    <div class="sv-modal wb-modal">
-      <!-- 头部 -->
-      <div class="sv-modal-head">
-        <h2 class="flex items-center gap-2">
-          <span class="sv-supreme pink" /> 事件监控
-        </h2>
-        <button class="sv-btn ghost sv-btn-square" @click="close">✕</button>
-      </div>
-
-      <div class="sv-modal-body">
-        <!-- 说明 -->
+  <div ref="modalMask" :class="embedded ? 'diagnostic-detail' : 'sv-modal-mask'" @click.self="!embedded && close()">
+    <div :class="{ 'sv-modal wb-modal': !embedded }" :role="embedded ? undefined : 'dialog'" :aria-modal="!embedded || undefined" aria-label="事件日志">
+      <ToolWindowHead v-if="!embedded" title="事件日志" icon="terminal" @close="close" />
+      <div :class="{ 'sv-modal-body': !embedded }">
         <div class="sv-field">
-          <div class="sv-field-label"><span class="sv-supreme blue" /> 说明</div>
-          <p class="sv-note" style="margin: 0; line-height: 1.8">
-            SSE 事件日志：全部事件在 <code>store.onSseEvent</code> 一处采集(含本地合成事件，
-            如手动中断；任务模式的创建/执行/状态变化由后端 <code>/api/tasks/events</code> 实时推送
-            「任务」事件，<b>会话过滤下始终可见</b>),
-            <b>cap 500 条丢最旧</b>。<br />
-            <b>刷新页面后日志清空</b>(仅当前会话期内有效);后端 recent API 留扩展位。
-            长载荷(完成正文/工具输出)默认折叠，点击行展开。
-          </p>
+          <p class="sv-note">回复中断时，可在这里查看最近收到的文字片段、工具调用和错误。仅保留本次打开页面以来最近的 500 条，刷新后清空。</p>
+          <p class="sv-note">详情可能含有对话原文。分享截图前请先检查内容。</p>
         </div>
-
         <!-- 顶部控件 -->
         <div class="sv-field">
           <div class="sv-stack" style="flex-direction: row; gap: var(--space-2); align-items: center; flex-wrap: wrap">
-            <select v-model="typeFilter" class="sv-wb-select" style="width: 150px">
+            <select v-model="typeFilter" aria-label="事件类型" class="sv-wb-select" style="width: 150px">
               <option value="all">全部类型</option>
               <option v-for="t in EVENT_TYPES" :key="t" :value="t">{{ eventTypeLabel(t) }}</option>
             </select>
@@ -123,7 +109,7 @@ useDialogFocus(modalMask, close);
               <input v-model="sessionOnly" type="checkbox" /> 仅当前会话
             </label>
             <button class="sv-btn ghost sv-btn-sm" @click="togglePause">
-              {{ paused ? '▶ 恢复采集' : '❚❚ 暂停' }}
+              {{ paused ? '继续刷新' : '暂停刷新' }}
             </button>
             <button class="sv-btn danger sv-btn-sm" @click="clearLog">清空日志</button>
             <span class="sv-note" style="margin: 0">{{ shown.length }} 条(共 {{ eventLog.length }} 条)</span>
@@ -143,7 +129,7 @@ useDialogFocus(modalMask, close);
             <p style="font-size: 12px">暂无事件</p>
             <p style="font-size: 11px">发送消息后事件将在此实时出现</p>
           </div>
-          <div v-else class="sv-datalist" style="max-height: 420px; overflow-y: auto">
+          <div v-else class="sv-datalist" >
             <div
               v-for="e in shown"
               :key="e.ts"
@@ -172,7 +158,7 @@ useDialogFocus(modalMask, close);
         </div>
       </div>
 
-      <div class="sv-modal-foot">
+      <div v-if="!embedded" class="sv-modal-foot">
         <button class="sv-btn primary" @click="close">完成</button>
       </div>
     </div>

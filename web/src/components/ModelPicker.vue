@@ -4,6 +4,7 @@
 // - 移动端：原生 App 级底部抽屉 Sheet（sv-sheet），彻底告别老旧 Android 白底单选框，
 //   完美适配深/浅色与六大世界观主题，支持搜索过滤与安全区底部融合。
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { useDialogFocus } from '../composables/useDialogFocus';
 
 const props = withDefaults(defineProps<{
   modelValue: string;
@@ -37,6 +38,8 @@ const emit = defineEmits<{
 }>();
 
 const open = ref(false);
+const sheet = ref<HTMLElement | null>(null);
+useDialogFocus(sheet, close);
 const query = ref('');
 const highlightIdx = ref(0);
 const wrapRef = ref<HTMLElement | null>(null);
@@ -137,7 +140,19 @@ watch(filteredOptions, (list) => {
 });
 
 function onKeydown(e: KeyboardEvent): void {
-  if (!open.value) return;
+  if (!open.value || e.defaultPrevented || e.isComposing) return;
+  // 移动端由弹层处理 Escape，保留按钮的原生回车行为。
+  if (effectiveNarrow.value) {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    if (!(e.target instanceof Node) || !sheet.value?.contains(e.target)) return;
+    const items = [...sheet.value.querySelectorAll<HTMLButtonElement>('.sv-mp-item')];
+    if (!items.length) return;
+    e.preventDefault();
+    const index = items.findIndex((item) => item === e.target);
+    const next = e.key === 'ArrowDown' ? index + 1 : (index <= 0 ? items.length - 1 : index - 1);
+    items[next % items.length].focus();
+    return;
+  }
   const list = filteredOptions.value;
   if (e.key === 'Escape') {
     e.preventDefault();
@@ -281,6 +296,8 @@ onBeforeUnmount(() => {
       <Transition name="sv-sheet">
         <div
           v-if="open && effectiveNarrow"
+          ref="sheet"
+          data-dialog-sheet
           class="sv-mp-sheet"
           role="dialog"
           aria-modal="true"
@@ -292,7 +309,7 @@ onBeforeUnmount(() => {
               <strong class="sv-mp-sheet-title">选择模型</strong>
               <span class="sv-mp-sheet-count sv-tnum">{{ filteredOptions.length }} 个</span>
             </div>
-            <button type="button" class="sv-mp-sheet-close" aria-label="关闭" @click="close">✕</button>
+            <button type="button" class="sv-mp-sheet-close" data-dialog-initial aria-label="关闭" @click="close">✕</button>
           </div>
           <div v-if="showSearch" class="sv-mp-search-wrap is-sheet">
             <input

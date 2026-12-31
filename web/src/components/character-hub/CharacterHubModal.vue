@@ -1,36 +1,32 @@
 <script setup lang="ts">
+import ToolWindowHead from '../reader/ToolWindowHead.vue';
+import { useReaderMode } from '../reader/readerMode';
 // 角色档案与存档统计中心（Character Hub）：
 // 集角色头卡、标签、收藏(置顶)、游玩时长与字数占比统计、全部存档/分支列表、世界书绑定、用户设定与概览编辑于一体。
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { storeToRefs } from 'pinia';
+import { useHubSessions } from './useHubSessions';
+import { isAndroid } from '../../platform';
 import { useAppStore } from '../../store';
+import { useCharacterEditor } from '../../stores/characterEditor';
 import {
-  downloadCharacterPng,
   getCharacterOverview,
   type CharacterHubTab,
   type CharacterOverview,
-  type CharacterSessionSummary,
 } from '../../api/characterHub';
-import { fetchCleanChatExport } from '../../api/phase3';
-import { deleteSession as apiDeleteSession } from '../../api/sessions';
 import { useDialogFocus } from '../../composables/useDialogFocus';
-import { askConfirm, askPrompt, showToast } from '../../composables/useFeedback';
-import { reportExportSuccess } from '../../composables/useExportFeedback';
-import {
-  sanitizeExportFileName,
-  saveExportFile,
-  saveHtmlFile,
-  saveMarkdownFile,
-} from '../../exportFile';
+import { askConfirm, showToast } from '../../composables/useFeedback';
 import type { CharacterRecord } from '../../api';
 import { avatarFileName, formatRelativeTime } from './hubFormat';
-import CharacterStatsTab from './CharacterStatsTab.vue';
+import CharacterTags from './CharacterTags.vue';
+import { readerPage } from '../reader/readerTool';
 
-const CharacterWorldBookTab = defineAsyncComponent(() => import('./CharacterWorldBookTab.vue'));
-const CharacterPersonaTab = defineAsyncComponent(() => import('./CharacterPersonaTab.vue'));
-const CharacterOverviewTab = defineAsyncComponent(() => import('./CharacterOverviewTab.vue'));
+const CharacterStatsTab = readerPage(() => import('./CharacterStatsTab.vue'), 'sv-btn ghost');
+const CharacterWorldBookTab = readerPage(() => import('./CharacterWorldBookTab.vue'), 'sv-btn ghost');
+const CharacterPersonaTab = readerPage(() => import('./CharacterPersonaTab.vue'), 'sv-btn ghost');
+const CharacterOverviewTab = readerPage(() => import('./CharacterOverviewTab.vue'), 'sv-btn ghost');
 const GreetingPickerModal = defineAsyncComponent(() => import('../GreetingPickerModal.vue'));
-const CharacterExtractModal = defineAsyncComponent(() => import('../sidebar/CharacterExtractModal.vue'));
+const CharacterExtractModal = defineAsyncComponent(() => import('./CharacterExtractModal.vue'));
 
 const store = useAppStore();
 const {
@@ -38,7 +34,6 @@ const {
   currentCharacterId,
   currentSessionId,
   pinnedCharacterIds,
-  generating,
   characterHubTargetId,
   characterHubTab,
 } = storeToRefs(store);
@@ -48,14 +43,18 @@ const activeTab = ref<CharacterHubTab>(characterHubTab.value || 'stats');
 const overview = ref<CharacterOverview | null>(null);
 const detail = ref<CharacterRecord | null>(null);
 const loading = ref(false);
-const tags = ref<string[]>([]);
-const addingTag = ref(false);
-const tagDraft = ref('');
-const tagInputRef = ref<HTMLInputElement | null>(null);
+const overviewError = ref('');
+const tagSaving = ref(false);
+const tagEditor = ref<InstanceType<typeof CharacterTags>>();
 const exportMenuOpen = ref(false);
 const moreMenuOpen = ref(false);
 const busyDup = ref(false);
-const greetingPickerOpen = ref(false);
+const busyDelete = ref(false);
+let deletionVersion = 0;
+function invalidateDeletion() {
+  deletionVersion++;
+  busyDelete.value = false;
+}
 const extractOpen = ref(false);
 const tabRefs = ref<Array<HTMLButtonElement | null>>([]);
 
@@ -85,12 +84,35 @@ const activeRelativeLabel = computed(() =>
   formatRelativeTime(overview.value?.stats.last_active_at ?? character.value?.created_at),
 );
 
+const { all, rows, local, fetching, busy: sessionBusy, error, greetingPickerOpen, importInput,
+  refresh, enter, rename, remove, chooseFile, importFile, exportSession } =
+  useHubSessions(character, overview, loadOverview, () => {
+    store.cancelSettingsReturn();
+    if (store.bookshelfOpen) store.closeBookshelf();
+    window.dispatchEvent(new CustomEvent('kedai:settings-navigate', { detail: { close: true } }));
+    closeMenus();
+    store.closeCharacterHub();
+  });
+
+const busy = computed(() => sessionBusy.value || tagSaving.value || busyDelete.value);
 function close(): void {
+  if (busy.value) return;
   exportMenuOpen.value = false;
   moreMenuOpen.value = false;
   store.closeCharacterHub();
 }
-useDialogFocus(modalMask, close);
+function back() {
+  if (busy.value) return;
+  if (exportMenuOpen.value || moreMenuOpen.value) {
+    const anchor = modalMask.value?.querySelector<HTMLButtonElement>('.kd-hub-dropdown-wrap > button[aria-expanded="true"]');
+    closeMenus();
+    void nextTick(() => anchor?.focus({ preventScroll: true }));
+    return;
+  }
+  if (tagEditor.value?.dismiss()) return;
+  close();
+}
+useDialogFocus(modalMask, back);
 
 function closeMenus(): void {
   exportMenuOpen.value = false;
@@ -121,12 +143,16 @@ function onTabKeydown(e: KeyboardEvent, idx: number): void {
   btn?.focus();
 }
 
+let overviewRequest = 0;
 async function loadOverview(): Promise<void> {
+  if (tagSaving.value) return;
+  overviewError.value = '';
+  const request = ++overviewRequest;
   const id = targetCharacterId.value;
   if (!id) {
     overview.value = null;
     detail.value = null;
-    tags.value = [];
+    loading.value = false;
     return;
   }
   loading.value = true;
@@ -135,53 +161,17 @@ async function loadOverview(): Promise<void> {
       getCharacterOverview(id),
       store.fetchCharacterDetail(id),
     ]);
-    if (targetCharacterId.value !== id) return;
+    if (request !== overviewRequest || targetCharacterId.value !== id) return;
+    if (ov.character_id !== id || (det && det.id !== id)) throw new Error('档案与所选角色不一致');
     overview.value = ov;
     detail.value = det;
-    tags.value = [...(ov.tags ?? [])];
-  } catch (e: unknown) {
-    showToast(`加载角色档案失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+    if (!det) overviewError.value = '角色详情未能读取，暂时无法编辑设定。';
+  } catch {
+    if (request !== overviewRequest || targetCharacterId.value !== id) return;
+    overviewError.value = '角色档案未能读取。';
   } finally {
-    loading.value = false;
+    if (request === overviewRequest) loading.value = false;
   }
-}
-
-async function persistTags(nextTags: string[]): Promise<void> {
-  const id = targetCharacterId.value;
-  if (!id) return;
-  const cleaned: string[] = [];
-  for (const raw of nextTags) {
-    const t = raw.trim().slice(0, 24);
-    if (t && !cleaned.includes(t)) cleaned.push(t);
-    if (cleaned.length >= 20) break;
-  }
-  try {
-    await store.updateCharacterPrompt(id, { tags: cleaned });
-    tags.value = cleaned;
-    if (overview.value) overview.value.tags = cleaned;
-  } catch (e: unknown) {
-    showToast(`保存标签失败：${e instanceof Error ? e.message : String(e)}`, 'error');
-  }
-}
-
-async function openTagInput(): Promise<void> {
-  addingTag.value = true;
-  tagDraft.value = '';
-  await nextTick();
-  tagInputRef.value?.focus();
-}
-
-async function commitTag(): Promise<void> {
-  const raw = tagDraft.value.trim();
-  addingTag.value = false;
-  tagDraft.value = '';
-  if (!raw) return;
-  if (tags.value.includes(raw)) return;
-  await persistTags([...tags.value, raw]);
-}
-
-async function removeTag(tag: string): Promise<void> {
-  await persistTags(tags.value.filter((t) => t !== tag));
 }
 
 function toggleFavorite(): void {
@@ -192,56 +182,31 @@ function toggleFavorite(): void {
   showToast(wasFav ? '已取消收藏（置顶）' : '已收藏并置顶到列表首位', 'success');
 }
 
-async function onExportPng(): Promise<void> {
+async function exportCard(format: 'json' | 'png'): Promise<void> {
   closeMenus();
-  const c = character.value;
-  if (!c) return;
+  const card = character.value;
+  if (!card) return;
+  const request = overviewRequest;
+  const current = () => request === overviewRequest && card.id === targetCharacterId.value && store.characterHubOpen;
   try {
-    const res = await downloadCharacterPng(c.id, c.chara_name || c.name);
-    if (!res.saved) return;
-    reportExportSuccess(res, '已导出角色卡 PNG（V2/V3 兼容）');
-  } catch (e: unknown) {
-    showToast(e instanceof Error ? e.message : String(e), 'error');
-  }
-}
-
-async function onExportJson(): Promise<void> {
-  closeMenus();
-  const c = character.value;
-  if (!c) return;
-  try {
-    const det = detail.value ?? (await store.fetchCharacterDetail(c.id));
-    const payload = det?.data_raw ?? { name: c.chara_name, description: c.description, first_mes: c.first_mes };
-    const fileName = `${sanitizeExportFileName(c.chara_name || c.name || 'character', 'character')}.json`;
-    const res = await saveExportFile(fileName, JSON.stringify(payload, null, 2));
-    if (!res.saved) return;
-    reportExportSuccess(res, '已导出角色卡 JSON');
-  } catch (e: unknown) {
-    showToast(`导出角色卡 JSON 失败：${e instanceof Error ? e.message : String(e)}`, 'error');
-  }
-}
-
-async function onExportSession(s: CharacterSessionSummary, format: 'html' | 'md'): Promise<void> {
-  closeMenus();
-  try {
-    const text = await fetchCleanChatExport(s.id, format);
-    const fileName = `${sanitizeExportFileName(s.title || 'chat', 'chat')}-干净阅读版.${format}`;
-    const res = format === 'html' ? await saveHtmlFile(fileName, text) : await saveMarkdownFile(fileName, text);
-    if (!res.saved) return;
-    reportExportSuccess(res, `已导出干净阅读版（.${format}）`);
-  } catch (e: unknown) {
-    showToast(`导出失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+    const { exportCardJson, exportCardPng } = await import('./hubExports');
+    if (!current()) return;
+    if (format === 'json') await exportCardJson(card, store.fetchCharacterDetail, current);
+    else await exportCardPng(card);
+  } catch (error) {
+    if (current()) showToast(`导出角色卡 ${format.toUpperCase()} 失败：${error instanceof Error ? error.message : String(error)}`, 'error');
   }
 }
 
 async function onExportLatestChat(format: 'html' | 'md'): Promise<void> {
-  const latest = overview.value?.sessions[0];
+  closeMenus();
+  const latest = local.value[0];
   if (!latest) {
     closeMenus();
     showToast('当前角色暂无可导出的聊天记录', 'info');
     return;
   }
-  await onExportSession(latest, format);
+  await exportSession(latest, format);
 }
 
 async function onDuplicate(): Promise<void> {
@@ -261,123 +226,58 @@ async function onDuplicate(): Promise<void> {
 
 async function onDeleteCharacter(): Promise<void> {
   const c = character.value;
-  if (!c) return;
+  if (!c || busy.value || busyDup.value || !store.characterHubOpen) return;
+  const version = ++deletionVersion;
+  const current = () => version === deletionVersion && targetCharacterId.value === c.id && store.characterHubOpen;
+  busyDelete.value = true;
   closeMenus();
-  const ok = await askConfirm({
-    title: '删除角色',
-    message: `确定删除角色「${c.chara_name}」吗？其全部聊天记录与分支也将一并删除。`,
-    confirmText: '确认删除',
-    danger: true,
-  });
-  if (!ok) return;
   try {
+    const ok = await askConfirm({
+      title: '删除角色',
+      message: `确定删除角色「${c.chara_name}」吗？其全部聊天记录与分支也将一并删除。`,
+      confirmText: '确认删除',
+      danger: true,
+    });
+    if (!ok || !current() || character.value !== c || sessionBusy.value || tagSaving.value) return;
     await store.deleteCharacter(c.id);
+    if (!current()) return;
     showToast(`已删除角色「${c.chara_name}」`, 'success');
-    close();
-  } catch (e: unknown) {
-    showToast(`删除角色失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+    store.closeCharacterHub();
+  } catch {
+    if (current()) showToast('删除角色未完成，请核对角色列表后重试。', 'error');
+  } finally {
+    if (version === deletionVersion) busyDelete.value = false;
   }
-}
-
-async function onOpenSession(sessionId: string): Promise<void> {
-  const id = targetCharacterId.value;
-  if (!id) return;
-  if (currentCharacterId.value !== id) {
-    await store.selectCharacter(id);
-  }
-  if (store.currentSessionId !== sessionId) {
-    await store.switchSession(sessionId);
-  }
-  close();
-}
-
-async function onNewSession(): Promise<void> {
-  const id = targetCharacterId.value;
-  if (!id) return;
-  if (currentCharacterId.value !== id) {
-    await store.selectCharacter(id);
-  }
-  if (store.currentGreetings.length > 1) {
-    greetingPickerOpen.value = true;
-    return;
-  }
-  await store.newSession();
-  close();
 }
 
 function onGreetingPickerClose(): void {
   greetingPickerOpen.value = false;
-  void loadOverview();
+  void refresh();
 }
 
-async function onRenameSession(s: CharacterSessionSummary): Promise<void> {
-  const next = await askPrompt({
-    title: '重命名存档',
-    message: '为这条剧情线起个容易记住的名字：',
-    defaultValue: s.title || '',
-    placeholder: '例如：雨夜重逢 / 学院支线',
-    confirmText: '保存',
-  });
-  if (!next || !next.trim() || next.trim() === s.title) return;
-  try {
-    await store.renameSession(s.id, next.trim());
-    s.title = next.trim();
-    showToast('已更新存档名称', 'success');
-  } catch (e: unknown) {
-    showToast(`重命名失败：${e instanceof Error ? e.message : String(e)}`, 'error');
-  }
-}
-
-async function onDeleteSession(s: CharacterSessionSummary): Promise<void> {
-  if (generating.value && isCurrentCharacter.value && currentSessionId.value === s.id) {
-    showToast('当前存档正在生成回复，请稍后再删除', 'info');
-    return;
-  }
-  const ok = await askConfirm({
-    title: '删除聊天存档',
-    message: `确定删除「${s.title || '未命名会话'}」（${s.message_count} 条消息）吗？删除后无法恢复。`,
-    confirmText: '确认删除',
-    danger: true,
-  });
-  if (!ok) return;
-  try {
-    if (isCurrentCharacter.value) {
-      await store.deleteSession(s.id);
-    } else {
-      await apiDeleteSession(s.id);
-    }
-    showToast('已删除聊天存档', 'success');
-    await loadOverview();
-  } catch (e: unknown) {
-    showToast(`删除失败：${e instanceof Error ? e.message : String(e)}`, 'error');
-  }
-}
-
-async function onReturnToChat(): Promise<void> {
-  const id = targetCharacterId.value;
-  if (id && currentCharacterId.value !== id) {
-    await store.selectCharacter(id);
-  }
+function openExternalModal(flag: 'worldBooksOpen' | 'scriptsOpen'): void {
+  const id = character.value?.id;
+  if (!id || busy.value) return;
   close();
-}
-
-function openExternalModal(flag: 'worldBooksOpen' | 'contractsOpen' | 'scriptsOpen'): void {
-  closeMenus();
-  close();
-  window.dispatchEvent(new CustomEvent('kedai:open-modal', { detail: flag }));
+  useCharacterEditor().open(flag, id, activeTab.value);
 }
 
 async function openBranchTree(): Promise<void> {
   closeMenus();
   const id = targetCharacterId.value;
-  if (id && currentCharacterId.value !== id) {
-    await store.selectCharacter(id);
-  }
+  if (!id || busy.value || store.generating) return;
+  if (currentCharacterId.value !== id) await store.selectCharacter(id);
+  else if (store.chatLoadFailure) await store.retryDataLoad();
+  if (currentCharacterId.value !== id || targetCharacterId.value !== id ||
+      store.chatUnavailable || !store.characterHubOpen || busy.value) return;
+  if (store.bookshelfOpen) store.closeBookshelf();
   close();
   store.openBranchTree();
 }
 
 function openPersonaSettings(): void {
+  if (busy.value) return;
+  if (store.bookshelfOpen) store.closeBookshelf();
   close();
   store.openSettingsAt('userPersona');
 }
@@ -386,9 +286,14 @@ function onDocClick(): void {
   closeMenus();
 }
 
+watch([targetCharacterId, () => store.characterHubOpen], invalidateDeletion, { flush: 'sync' });
 watch(targetCharacterId, () => {
+  overview.value = null;
+  detail.value = null;
+  tagSaving.value = false;
+  closeMenus();
   void loadOverview();
-});
+}, { flush: 'sync' });
 
 watch(characterHubTab, (tab) => {
   if (tab) activeTab.value = tab;
@@ -401,12 +306,16 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  invalidateDeletion();
+  ++overviewRequest;
   document.removeEventListener('click', onDocClick);
 });
+
+const reading = useReaderMode();
 </script>
 
 <template>
-  <div ref="modalMask" class="sv-modal-mask" @click.self="close">
+  <div ref="modalMask" class="sv-modal-mask" @click.self="back">
     <div
       class="sv-modal kd-hub-modal"
       role="dialog"
@@ -414,7 +323,9 @@ onUnmounted(() => {
       aria-labelledby="kd-hub-title"
     >
       <!-- 顶部角色头卡 + 操作栏 -->
-      <header class="kd-hub-header">
+      <ToolWindowHead v-if="reading" title="角色档案" icon="contact" :disabled="busy" :back="back" @close="close" />
+      <div class="kd-hub-scroll" :inert="busyDelete">
+      <header class="kd-hub-header" :inert="busy">
         <div class="kd-hub-head-main">
           <div class="kd-hub-cover">
             <img v-if="avatarFile" :src="`/api/avatars/${encodeURIComponent(avatarFile)}`" :alt="character?.chara_name || '角色头像'" />
@@ -427,6 +338,7 @@ onUnmounted(() => {
                 {{ character?.chara_name || '未选择角色' }}
               </h2>
               <button
+                v-if="!reading"
                 type="button"
                 class="sv-btn ghost sv-btn-square kd-hub-close-x"
                 aria-label="关闭角色档案"
@@ -435,35 +347,12 @@ onUnmounted(() => {
             </div>
             <div class="kd-hub-sub-time">{{ activeRelativeLabel }}</div>
 
-            <!-- 标签条 -->
-            <div class="kd-hub-tags-row">
-              <span v-for="t in tags" :key="t" class="kd-hub-tag-pill">
-                <span>{{ t }}</span>
-                <button
-                  type="button"
-                  class="kd-hub-tag-rm"
-                  :aria-label="`移除标签 ${t}`"
-                  @click="removeTag(t)"
-                >×</button>
-              </span>
-              <input
-                v-if="addingTag"
-                ref="tagInputRef"
-                v-model="tagDraft"
-                type="text"
-                class="kd-hub-tag-input"
-                placeholder="输入标签回车"
-                maxlength="24"
-                @keydown.enter.prevent="commitTag"
-                @keydown.esc.stop="addingTag = false"
-                @blur="commitTag"
-              />
-              <button
-                v-else
-                type="button"
-                class="kd-hub-tag-add"
-                @click="openTagInput"
-              >＋ 标签</button>
+            <CharacterTags
+              v-if="overview && character" :id="character.id" ref="tagEditor" :key="character.id" v-model:saving="tagSaving"
+              :tags="overview.tags" :disabled="sessionBusy || loading || !!overviewError"
+              @saved="tags => { if (overview) overview.tags = tags; }" />
+            <div v-if="overviewError" class="kd-hub-retry" role="alert">
+              {{ overviewError }}<button type="button" class="sv-btn ghost" :disabled="busy || loading" @click="loadOverview">重试</button>
             </div>
           </div>
         </div>
@@ -513,10 +402,10 @@ onUnmounted(() => {
               导出 ▾
             </button>
             <div v-if="exportMenuOpen" class="kd-hub-menu" role="menu">
-              <button type="button" class="kd-hub-menu-item" role="menuitem" @click="onExportPng">
+              <button type="button" class="kd-hub-menu-item" role="menuitem" @click="exportCard('png')">
                 导出角色卡 PNG（V2/V3）
               </button>
-              <button type="button" class="kd-hub-menu-item" role="menuitem" @click="onExportJson">
+              <button type="button" class="kd-hub-menu-item" role="menuitem" @click="exportCard('json')">
                 导出角色卡 JSON
               </button>
               <button type="button" class="kd-hub-menu-item" role="menuitem" @click="onExportLatestChat('html')">
@@ -558,16 +447,13 @@ onUnmounted(() => {
               <button type="button" class="kd-hub-menu-item" role="menuitem" @click="closeMenus(); extractOpen = true">
                 提取单人角色
               </button>
-              <button type="button" class="kd-hub-menu-item" role="menuitem" @click="openExternalModal('contractsOpen')">
-                契约编辑
-              </button>
               <button type="button" class="kd-hub-menu-item" role="menuitem" @click="openExternalModal('scriptsOpen')">
-                脚本与正则管理
+                {{ isCurrentCharacter ? '脚本与正则管理' : '角色脚本管理' }}
               </button>
             </div>
           </div>
 
-          <button type="button" class="kd-hub-act-btn danger" @click="onDeleteCharacter">
+          <button type="button" class="kd-hub-act-btn danger" :disabled="busy || busyDup" @click="onDeleteCharacter">
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M3 6h18" />
               <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
@@ -589,6 +475,7 @@ onUnmounted(() => {
           type="button"
           role="tab"
           class="kd-hub-tab"
+          :disabled="busy"
           :aria-selected="activeTab === t.id"
           :tabindex="activeTab === t.id ? 0 : -1"
           @click="selectTab(t.id)"
@@ -604,20 +491,28 @@ onUnmounted(() => {
         role="tabpanel"
         :aria-labelledby="tabId(activeTab)"
       >
+        <input ref="importInput" type="file" hidden :accept="isAndroid ? undefined : '.json,.jsonl,.ndjson,application/json'" @change="importFile" />
+        <p v-if="error" class="sv-feedback err" role="alert">{{ error }}</p>
         <div v-if="!character" class="kd-hub-empty-root">请先选择一张角色卡。</div>
 
         <CharacterStatsTab
           v-else-if="activeTab === 'stats'"
+          v-model:all="all"
           :overview="overview"
           :loading="loading"
           :current-session-id="currentSessionId"
-          :is-current-character="isCurrentCharacter"
-          @refresh="loadOverview"
-          @new-session="onNewSession"
-          @open-session="onOpenSession"
-          @rename-session="onRenameSession"
-          @delete-session="onDeleteSession"
-          @export-session="onExportSession"
+          :rows="rows"
+          :owner="character.chara_name || character.name"
+          :owner-id="character.id"
+          :busy="busy || fetching"
+          :generating="store.generating"
+          @refresh="refresh"
+          @new-session="id => enter(id, undefined, true)"
+          @open-session="s => enter(s.character_id, s)"
+          @rename-session="rename"
+          @delete-session="remove"
+          @import-session="chooseFile"
+          @export-session="exportSession"
         />
 
         <CharacterWorldBookTab
@@ -634,6 +529,9 @@ onUnmounted(() => {
           @open-persona-settings="openPersonaSettings"
         />
 
+        <p v-else-if="!detail || loading || overviewError" class="kd-hub-empty-root">
+          {{ loading ? '正在读取角色详情…' : '请在上方重试，读取完整详情后可编辑设定。' }}
+        </p>
         <CharacterOverviewTab
           v-else
           :character="character"
@@ -643,10 +541,12 @@ onUnmounted(() => {
         />
       </div>
 
+      </div>
+
       <!-- 底部固定操作栏 -->
       <footer class="kd-hub-foot">
-        <button type="button" class="sv-btn ghost" @click="close">关闭</button>
-        <button type="button" class="sv-btn primary" @click="onReturnToChat">
+        <button type="button" class="sv-btn ghost" :disabled="busy" @click="close">关闭</button>
+        <button type="button" class="sv-btn primary" :disabled="busy || store.generating" @click="character && enter(character.id)">
           {{ isCurrentCharacter ? '返回阅读' : '进入对话' }}
         </button>
       </footer>
@@ -667,6 +567,7 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.kd-hub-scroll { display: contents; }
 .kd-hub-modal {
   width: min(640px, calc(100vw - 32px));
   max-height: min(88dvh, 840px);
@@ -741,61 +642,10 @@ onUnmounted(() => {
   font-size: var(--text-xs);
   color: var(--sv-ink-faint);
 }
-.kd-hub-tags-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1-5);
-  margin-top: var(--space-1);
-}
-.kd-hub-tag-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  padding: 0 var(--space-2);
-  border-radius: 999px;
-  border: var(--bw-thin) solid var(--sv-line-strong);
-  background: var(--sv-surface);
-  color: var(--sv-ink-soft);
-  font-size: var(--text-2xs);
-  line-height: 1.9;
-}
-.kd-hub-tag-rm {
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--sv-ink-faint);
-  font-size: var(--text-xs);
-  cursor: pointer;
-}
-.kd-hub-tag-rm:hover {
+.kd-hub-retry {
   color: var(--sv-red);
-}
-.kd-hub-tag-add {
-  padding: 0 var(--space-2-5);
-  border-radius: 999px;
-  border: var(--bw-thin) dashed var(--sv-line-strong);
-  background: transparent;
-  color: var(--sv-ink-dim);
-  font-size: var(--text-2xs);
-  line-height: 1.9;
-  cursor: pointer;
-  transition: border-color var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard);
-}
-.kd-hub-tag-add:hover {
-  border-color: var(--sv-pink-deep);
-  color: var(--sv-ink);
-}
-.kd-hub-tag-input {
-  width: 112px;
-  padding: 0 var(--space-2);
-  border-radius: 999px;
-  border: var(--bw-thin) solid var(--sv-pink-deep);
-  background: var(--sv-white);
-  color: var(--sv-ink);
-  font-size: var(--text-2xs);
-  line-height: 1.9;
-  outline: none;
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
 }
 .kd-hub-actions {
   display: flex;
@@ -854,6 +704,10 @@ onUnmounted(() => {
   background: var(--sv-surface-elevated);
   box-shadow: var(--shadow-ctx);
 }
+.kd-hub-dropdown-wrap:last-of-type .kd-hub-menu {
+  right: 0;
+  left: auto;
+}
 .kd-hub-menu-item {
   width: 100%;
   padding: var(--space-2) var(--space-2-5);
@@ -910,6 +764,7 @@ onUnmounted(() => {
   inset: auto var(--space-2) 0 var(--space-2);
   border-block-end: 2px solid var(--sv-pink-deep);
 }
+.kd-hub-body > [role="alert"] { position: sticky; top: 0; z-index: 1; overflow-wrap: anywhere; }
 .kd-hub-body {
   flex: 1;
   min-height: 0;
@@ -933,7 +788,32 @@ onUnmounted(() => {
   border-top: var(--bw-thin) solid var(--sv-line-strong);
   background: var(--sv-surface-elevated);
 }
+/* 小窗口和软键盘出现时让档案标题、菜单和内容一同滚动，保留顶部返回和底部操作。 */
+@media (max-height: 720px) {
+  .kd-hub-scroll {
+    display: block;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .kd-hub-body { overflow-y: visible; }
+  .kd-hub-foot { flex: none; }
+}
 @media (max-width: 767px) {
+  .kd-hub-actions { position: relative; }
+  .kd-hub-dropdown-wrap { position: static; }
+  .kd-hub-dropdown-wrap .kd-hub-menu,
+  .kd-hub-dropdown-wrap:last-of-type .kd-hub-menu {
+    left: 0;
+    right: 0;
+    min-width: 0;
+    max-height: 34dvh;
+    overflow-y: auto;
+  }
+  .kd-hub-menu-item { min-height: 40px; }
+
   .kd-hub-modal {
     width: 100%;
     max-width: none;

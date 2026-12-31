@@ -3,7 +3,7 @@
 // 样式作用域化，可执行脚本受控提取，<UpdateVariable> 块由 mvu 解析器剥离。
 import type { RegexScript } from './api';
 import { parseUpdateVariable } from './mvu/parser';
-import { renderMarkdownWithHtml, stripHtmlComments } from './markdown';
+import { leadingGameRecap, renderMarkdownWithHtml, stripHtmlComments } from './markdown';
 import {
   applyKeyframeRename,
   sanitizeScopedCss,
@@ -14,6 +14,7 @@ import {
   extractFallbackThinkBlocks,
   foldFallbackThinkTags,
   injectFontAwesomeFallbackIcons,
+  isSingleThinkBlock,
   scriptTargetsPresentThinkTag,
   stripEsmSyntax,
 } from './utils/htmlCompat';
@@ -23,6 +24,8 @@ import {
   stripDocumentFence,
   restoreInlineCardCaptures,
   buildInlineCardHtml,
+  buildRemoteResourceHtml,
+  extractStandaloneBodyLoadUrl,
   inlineCardNonce,
   escapeAttr,
   isExecutableScriptType,
@@ -317,12 +320,38 @@ interface PlaceholderEntry {
   ph: string;
   matched: string;
   template: string;
+  originalTemplate?: string;
   captures: IsolatedCapture[];
   plainExpanded: string;
   isPlainTextTemplate: boolean;
   isNested: boolean;
   cancelled: boolean;
   preBuiltHtml?: string;
+}
+
+export function buildPassivePanel(code: string, seed: string): string {
+  const id = `sv-rp-${seed}`;
+  const escCode = escapeAttr(code);
+  // 静态预览不注册运行时，也不使用允许脚本的渲染页。文档内部禁止外部加载与交互。
+  const body = sanitizeMessageHtml(code, seed);
+  const csp = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
+  const tone = typeof document === 'undefined' ? 'auto' : document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+  const darkBody = '{color:#e9eeec;background:#1d2a28}';
+  const preview = `<!doctype html><html data-kd-static-tone="${tone}"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}">` +
+    '<style>body{overflow-wrap:anywhere;font:16px/1.6 system-ui;color:#253e36;background:#f9faf6}img{max-width:100%}' +
+    `html[data-kd-static-tone=dark] body${darkBody}@media(prefers-color-scheme:dark){html[data-kd-static-tone=auto] body${darkBody}}</style>` +
+    `<main inert>${body || '这张卡需要执行脚本才能显示内容。'}</main>`;
+  const note = /<script\b|\son\w+\s*=/i.test(code)
+    ? '脚本尚未运行。信任此卡时，可在上方或更多操作中授权角色卡 JS。'
+    : '静态预览未加载外部资源。';
+  return (
+    `<div class="TH-render sv-render-panel" id="${escapeAttr(id)}" data-kd-render-panel="1" data-kd-render-code="${escCode}">` +
+    '<div class="sv-render-panel-head"><span class="sv-render-panel-title">静态预览</span>' +
+    '<button type="button" class="sv-render-panel-toggle" aria-expanded="true" title="查看源码">收起 ▾</button></div>' +
+    `<div class="sv-render-panel-note">${note}</div>` +
+    `<iframe class="sv-render-panel-frame" data-kd-static-body="1" data-kd-static-tone="${tone}" sandbox="" referrerpolicy="no-referrer" ` +
+    `style="height:clamp(140px,34vh,380px)" title="角色卡静态预览" srcdoc="${escapeAttr(preview)}"></iframe></div>`
+  );
 }
 
 /**
@@ -337,7 +366,8 @@ export function renderScopedScripts(
   seed?: string,
   depth?: number,
   macros?: DisplayMacroCtx,
-  framePages?: boolean,
+  // false 与省略沿用内联解析。实际消息未授权时显式使用 passive，不返回可执行块。
+  framePages?: boolean | 'passive',
 ): ScopedRenderResult | null {
   const { cleaned } = parseUpdateVariable(text);
   const mlRole = macros?.placement === 1 ? 'user' : macros?.placement === 2 ? 'assistant' : 'system';
@@ -346,23 +376,26 @@ export function renderScopedScripts(
   const placeholders: PlaceholderEntry[] = [];
   let mutatedByRender = source !== cleaned;
 
+  const storeFold = (rendered: string): string => {
+    const ph = `\uE000KDAI_PH_${placeholders.length}_${nonce}\uE001`;
+    placeholders.push({
+      ph,
+      matched: '',
+      template: '',
+      captures: [],
+      plainExpanded: '',
+      isPlainTextTemplate: false,
+      isNested: false,
+      cancelled: false,
+      preBuiltHtml: rendered,
+    });
+    return ph;
+  };
+
   const protectUnmatchedThinkBlocks = (): void => {
     source = extractFallbackThinkBlocks(source, (detailsMd) => {
       const rendered = sanitizeMessageHtml(renderMarkdownWithHtml(detailsMd), seed);
-      if (!rendered.trim()) return '';
-      const ph = `\uE000KDAI_PH_${placeholders.length}_${nonce}\uE001`;
-      placeholders.push({
-        ph,
-        matched: '',
-        template: '',
-        captures: [],
-        plainExpanded: '',
-        isPlainTextTemplate: false,
-        isNested: false,
-        cancelled: false,
-        preBuiltHtml: rendered,
-      });
-      return ph;
+      return rendered.trim() ? storeFold(rendered) : '';
     });
   };
 
@@ -500,6 +533,12 @@ export function renderScopedScripts(
     const replaceIntoPlaceholder = (input: string, isNested: boolean): string => {
       re.lastIndex = 0;
       return input.replace(re, (...args: unknown[]) => {
+        // 无 JS 授权时，整页折叠卡的开关无法运行。将独立思考块留给内置折叠。
+        const match = args[0] as string;
+        if ((framePages === false || framePages === 'passive') && macros?.placement === 2 &&
+            isSingleThinkBlock(match) && isScriptedPageDocument(script.replace_string)) {
+          return match;
+        }
         scriptHit = true;
         const ph = `\uE000KDAI_PH_${placeholders.length}_${nonce}\uE001`;
         const { template: rawTpl, captures } = isolateReplaceRefs(
@@ -520,6 +559,7 @@ export function renderScopedScripts(
           ph,
           matched: args[0] as string,
           template,
+          originalTemplate: script.replace_string,
           captures,
           plainExpanded,
           isPlainTextTemplate,
@@ -590,6 +630,12 @@ export function renderScopedScripts(
     protectUnmatchedThinkBlocks();
   }
 
+  // 作者正则先行。只替换仍完整保留的原块，避免改写面板捕获，也不让面板正则吃掉新生成的 summary。
+  if (macros?.placement === 2) {
+    const recap = leadingGameRecap(cleaned);
+    if (recap && source.includes(recap.raw)) source = source.replace(recap.raw, () => storeFold(recap.html));
+  }
+
   const activeCount = placeholders.filter((p) => !p.cancelled).length;
   if (activeCount === 0) {
     if (!mutatedByRender) return null;
@@ -623,13 +669,24 @@ export function renderScopedScripts(
       built.push({ index: i, pageFrame: true, scoped: { html: p.preBuiltHtml, scripts: [], scopeId: '' } });
       continue;
     }
-    if (framePages && seed && isScriptedPageDocument(p.template)) {
+    if (framePages === 'passive' && isScriptedPageDocument(p.template)) {
+      const code = restoreInlineCardCaptures(stripDocumentFence(p.template), p.captures, escapeHtml);
+      const html = buildPassivePanel(code, (seed ?? nonce) + '-' + i);
+      resolvedHtmlByIndex.set(i, html);
+      built.push({ index: i, pageFrame: true, scoped: { html, scripts: [], scopeId: '' } });
+      continue;
+    }
+    if (framePages === true && seed && isScriptedPageDocument(p.template)) {
       const shellSeed = `${seed}-${i}`;
-      registerInlineCard(
-        inlineCardNonce(shellSeed),
-        restoreInlineCardCaptures(stripDocumentFence(p.template), p.captures, escapeHtml),
-      );
-      const frameHtml = buildInlineCardHtml(shellSeed);
+      // 只认原始静态模板中的固定地址。捕获、宏或后续正则改写不能决定要加载的域名。
+      const url = !p.isNested && p.template === p.originalTemplate && extractStandaloneBodyLoadUrl(p.template);
+      if (!url) {
+        registerInlineCard(
+          inlineCardNonce(shellSeed),
+          restoreInlineCardCaptures(stripDocumentFence(p.template), p.captures, escapeHtml),
+        );
+      }
+      const frameHtml = url ? buildRemoteResourceHtml(url, shellSeed) : buildInlineCardHtml(shellSeed);
       resolvedHtmlByIndex.set(i, frameHtml);
       built.push({ index: i, pageFrame: true, scoped: { html: frameHtml, scripts: [], scopeId: '' } });
       continue;

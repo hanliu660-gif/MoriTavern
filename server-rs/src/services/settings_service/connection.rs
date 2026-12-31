@@ -8,9 +8,6 @@ use crate::connectors::openai_compatible::{
 
 use super::RuntimeSettings;
 
-/// 默认搜索端点(DuckDuckGo HTML 免费接口,无需 API Key)
-pub const DEFAULT_SEARCH_ENDPOINT: &str = "https://html.duckduckgo.com/html/";
-
 /// 连接器类型取值域(与 `connectors::available_connector_types()` 的展示项一一对应)
 pub const CONNECTOR_TYPE_OPENAI: &str = "openai-compatible";
 pub const CONNECTOR_TYPE_MOCK: &str = "mock";
@@ -179,43 +176,12 @@ pub fn resolve_connector_target(
     CONNECTOR_TYPE_OPENAI
 }
 
-/// 视觉能力位闸门的取值口径(视觉能力包 D2/D4;**单一出处**):默认连接是否开启
-/// 「视觉输入」。聊天贴图闸门(api/chat.rs)、任务工具策略(vision_gate)与角色扮演
-/// 视觉纪律提示词共用本判据。
-/// 已知简化:任务的工具清单按运行编译一次,跨节点不重编,故节点级显式连接的能力位
-/// 差异不细判(按默认连接口径;登记于 docs/遗留.md)。
+/// 默认模型连接是否支持图片输入。
 pub fn vision_enabled(settings: &RuntimeSettings) -> bool {
     settings
         .active_connection()
         .map(|p| p.supports_vision)
         .unwrap_or(false)
-}
-
-/// 任务模式默认连接(TM-SET-1)的**有效解析**——任务连接回退链的第三级
-/// (逐任务/节点显式 `connection_id` → 本项 → 默认连接)。传入值为任务模式合并视图
-/// (`for_mode(Task)`)。
-///
-/// 语义:
-/// - 未配置(空串)→ `None`(调用方回退默认连接,与改造前逐字节一致);
-/// - 指向存在且启用的连接 → `Some(id)`;
-/// - 指向的连接已被删除 / 已停用 → 记 warn 并回退 `None`(默认连接)。
-///
-/// **软回退是有意的**:本项是任务模式的跨任务便利偏好,用户后来删掉那条连接时任务应照常
-/// 可跑;与逐任务/逐节点**显式引用**「失效即报错,不静默回退」刻意不同——显式引用是用户
-/// 对**本任务**的直接指定,静默换连接会打出与预期不同的账单,故失败优于猜。
-pub fn task_mode_default_connection(settings: &RuntimeSettings) -> Option<String> {
-    let id = settings.task_default_connection_id.trim();
-    if id.is_empty() {
-        return None;
-    }
-    if settings.connections.iter().any(|p| p.id == id && p.enabled) {
-        return Some(id.to_string());
-    }
-    tracing::warn!(
-        connection_id = id,
-        "任务模式默认连接不存在或已停用,回退默认连接"
-    );
-    None
 }
 
 impl RuntimeSettings {

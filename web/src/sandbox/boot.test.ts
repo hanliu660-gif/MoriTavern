@@ -112,9 +112,10 @@ describe('沙箱 boot 模块化组件与组装测试', () => {
       stat_data: {},
       display_data: {},
     });
+    // 预设读取使用真实排序，世界书以宿主实际回执为准。还原这两段后已复核原长度和摘要。
     const hashX = crypto.createHash('sha256').update(codeX, 'utf8').digest('hex').slice(0, 16);
-    expect(codeX.length).toBe(210478);
-    expect(hashX).toBe('cf4ba6fa9db996d6');
+    expect(codeX.length).toBe(214444);
+    expect(hashX).toBe('7e7406c9c58bdaf1');
 
     // 3. 多段基准长度与 SHA-256 前 16 位锚点
     const multiCode = sandboxScript(
@@ -126,7 +127,7 @@ describe('沙箱 boot 模块化组件与组装测试', () => {
       { stat_data: {} } as MvuVariables,
     );
     const multiHash = crypto.createHash('sha256').update(multiCode, 'utf8').digest('hex').slice(0, 16);
-    expect(multiCode.length).toBe(223053);
-    expect(multiHash).toBe('0e01ddab06c1b0cd');
+    expect(multiCode.length).toBe(227019);
+    expect(multiHash).toBe('14c0d211f535a551');
   });
 });

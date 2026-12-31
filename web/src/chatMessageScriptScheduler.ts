@@ -25,6 +25,8 @@ export interface MessageScriptSchedulerOptions<TMessage extends SchedulableMessa
   runtimeHub?: ScriptRunContext['runtimeHub'];
   isAuthorized: ScriptRunContext['isAuthorized'];
   getScrollArea: () => HTMLElement | null;
+  /** 仅长历史提供实际挂载的行，保留完整消息数组中的位置。 */
+  mountedRows?: () => readonly { id: number | string; index: number; element: HTMLElement }[] | undefined;
   afterRender: () => Promise<unknown>;
   renderText: (message: TMessage) => string;
   /** 该消息的楼层深度(0=最新);渲染与调度必须同口径,否则带 min_depth 的脚本
@@ -55,10 +57,16 @@ export async function executeCurrentMessageScripts<TMessage extends SchedulableM
   if (!root) return;
 
   const total = options.messages.length;
-  for (let index = 0; index < total; index += 1) {
+  const targets = options.mountedRows?.();
+  for (let i = 0; i < (targets?.length ?? total); i++) {
+    const row = targets?.[i];
+    const index = row?.index ?? i;
     const message = options.messages[index];
-    if (message.role !== 'assistant' || message.streaming || message.id < 0) continue;
-    // 真实楼层深度:渲染侧 ChatMessageItem 用 messages.length-1-i,这里同口径
+    if (!message || message.role !== 'assistant' || message.streaming || message.id < 0) continue;
+    // 先等 Vue 挂载。已卸载的楼、折叠的卡和被替换的消息没有可供 ScriptRunner 使用的容器。
+    if (row && (row.id !== message.id || !root.contains(row.element) || !row.element.querySelector('[data-kd-scope]'))) continue;
+    if (options.getScrollArea() !== root || !options.isAuthorized(options.characterId, options.scriptHash)) return;
+    // 与实际渲染共用原始楼层深度，不能只统计屏内消息。
     // (实跑问题 7 R2:旧实现写死 0,带 min_depth 的脚本在首楼不执行)
     const depth = options.depthOf(message, index, total);
     const scoped = options.renderScripts(

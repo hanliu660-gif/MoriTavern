@@ -79,6 +79,14 @@ impl Connector {
         }
     }
 
+    /// 插件和创作工具按一次明确同意提交一次。仅对调用方持有的副本生效。
+    pub fn into_single_request(self) -> Result<Self, ConnectorError> {
+        match self {
+            Self::Mock(_) => Ok(self),
+            Self::OpenAi(conn) => conn.into_single_request().map(Self::OpenAi),
+        }
+    }
+
     /// 流式生成
     ///
     /// 错误经 [`ConnectorError`] 携带分类（超时/限流/鉴权/上游/生成），

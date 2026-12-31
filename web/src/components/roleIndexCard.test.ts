@@ -1,36 +1,37 @@
-// 角色快捷卡匣的源码级视觉契约（原 UIFIX-8 迁至 MoriTavern 实体空态组件 ChatEmptyStage.vue）。
-//
-// 为什么用源码文本而不是渲染断言：jsdom 无布局引擎、vitest 也不加载 scoped 样式
-// （同 sidebarTaskLayout.test.ts 的口径），用源码契约钉住卡匣布局、选中高亮与响应式规则，
-// 防止后续微调把空态角色列表悄悄改坏。
-import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import library from './reader/Library.vue?raw';
+import pages from './reader/Pages.vue?raw';
+import face from './reader/Face.vue?raw';
 
-const chatEmptyStage = readFileSync(new URL('./ChatEmptyStage.vue', import.meta.url), 'utf8');
+const css = readFileSync(new URL('./reader/original/style.css', import.meta.url), 'utf8');
 
-describe('MoriTavern 角色快捷卡匣契约（ChatEmptyStage）', () => {
-  it('展示角色计数比例（quickStartCharacters / characters）与网格布局', () => {
-    expect(chatEmptyStage).toContain('{{ quickStartCharacters.length }} / {{ characters.length }}');
-    expect(chatEmptyStage).toMatch(/\.mori-cast-grid \{[^}]*display: grid;/);
+describe('阅读器角色列表的桌面与手机入口', () => {
+  it('按总数分批展示，搜索与角色库保留独立入口', () => {
+    expect(library).toContain('角色库 <small>{{ characters.length }}</small>');
+    expect(library).toContain('characters.slice(0, limit)');
+    expect(library).toContain('aria-label="浏览角色"');
+    expect(pages).toContain('matchingCharacters.slice(0, roleLimit)');
+    expect(pages).toContain('aria-label="按角色标签筛选"');
+    expect(library).toContain('aria-label="搜索角色、标签、会话和功能"');
   });
 
-  it('角色项采用头像 + 名称 + 简介单行截断结构', () => {
-    expect(chatEmptyStage).toContain('class="sv-avatar small char"');
-    expect(chatEmptyStage).toMatch(/\.mori-cast-name \{[^}]*font-size: var\(--text-sm\);[^}]*font-weight: 800;/);
-    expect(chatEmptyStage).toMatch(/\.mori-cast-desc \{[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap;/);
+  it('角色头像可回退到姓名首字，长名称与描述省略', () => {
+    expect(library).toContain('<Face :url="portrait(c.avatar_path)"');
+    expect(face).toContain('name.charAt(0)');
+    expect(css).toContain('.person .names b{font-size:15px}');
+    expect(css).toContain('.names b,.names small,.cut{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}');
   });
 
-  it('悬停与选中态高亮边框与浅粉底，不动头像 color', () => {
-    expect(chatEmptyStage).toMatch(
-      /\.mori-cast-item:hover,\s*\n\s*\.mori-cast-item\.active \{[^}]*border-color: var\(--sv-pink-deep\);[^}]*background: var\(--sv-pink-light\);/,
-    );
-    expect(chatEmptyStage).not.toMatch(/\.mori-cast-item\.active \.sv-avatar\.char \{[^}]*color:/);
+  it('当前角色高亮使用主题色，列表和搜索结果按同一角色 ID 判定', () => {
+    expect(library).toContain('selected: c.id === store.currentCharacterId');
+    expect(pages).toContain('selected:c.id===store.currentCharacterId');
+    expect(css).toContain('.selected,.selected>.icon{color:var(--accent);background:var(--soft)}');
   });
 
-  it('三联 Bento 仪表卡在窄屏下折为单列，移动端缩小封面避免挤压', () => {
-    expect(chatEmptyStage).toMatch(/@media \(max-width: 900px\) \{\s*\.mori-bento \{ grid-template-columns: 1fr; \}/);
-    expect(chatEmptyStage).toMatch(
-      /@media \(max-width: 767px\) \{[\s\S]*?\.mori-cover \{ width: 72px; height: 84px;/,
-    );
+  it('手机角色与会话列表支持窄屏和独立滚动', () => {
+    expect(css).toContain('@container stage (max-width:690px)');
+    expect(css).toContain('.sideScroll{overflow:auto;flex:1');
+    expect(css).toContain('.names{min-width:0;display:block;text-align:left;flex:1}');
   });
 });

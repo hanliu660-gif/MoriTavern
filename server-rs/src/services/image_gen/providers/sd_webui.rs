@@ -92,13 +92,7 @@ pub async fn generate(
         }
     }
 
-    if let Some(extra_obj) = profile.extra.as_object() {
-        if let Some(b_obj) = body.as_object_mut() {
-            for (k, v) in extra_obj {
-                b_obj.insert(k.clone(), v.clone());
-            }
-        }
-    }
+    super::merge_extra(&mut body, &profile.extra);
 
     let timeout = profile.timeout_secs.clamp(30, 900);
     let client = build_http_client(timeout)?;

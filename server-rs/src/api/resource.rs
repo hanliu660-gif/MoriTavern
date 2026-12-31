@@ -9,11 +9,13 @@
 //     元数据地址)、绑定已解析 IP 防 DNS rebinding、禁用重定向、响应大小上限
 //     (KEDAI-06 起为分块流式限额:读取中累计,超限即中止,见 read_body_bounded)
 use crate::api::{err_with_code, ErrorCode};
-use crate::tools::agent_tools::resolve_public_http_url;
+#[path = "resource_policy.rs"]
+mod policy;
 use axum::extract::Query;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use policy::resolve_public_http_url;
 use serde::Deserialize;
 use serde_json::json;
 

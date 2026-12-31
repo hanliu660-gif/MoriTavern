@@ -5,22 +5,15 @@ use crate::services::secret_store;
 use std::collections::HashMap;
 use std::path::Path;
 
-use super::connection::DEFAULT_SEARCH_ENDPOINT;
 use super::params::{
     default_compaction_keep_recent, default_compaction_mode, default_compaction_snip_bytes,
     default_compaction_threshold, default_loop_guard_semantic_max_distinct,
     default_loop_guard_semantic_min_calls, default_loop_guard_semantic_window,
     default_memory_inject_char_budget, default_memory_inject_limit, default_memory_max_entries,
-    default_session_budget_action, default_session_token_budget, default_subagent_max_concurrency,
-    default_subagent_max_depth, default_subagent_result_max_chars, default_task_idle_timeout_secs,
-    default_task_step_budget_secs, default_task_tool_policy, default_task_total_budget_secs,
-    default_tool_authorization_timeout_secs, default_tool_history_budget_tokens,
-    default_tool_history_keep_rounds, migrate_authorization_mode, task_idle_floor_secs,
+    default_session_budget_action, default_session_token_budget,
+    default_tool_history_budget_tokens, default_tool_history_keep_rounds,
 };
-use super::{
-    is_valid_literary_recommend_preset, is_valid_literary_style_preset, RoleplayPromptConfig,
-    RuntimeSettings, TASK_TEAM_BUDGET_MAX_SECS, TASK_TEAM_BUDGET_MIN_SECS,
-};
+use super::{is_valid_literary_recommend_preset, is_valid_literary_style_preset, RuntimeSettings};
 
 impl RuntimeSettings {
     /// 从 data/settings.json 加载;缺失或损坏则回退环境配置。
@@ -29,39 +22,6 @@ impl RuntimeSettings {
         let path = data_dir.join("settings.json");
         if let Ok(text) = std::fs::read_to_string(&path) {
             if let Ok(mut s) = serde_json::from_str::<RuntimeSettings>(&text) {
-                // 授权模式迁移(批次授权改造):旧配置只有 bypass_mode 布尔值,没有
-                // authorization_mode 键。按旧值映射:true → Bypass(旧「除黑名单外全放行」),
-                // false → Strict(旧「非安全工具都需授权」最贴近且更安全)。
-                // 判据用原始 JSON 是否含该键,避免覆盖新装默认(loose)与用户已写值。
-                if !text.contains("\"authorization_mode\"") {
-                    s.authorization_mode = migrate_authorization_mode(s.bypass_mode);
-                }
-                // 旧「放行模式黑名单」默认值是四个不存在的工具名,迁移为空的
-                // 「始终需授权」清单;仅当内容全是旧假名时清空,保留用户自定义项。
-                let legacy_fake = [
-                    "delete_file",
-                    "format_disk",
-                    "modify_system",
-                    "registry_write",
-                ];
-                if !s.bypass_blacklist.is_empty()
-                    && s.bypass_blacklist
-                        .iter()
-                        .all(|n| legacy_fake.contains(&n.as_str()))
-                {
-                    s.bypass_blacklist.clear();
-                }
-                // 授权等待超时钳制 30..=1800 秒(越界回退默认,防 0 秒立即超时或长挂)
-                if !(30..=1800).contains(&s.tool_authorization_timeout_secs) {
-                    s.tool_authorization_timeout_secs = default_tool_authorization_timeout_secs();
-                }
-                // 任务工具策略仅接受三值,非法回退默认(与 API 校验同规则)
-                if !matches!(
-                    s.task_tool_policy.as_str(),
-                    "all" | "deny_dangerous" | "allowlist"
-                ) {
-                    s.task_tool_policy = default_task_tool_policy();
-                }
                 // LIT-6/LIT-7:两个选择型字段的存量归一化——未知取值回退空串(对齐上一段
                 // 「非法回退默认」的先例)。API 层对**新写入**是 400,此处只兜存量配置与手改
                 // 的 settings.json,避免把未知档静默注入提示词。
@@ -71,44 +31,18 @@ impl RuntimeSettings {
                 if !is_valid_literary_recommend_preset(&s.literary_recommend_preset) {
                     s.literary_recommend_preset.clear();
                 }
-                // 旧版 settings.json 无 search_endpoint:回退默认搜索端点
-                if s.search_endpoint.trim().is_empty() {
-                    s.search_endpoint = DEFAULT_SEARCH_ENDPOINT.to_string();
-                }
                 // 旧版 settings.json 无 mvu_vars_position:默认走 user_tail(前缀缓存友好;已显式保存 system 的用户不受影响)
                 if s.mvu_vars_position.trim().is_empty() {
                     s.mvu_vars_position = "user_tail".to_string();
                 }
-                // 角色扮演 Agent 系统提示词为空时物化内置默认(对齐 search_endpoint 回退模式):
-                // 空串语义 = 使用内置默认模板(设置页文案与 docs/契约-协议与配置.md 同口径),
-                // 故此前安装(settings.json 已存在且该字段为空)也回退到内置默认,与首装/Android 端一致;
-                // 用户已保存的非空文本优先,不会被本回填覆盖。
-                // LIT-2:经唯一判据入口——文学能力包开关开时物化文学增强版(开关值已由上面
-                // 反序列化读出,此处直接用)。
-                if s.agent_system_prompt.0.trim().is_empty() {
-                    s.agent_system_prompt = RoleplayPromptConfig(s.roleplay_default_prompt());
-                }
-                // WB-E 批 2(遗留 L32 配套):逐字等于旧内置默认(或其文学版)者视为未自定义,
-                // 重物化为新版——常驻说明头已从模板字面移到引擎,旧串不升级会与引擎头同屏成两处。
-                s.rehydrate_default_roleplay_prompt();
-                // LIT-4:反思提示词的「未自定义」判定**不是空串**——该字段的空串是「显式关闭
-                // 反思、回退机械规则」的有效值(见 `api/settings.rs` 同名注释),故判据是
-                // **逐字等于内置默认文本**:命中任一版本 → 按当前包开关重物化(关 → 逐字不变;
-                // 开 → 追加文学维度检查项)。自定义文本与空串都不动。设置写入期同款调用在
-                // `api/settings.rs`(开关翻转运行期即时生效,不等重启)。
-                s.rehydrate_default_reflect_prompt();
-
+                // 保留已存的提示词原文。仅在请求副本中解析缺省值。
                 // 变量独立温度钳制到 0..=2.0;非法值(旧配置/越界)回退 None(沿用内置默认)
                 if let Some(t) = s.mvu_temperature {
                     if !(0.0..=2.0).contains(&t) {
                         s.mvu_temperature = None;
                     }
                 }
-                // 上下文窗口下限对齐:低于 64K(旧默认 8192 等)钳制到 64K,保证与
-                // 前端滑块最小位一致;上限 1M 由 API 校验兜底
-                if s.max_context_tokens < 65_536 {
-                    s.max_context_tokens = 65_536;
-                }
+                s.max_context_tokens = s.max_context_tokens.clamp(4_096, 2_097_152);
                 // 压缩模式仅接受 off / manual / auto,旧配置或非法值回退 off
                 if !matches!(s.compaction_mode.as_str(), "off" | "manual" | "auto") {
                     s.compaction_mode = default_compaction_mode();
@@ -141,17 +75,6 @@ impl RuntimeSettings {
                 // 越界视为异常配置回退 0,由下次测试连接重新探测
                 if s.embedding_dim != 0 && !(16..=8192).contains(&s.embedding_dim) {
                     s.embedding_dim = 0;
-                }
-                // 落地项 3:子智能体调度参数钳制(深度 1..=4 / 并发 1..=16 / 结果 500..=8000,
-                // 越界回退默认;渐进披露开关为 bool 无需钳制)
-                if !(1..=4).contains(&s.subagent_max_depth) {
-                    s.subagent_max_depth = default_subagent_max_depth();
-                }
-                if !(1..=16).contains(&s.subagent_max_concurrency) {
-                    s.subagent_max_concurrency = default_subagent_max_concurrency();
-                }
-                if !(500..=8000).contains(&s.subagent_result_max_chars) {
-                    s.subagent_result_max_chars = default_subagent_result_max_chars();
                 }
                 // R3b:工具历史回灌参数钳制(保留轮数 1..=32;预算 0=禁用,否则 1024..=1M,
                 // 越界回退默认;旧配置缺省已由 serde default 填默认值)
@@ -195,43 +118,6 @@ impl RuntimeSettings {
                 if !(1..=8).contains(&s.loop_guard_semantic_max_distinct) {
                     s.loop_guard_semantic_max_distinct = default_loop_guard_semantic_max_distinct();
                 }
-                // 提交 3(D3/D7):任务侧两道闸的参数钳制。step_budget 刻意不设下限
-                // (1 秒合法:低于单次调用看门狗的值 = 「第一轮结束就收尾」的合法语义,
-                // 测试也靠它触发预算路径);idle 下限走 `task_idle_floor_secs()` 单一出处
-                // (批次 2 之前这里与 PUT 校验各写一份 601,抬 bash 上限就会两处漂移)。
-                if s.task_step_budget_secs != 0 && !(1..=86_400).contains(&s.task_step_budget_secs)
-                {
-                    s.task_step_budget_secs = default_task_step_budget_secs();
-                }
-                // 任务级总预算(PRODCAP-2):同款区间钳制(0 = 关,否则 1..=86400)
-                if s.task_total_budget_secs != 0
-                    && !(1..=86_400).contains(&s.task_total_budget_secs)
-                {
-                    s.task_total_budget_secs = default_task_total_budget_secs();
-                }
-                // 团队任务总预算(TMR3-4;2026-10-26 起 600..=1200,>1200 = 不限):
-                // 旧配置里的 1..599 是旧规则下的合法短预算,钳到新下限而不是回默认
-                // ——用户想要的仍是「短」,给最短合法值最接近原意;>1200 按新语义
-                // 归一为 0(不限),避免设置页显示一个已不存在的「有限大值」。
-                if s.task_team_budget_secs > TASK_TEAM_BUDGET_MAX_SECS {
-                    s.task_team_budget_secs = 0;
-                } else if s.task_team_budget_secs != 0
-                    && s.task_team_budget_secs < TASK_TEAM_BUDGET_MIN_SECS
-                {
-                    s.task_team_budget_secs = TASK_TEAM_BUDGET_MIN_SECS;
-                }
-                if s.task_idle_timeout_secs != 0
-                    && !(task_idle_floor_secs()..=86_400).contains(&s.task_idle_timeout_secs)
-                {
-                    s.task_idle_timeout_secs = default_task_idle_timeout_secs();
-                }
-                // MCP 服务器列表(批次 6.2):settings.json 可手改,启动装配前做一次卫生清理
-                // (trim 名称/命令,丢弃缺名或缺命令的不可用条目;与 PUT 校验同规则)
-                s.mcp_servers.retain_mut(|srv| {
-                    srv.name = srv.name.trim().to_string();
-                    srv.command = srv.command.trim().to_string();
-                    !srv.name.is_empty() && !srv.command.is_empty()
-                });
                 let was_plaintext =
                     !s.openai_api_key.is_empty() && !secret_store::is_protected(&s.openai_api_key);
                 s.openai_api_key = secret_store::unprotect(&s.openai_api_key);
@@ -267,7 +153,28 @@ impl RuntimeSettings {
                 return s;
             }
         }
-        Self::from_config(cfg)
+        let mut initial = Self::from_config(cfg);
+        if !path.exists() {
+            initial.apply_synced_sampling(data_dir);
+        }
+        initial
+    }
+
+    pub(crate) fn apply_synced_sampling(&mut self, data_dir: &Path) {
+        if let Ok(fields) = crate::services::sync_service::sampling(data_dir) {
+            if let Some(n) = fields.get("default_temperature").and_then(|v| v.as_f64()) {
+                self.default_temperature = n;
+            }
+            if let Some(n) = fields.get("default_top_p").and_then(|v| v.as_f64()) {
+                self.default_top_p = n;
+            }
+            if let Some(n) = fields.get("default_max_tokens").and_then(|v| v.as_u64()) {
+                self.default_max_tokens = n as u32;
+            }
+            if let Some(n) = fields.get("max_context_tokens").and_then(|v| v.as_u64()) {
+                self.max_context_tokens = n as u32;
+            }
+        }
     }
 
     /// 持久化到 data/settings.json;API Key 加密后写入,不落明文。
@@ -584,8 +491,7 @@ mod tests {
     #[test]
     fn old_connection_entries_without_capability_keys_default_false() {
         let dir = temp_dir("legacy-no-caps");
-        let mut base = RuntimeSettings::from_config(&test_config());
-        base.search_endpoint = "https://kept-caps.example/search".to_string();
+        let base = RuntimeSettings::from_config(&test_config());
         let mut json = serde_json::to_value(&base).unwrap();
         let conn = json["connections"][0]
             .as_object_mut()
@@ -603,7 +509,6 @@ mod tests {
 
         let loaded = RuntimeSettings::load(&dir, &test_config());
         // 判别性:整文件回退 env 时这里会是默认搜索端点,不是标记值
-        assert_eq!(loaded.search_endpoint, "https://kept-caps.example/search");
         assert_eq!(loaded.connections.len(), 1);
         let p = &loaded.connections[0];
         assert!(!p.supports_vision);
@@ -838,58 +743,35 @@ mod tests {
         assert_eq!(loaded.active_connection_id.as_deref(), Some("dup"));
     }
 
-    /// 连接不进模式覆盖层(用例 9 / 口径 P5):task 与 roleplay 看到的连接完全一致
     #[test]
-    fn connections_do_not_enter_mode_overlay() {
-        use crate::services::settings_service::AppMode;
-        let mut s = RuntimeSettings::from_config(&test_config());
-        s.connections = vec![profile("a", ""), profile("b", "")];
-        s.active_connection_id = Some("b".to_string());
-        s.normalize_connections();
-
-        let task = s.for_mode(AppMode::Task);
-        let roleplay = s.for_mode(AppMode::Roleplay);
-        assert_eq!(task.connections.len(), 2);
-        assert_eq!(task.active_connection_id.as_deref(), Some("b"));
-        assert_eq!(task.openai_base_url, "https://b.example/v1");
-        assert_eq!(task.model, "m");
-        assert_eq!(
-            serde_json::to_string(&task.connections).unwrap(),
-            serde_json::to_string(&roleplay.connections).unwrap(),
-            "连接信息始终共享,不得按模式隔离"
-        );
-    }
-
-    /// 团队预算旧值迁移(2026-10-26):旧规则允许 1..=86400,新规则 600..=1200
-    /// 且 >1200 = 不限。加载旧配置时:低于下限钳到 600(保留「想要短」的意图),
-    /// 超过上限归一为 0(不限),合法值原样保留。
-    #[test]
-    fn team_budget_old_values_migrate_to_floor_or_unlimited() {
-        let dir = temp_dir("team-budget");
-        let write_with = |secs: u32| {
-            let mut base = RuntimeSettings::from_config(&test_config());
-            base.task_team_budget_secs = secs;
-            write_settings(&dir, &serde_json::to_string_pretty(&base).unwrap());
-        };
-
-        write_with(300);
-        assert_eq!(
-            RuntimeSettings::load(&dir, &test_config()).task_team_budget_secs,
-            TASK_TEAM_BUDGET_MIN_SECS
-        );
-
-        write_with(3600);
-        assert_eq!(
-            RuntimeSettings::load(&dir, &test_config()).task_team_budget_secs,
-            0,
-            ">1200 按无限处理"
-        );
-
-        write_with(900);
-        assert_eq!(
-            RuntimeSettings::load(&dir, &test_config()).task_team_budget_secs,
-            900,
-            "区间内旧值原样保留"
-        );
+    fn legacy_task_values_cannot_override_or_reenter_tavern_settings() {
+        let dir = temp_dir("retired-settings");
+        let mut base = RuntimeSettings::from_config(&test_config());
+        base.default_temperature = 0.57;
+        base.connections = vec![profile("a", ""), profile("b", "")];
+        base.active_connection_id = Some("b".to_string());
+        let mut disk = serde_json::to_value(&base).unwrap();
+        disk["task"] = serde_json::json!({
+            "default_temperature": 0.99, "active_connection_id": "a",
+            "agent_system_prompt": "retired", "task_team_budget_secs": 10
+        });
+        disk["task_team_budget_secs"] = serde_json::json!(50);
+        disk["exec_enabled"] = serde_json::json!(true);
+        disk["mcp_servers"] = serde_json::json!([{"command":"retired"}]);
+        write_settings(&dir, &serde_json::to_string_pretty(&disk).unwrap());
+        let loaded = RuntimeSettings::load(&dir, &test_config());
+        assert_eq!(loaded.default_temperature, 0.57);
+        assert_eq!(loaded.active_connection_id.as_deref(), Some("b"));
+        assert_eq!(loaded.connections.len(), 2);
+        assert_eq!(loaded.agent_system_prompt, base.agent_system_prompt);
+        let serialized = serde_json::to_value(&loaded).unwrap();
+        for field in [
+            "task",
+            "task_team_budget_secs",
+            "exec_enabled",
+            "mcp_servers",
+        ] {
+            assert!(serialized.get(field).is_none(), "{field} must stay retired");
+        }
     }
 }

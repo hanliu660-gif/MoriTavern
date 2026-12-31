@@ -100,31 +100,41 @@ describe('RouteHealthPill & RouteGuardSection', () => {
     expect(wDowngrade.find('.kd-rh-pill').text()).toContain('疑似暗降');
   });
 
-  it('mounts RouteGuardSection settings controls and one-click PG anti-route preset cleanly', async () => {
-    const w = mount(RouteGuardSection, { props: { show: true } });
-    expect(w.text()).toContain('渠道体检');
-    expect(w.text()).toContain('原生防 PG 路由');
-    expect(w.text()).toContain('算力引导头');
-    expect(w.text()).toContain('内容脱敏护甲');
-    expect(w.text()).toContain('系统词原位降权');
-    expect(w.text()).toContain('JSON 传输转义护甲');
-    expect(w.text()).toContain('流式无害工具位');
-    expect(w.text()).toContain('高级实验项');
-    expect(w.text()).toContain('保缓存尾部印记');
-    const quickBtn = w.findAll('button').find((b) => b.text().includes('一键开启推荐组合'));
-    expect(quickBtn).toBeTruthy();
-    await quickBtn!.trigger('click');
-    await flushPromises();
-    expect(w.text()).toContain('已一键开启并保存原生 PG 防路由推荐组合');
+  it('查看与刷新只读诊断、展开规则和重置草稿都不写设置', async () => {
     const { authorizedFetch } = await import('../api/client');
-    const putCall = vi
-      .mocked(authorizedFetch)
-      .mock.calls.find((c) => c[1]?.method === 'PUT');
-    expect(putCall).toBeTruthy();
-    const sent = JSON.parse(String(putCall![1]?.body)) as { config: Record<string, unknown> };
-    expect(sent.config.context_armor).toBe('compact');
-    expect(sent.config.wire_json_escape).toBe(false);
-    expect(sent.config.session_salt_mode).toBe('fixed');
-    expect(sent.config.native_effort_guide).toBe('low');
+    vi.mocked(authorizedFetch).mockClear();
+    const w = mount(RouteGuardSection);
+    await flushPromises();
+    expect(w.text()).toContain('只读诊断');
+    expect(w.text()).not.toContain('一键开启');
+    await w.get('[data-refresh]').trigger('click');
+    await flushPromises();
+    await w.get('[data-rules]').trigger('click');
+    await w.get('[data-reset]').trigger('click');
+    const writes = () => vi.mocked(authorizedFetch).mock.calls.filter(c => c[1]?.method === 'PUT');
+    expect(writes()).toHaveLength(0);
+    await w.get('[data-apply]').trigger('click');
+    await flushPromises();
+    expect(writes()).toHaveLength(1);
+    expect(JSON.parse(String(writes()[0][1]?.body)).config).toMatchObject({
+      context_armor: 'off', session_salt_mode: 'off', diagnostics_enabled: true,
+    });
+  });
+
+  it('单独保存诊断偏好不会同时提交规则草稿', async () => {
+    const { authorizedFetch } = await import('../api/client');
+    vi.mocked(authorizedFetch).mockClear();
+    const w = mount(RouteGuardSection);
+    await flushPromises();
+    await w.get('[data-rules]').trigger('click');
+    await w.get('.kd-rg-group select').setValue('fixed');
+    await w.get('input[type=checkbox]').setValue(false);
+    await w.get('[data-save-diagnostics]').trigger('click');
+    await flushPromises();
+    const put = vi.mocked(authorizedFetch).mock.calls.find(c => c[1]?.method === 'PUT');
+    expect(JSON.parse(String(put?.[1]?.body)).config).toMatchObject({
+      diagnostics_enabled: false, session_salt_mode: 'off',
+    });
+    expect(w.get<HTMLSelectElement>('.kd-rg-group select').element.value).toBe('fixed');
   });
 });

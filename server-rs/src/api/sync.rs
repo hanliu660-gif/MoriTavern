@@ -1,12 +1,12 @@
 //! 多端增量同步 HTTP 接口（Phase 2.2：局域网直连配对 + 标准 WebDAV）。
 use crate::api::app_state::AppState;
 use crate::api::json_body::JsonBody;
-use crate::api::{err_with_code, validation, ErrorCode};
+use crate::api::{conflict, err_with_code, validation, ErrorCode};
 use crate::services::sync_service::{
     self, decode_bundle_bytes, detect_lan_ipv4_candidates, discover_lan_peers, encode_bundle_gz,
-    export_sync_bundle, normalize_http_url, prune_orphan_media, resolve_existing_media_path,
-    resolve_media_path, scan_media_manifest, spawn_lan_discovery_responder, LanHostHandle,
-    SyncManifest, SyncReport, UpdateSyncConfigInput,
+    export_sync_bundle_scoped, normalize_http_url, resolve_existing_media_path, resolve_media_path,
+    scan_media_manifest_scoped, spawn_lan_discovery_responder, LanHostHandle, SyncConfig,
+    SyncManifest, SyncReport, SyncScope, UpdateSyncConfigInput, SYNC_CONFIG_CHANGED,
 };
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path as AxumPath, State};
@@ -22,10 +22,16 @@ use std::time::Duration;
 
 const PAIR_HEADER: &str = "x-kedai-pair-code";
 const SYNC_MODE_HEADER: &str = "x-kedai-sync-mode";
+const SYNC_REVISION_HEADER: &str = "x-mori-sync-revision";
 const MAX_SYNC_BODY_BYTES: usize = 64 * 1024 * 1024;
 
 /// 同步合并落盘后刷新内存中的便携配置服务，确保用户无需重启即可看到最新面具/规则。
 fn reload_memory_configs(state: &AppState) {
+    state
+        .settings
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .apply_synced_sampling(&state.config.data_dir);
     let dir = state.config.data_dir.clone();
     if let Ok(mut s) = state.user_persona.lock() {
         *s = crate::services::user_persona_service::UserPersonaService::new(dir.clone());
@@ -39,19 +45,50 @@ fn reload_memory_configs(state: &AppState) {
     if let Ok(mut s) = state.regex.lock() {
         *s = crate::services::regex_service::RegexScriptService::new(dir.clone());
     }
+    if let Ok(mut s) = state.preset_library.lock() {
+        *s = crate::services::preset_library_service::PresetLibraryService::new(&dir);
+    }
+    if let Ok(mut s) = state.branch_meta.lock() {
+        *s = crate::services::branch_meta_service::BranchMetaService::load(&dir);
+    }
+    if let Ok(mut s) = state.memory_tables.lock() {
+        *s = crate::services::memory_table_service::MemoryTableService::load(&dir);
+    }
+    if let Ok(mut s) = state.character_playtime.lock() {
+        *s = crate::services::character_stats_service::CharacterPlaytimeService::load(&dir);
+    }
     if let Ok(mut s) = state.group_chat.lock() {
         *s = crate::services::group_chat_service::GroupChatService::load(&dir);
     }
 }
 
-pub async fn get_config(State(state): State<Arc<AppState>>) -> Response {
+#[derive(Deserialize)]
+pub struct ConfigQuery {
+    #[serde(default)]
+    lan_status_only: bool,
+}
+
+pub async fn get_config(
+    State(state): State<Arc<AppState>>,
+    axum::extract::Query(query): axum::extract::Query<ConfigQuery>,
+) -> Response {
+    if query.lan_status_only {
+        let lan = state
+            .sync
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .lan_status();
+        return ([(axum::http::header::CACHE_CONTROL, "no-store")], Json(json!({
+            "active":lan.active, "receiving":lan.receiving, "receive_revision":lan.receive_revision
+        }))).into_response();
+    }
     let (config, lan) = {
         let mut svc = state.sync.lock().unwrap_or_else(|e| e.into_inner());
         let cfg = svc.config().to_view();
         let lan = svc.lan_status();
         (cfg, lan)
     };
-    Json(json!({ "ok": true, "config": config, "lan": lan })).into_response()
+    Json(json!({ "ok": true, "config": config, "lan": lan,"inventory":sync_service::catalog::RULES })).into_response()
 }
 
 pub async fn update_config(
@@ -64,6 +101,7 @@ pub async fn update_config(
     };
     match res {
         Ok(config) => Json(json!({ "ok": true, "config": config })).into_response(),
+        Err(e) if e == SYNC_CONFIG_CHANGED => conflict(e),
         Err(e) => validation(e),
     }
 }
@@ -84,11 +122,44 @@ pub async fn test_webdav(State(state): State<Arc<AppState>>) -> Response {
 }
 
 #[derive(Debug, Deserialize)]
+struct SyncConfirmation {
+    revision: String,
+    // SyncScope 的缺省字段会扩展范围。确认回执必须逐项完整，不能套用旧配置的默认值。
+    scope: serde_json::Value,
+}
+
+fn confirmed_config(
+    state: &AppState,
+    mode: &str,
+    confirmation: Option<&SyncConfirmation>,
+) -> Result<SyncConfig, &'static str> {
+    // 同一把锁下取得快照，后续网络传输只能使用该快照，不能再从当前表单重新计算。
+    let cfg = state
+        .sync
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .config()
+        .clone();
+    if mode == "mirror" {
+        let Some(confirmed) = confirmation else {
+            return Err("缺少镜像范围确认，请重新读取同步设置后操作。");
+        };
+        let scope = cfg.scope.with_media(cfg.sync_media);
+        if confirmed.revision != cfg.revision || confirmed.scope != json!(&scope) {
+            return Err(SYNC_CONFIG_CHANGED);
+        }
+    }
+    Ok(cfg)
+}
+
+#[derive(Debug, Deserialize)]
 pub struct RunSyncBody {
     #[serde(default = "default_both")]
     pub direction: String,
     #[serde(default = "default_merge")]
     pub mode: String,
+    #[serde(default)]
+    confirmation: Option<SyncConfirmation>,
 }
 
 fn default_both() -> String {
@@ -103,13 +174,9 @@ pub async fn run_webdav(
     State(state): State<Arc<AppState>>,
     JsonBody(body): JsonBody<RunSyncBody>,
 ) -> Response {
-    let cfg = {
-        state
-            .sync
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .config()
-            .clone()
+    let cfg = match confirmed_config(&state, &body.mode, body.confirmation.as_ref()) {
+        Ok(cfg) => cfg,
+        Err(e) => return conflict(e),
     };
     let db = state.db.clone();
     let dir = state.config.data_dir.clone();
@@ -125,7 +192,7 @@ pub async fn run_webdav(
     .await
     {
         Ok(report) => {
-            if report.configs_updated > 0 {
+            if report.configs_applied {
                 reload_memory_configs(&state);
             }
             if let Ok(mut svc) = state.sync.lock() {
@@ -137,257 +204,8 @@ pub async fn run_webdav(
     }
 }
 
-// ===== 零知识 E2EE 自建云账号同步接口 =====
-
-#[derive(Debug, Deserialize)]
-pub struct CloudInfoQuery {
-    #[serde(default)]
-    pub cloud_url: Option<String>,
-}
-
-pub async fn cloud_info(
-    State(state): State<Arc<AppState>>,
-    axum::extract::Query(q): axum::extract::Query<CloudInfoQuery>,
-) -> Response {
-    let url = q
-        .cloud_url
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| {
-            state
-                .sync
-                .lock()
-                .map(|s| s.config().cloud_url.clone())
-                .unwrap_or_default()
-        });
-    match sync_service::cloud::fetch_cloud_info(&url).await {
-        Ok(info) => Json(json!({ "ok": true, "info": info })).into_response(),
-        Err(e) => err_with_code(ErrorCode::Upstream, e, StatusCode::BAD_GATEWAY),
-    }
-}
-
-#[derive(Debug, Deserialize)]
-pub struct CloudRegisterBody {
-    pub cloud_url: String,
-    pub username: String,
-    pub password: String,
-    #[serde(default)]
-    pub invite_code: Option<String>,
-}
-
-pub async fn cloud_register(
-    State(state): State<Arc<AppState>>,
-    JsonBody(body): JsonBody<CloudRegisterBody>,
-) -> Response {
-    match sync_service::cloud::register_cloud(
-        &body.cloud_url,
-        &body.username,
-        &body.password,
-        body.invite_code.as_deref(),
-    )
-    .await
-    {
-        Ok(outcome) => {
-            let cfg_res = {
-                let mut svc = state.sync.lock().unwrap_or_else(|e| e.into_inner());
-                svc.save_cloud_session(
-                    outcome.cloud_url.clone(),
-                    outcome.user_id.clone(),
-                    outcome.username.clone(),
-                    &outcome.access_token,
-                    &outcome.vault_key,
-                    outcome.rev,
-                )
-            };
-            match cfg_res {
-                Ok(config) => Json(json!({
-                    "ok": true,
-                    "config": config,
-                    "recovery_key": outcome.recovery_key,
-                    "quota": {
-                        "quota_bytes": outcome.quota_bytes,
-                        "used_bytes": outcome.used_bytes,
-                        "snapshot_bytes": outcome.snapshot_bytes,
-                        "media_bytes": outcome.media_bytes,
-                        "rev": outcome.rev,
-                    }
-                }))
-                .into_response(),
-                Err(e) => err_with_code(ErrorCode::Internal, e, StatusCode::INTERNAL_SERVER_ERROR),
-            }
-        }
-        Err(e) => validation(e),
-    }
-}
-
-#[derive(Debug, Deserialize)]
-pub struct CloudLoginBody {
-    pub cloud_url: String,
-    pub username: String,
-    pub password: String,
-}
-
-pub async fn cloud_login(
-    State(state): State<Arc<AppState>>,
-    JsonBody(body): JsonBody<CloudLoginBody>,
-) -> Response {
-    match sync_service::cloud::login_cloud(&body.cloud_url, &body.username, &body.password).await {
-        Ok(outcome) => {
-            let cfg_res = {
-                let mut svc = state.sync.lock().unwrap_or_else(|e| e.into_inner());
-                svc.save_cloud_session(
-                    outcome.cloud_url.clone(),
-                    outcome.user_id.clone(),
-                    outcome.username.clone(),
-                    &outcome.access_token,
-                    &outcome.vault_key,
-                    outcome.rev,
-                )
-            };
-            match cfg_res {
-                Ok(config) => Json(json!({
-                    "ok": true,
-                    "config": config,
-                    "quota": {
-                        "quota_bytes": outcome.quota_bytes,
-                        "used_bytes": outcome.used_bytes,
-                        "snapshot_bytes": outcome.snapshot_bytes,
-                        "media_bytes": outcome.media_bytes,
-                        "rev": outcome.rev,
-                    }
-                }))
-                .into_response(),
-                Err(e) => err_with_code(ErrorCode::Internal, e, StatusCode::INTERNAL_SERVER_ERROR),
-            }
-        }
-        Err(e) => validation(e),
-    }
-}
-
-#[derive(Debug, Deserialize)]
-pub struct CloudRecoverBody {
-    pub cloud_url: String,
-    pub username: String,
-    pub recovery_key: String,
-    pub new_password: String,
-}
-
-pub async fn cloud_recover(
-    State(state): State<Arc<AppState>>,
-    JsonBody(body): JsonBody<CloudRecoverBody>,
-) -> Response {
-    match sync_service::cloud::recover_cloud(
-        &body.cloud_url,
-        &body.username,
-        &body.recovery_key,
-        &body.new_password,
-    )
-    .await
-    {
-        Ok(outcome) => {
-            let cfg_res = {
-                let mut svc = state.sync.lock().unwrap_or_else(|e| e.into_inner());
-                svc.save_cloud_session(
-                    outcome.cloud_url.clone(),
-                    outcome.user_id.clone(),
-                    outcome.username.clone(),
-                    &outcome.access_token,
-                    &outcome.vault_key,
-                    outcome.rev,
-                )
-            };
-            match cfg_res {
-                Ok(config) => Json(json!({
-                    "ok": true,
-                    "config": config,
-                    "quota": {
-                        "quota_bytes": outcome.quota_bytes,
-                        "used_bytes": outcome.used_bytes,
-                        "snapshot_bytes": outcome.snapshot_bytes,
-                        "media_bytes": outcome.media_bytes,
-                        "rev": outcome.rev,
-                    }
-                }))
-                .into_response(),
-                Err(e) => err_with_code(ErrorCode::Internal, e, StatusCode::INTERNAL_SERVER_ERROR),
-            }
-        }
-        Err(e) => validation(e),
-    }
-}
-
-pub async fn cloud_logout(State(state): State<Arc<AppState>>) -> Response {
-    let res = {
-        let mut svc = state.sync.lock().unwrap_or_else(|e| e.into_inner());
-        svc.clear_cloud_session()
-    };
-    match res {
-        Ok(config) => Json(json!({ "ok": true, "config": config })).into_response(),
-        Err(e) => err_with_code(ErrorCode::Internal, e, StatusCode::INTERNAL_SERVER_ERROR),
-    }
-}
-
-pub async fn cloud_meta(State(state): State<Arc<AppState>>) -> Response {
-    let cfg = state
-        .sync
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .config()
-        .clone();
-    match sync_service::cloud::get_cloud_meta(&cfg).await {
-        Ok(meta) => Json(json!({ "ok": true, "meta": meta })).into_response(),
-        Err(e) => err_with_code(ErrorCode::Upstream, e, StatusCode::BAD_GATEWAY),
-    }
-}
-
-pub async fn cloud_clear_media(State(state): State<Arc<AppState>>) -> Response {
-    let cfg = state
-        .sync
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .config()
-        .clone();
-    match sync_service::cloud::clear_cloud_media(&cfg).await {
-        Ok(res) => Json(json!({ "ok": true, "result": res })).into_response(),
-        Err(e) => err_with_code(ErrorCode::Upstream, e, StatusCode::BAD_GATEWAY),
-    }
-}
-
-pub async fn cloud_run(
-    State(state): State<Arc<AppState>>,
-    JsonBody(body): JsonBody<RunSyncBody>,
-) -> Response {
-    let cfg = state
-        .sync
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .config()
-        .clone();
-    let db = state.db.clone();
-    let dir = state.config.data_dir.clone();
-    let images_dir = state.config.images_dir.clone();
-    match sync_service::cloud::run_cloud_sync(
-        &db,
-        &dir,
-        &images_dir,
-        &cfg,
-        &body.direction,
-        &body.mode,
-    )
-    .await
-    {
-        Ok((report, new_rev, meta)) => {
-            if report.configs_updated > 0 || body.mode == "mirror" {
-                reload_memory_configs(&state);
-            }
-            if let Ok(mut svc) = state.sync.lock() {
-                svc.update_cloud_rev(new_rev);
-                svc.record_sync_result(report.summary.clone());
-            }
-            Json(json!({ "ok": true, "report": report, "meta": meta })).into_response()
-        }
-        Err(e) => err_with_code(ErrorCode::Upstream, e, StatusCode::BAD_GATEWAY),
-    }
-}
+mod cloud;
+pub use cloud::*;
 
 // ===== 局域网直连同步（临时 10 分钟配对服务器 + 对端增量同步客户端） =====
 
@@ -412,35 +230,84 @@ fn verify_pair(headers: &HeaderMap, expected: &str) -> bool {
         })
 }
 
-async fn lan_manifest(State(st): State<LanPeerState>, headers: HeaderMap) -> Response {
-    if !verify_pair(&headers, &st.pair_code) {
+fn lan_config(app: &AppState) -> (String, SyncScope, String) {
+    let sync = app.sync.lock().unwrap_or_else(|e| e.into_inner());
+    let cfg = sync.config();
+    (
+        cfg.device_name.clone(),
+        cfg.scope.with_media(cfg.sync_media),
+        cfg.revision.clone(),
+    )
+}
+
+fn is_lan_mirror(headers: &HeaderMap) -> bool {
+    headers
+        .get(SYNC_MODE_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("mirror"))
+}
+
+fn lan_revision_matches(headers: &HeaderMap, revision: &str) -> bool {
+    !is_lan_mirror(headers)
+        || headers
+            .get(SYNC_REVISION_HEADER)
+            .and_then(|v| v.to_str().ok())
+            == Some(revision)
+}
+
+// 临时主机不经过主 API 路由。配对验证后、读取请求体前登记活动，覆盖整次接收、
+// 媒体安装、数据库提交和内存配置重载。不要让空闲的十分钟监听本身占用租约。
+fn lan_router(peer: LanPeerState) -> Router {
+    Router::new()
+        .route("/sync/manifest", get(lan_manifest))
+        .route("/sync/bundle", get(lan_get_bundle).post(lan_post_bundle))
+        .route("/sync/media/{folder}/{file}", get(lan_get_media))
+        .layer(DefaultBodyLimit::max(MAX_SYNC_BODY_BYTES))
+        .layer(axum::middleware::from_fn_with_state(
+            peer.clone(),
+            guard_lan,
+        ))
+        .with_state(peer)
+}
+
+async fn guard_lan(
+    State(peer): State<LanPeerState>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    if !verify_pair(request.headers(), &peer.pair_code) {
         return (StatusCode::UNAUTHORIZED, "配对码错误").into_response();
     }
-    let device_name = st
-        .app
-        .sync
-        .lock()
-        .map(|s| s.config().device_name.clone())
-        .unwrap_or_else(|_| "Kedai".into());
-    let manifest = scan_media_manifest(
+    let lease = match peer.app.db.data_activity.enter() {
+        Ok(lease) => lease,
+        Err(_) => return conflict("主机资料库正在维护，请等待操作完成或重启后再同步。"),
+    };
+    crate::models::data_activity::scope(lease, next.run(request)).await
+}
+
+async fn lan_manifest(State(st): State<LanPeerState>) -> Response {
+    let (device_name, scope, revision) = lan_config(&st.app);
+    let mut manifest = match scan_media_manifest_scoped(
         &st.app.config.data_dir,
         &st.app.config.images_dir,
         &device_name,
-    );
-    Json(manifest).into_response()
+        scope.avatars,
+        scope.gallery_images,
+    ) {
+        Ok(m) => m,
+        Err(e) => return validation(e),
+    };
+    manifest.schema_version = 2;
+    manifest.included_scope = Some(scope);
+    ([(SYNC_REVISION_HEADER, revision)], Json(manifest)).into_response()
 }
 
 async fn lan_get_bundle(State(st): State<LanPeerState>, headers: HeaderMap) -> Response {
-    if !verify_pair(&headers, &st.pair_code) {
-        return (StatusCode::UNAUTHORIZED, "配对码错误").into_response();
+    let (device_name, scope, revision) = lan_config(&st.app);
+    if !lan_revision_matches(&headers, &revision) {
+        return conflict(SYNC_CONFIG_CHANGED);
     }
-    let device_name = st
-        .app
-        .sync
-        .lock()
-        .map(|s| s.config().device_name.clone())
-        .unwrap_or_else(|_| "Kedai".into());
-    match export_sync_bundle(&st.app.db, &st.app.config.data_dir, &device_name)
+    match export_sync_bundle_scoped(&st.app.db, &st.app.config.data_dir, &device_name, &scope)
         .and_then(|b| encode_bundle_gz(&b))
     {
         Ok(gz) => ([(axum::http::header::CONTENT_TYPE, "application/gzip")], gz).into_response(),
@@ -453,25 +320,45 @@ async fn lan_post_bundle(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    if !verify_pair(&headers, &st.pair_code) {
-        return (StatusCode::UNAUTHORIZED, "配对码错误").into_response();
+    let (_, scope, revision) = lan_config(&st.app);
+    if !lan_revision_matches(&headers, &revision) {
+        return conflict(SYNC_CONFIG_CHANGED);
     }
     let bundle = match decode_bundle_bytes(&body) {
         Ok(b) => b,
         Err(e) => return (StatusCode::BAD_REQUEST, e).into_response(),
     };
-    let is_mirror = headers
-        .get(SYNC_MODE_HEADER)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.trim().eq_ignore_ascii_case("mirror"));
-    let apply_res = if is_mirror {
-        sync_service::apply_sync_bundle_mirror(&st.app.db, &st.app.config.data_dir, &bundle)
-    } else {
-        sync_service::apply_sync_bundle(&st.app.db, &st.app.config.data_dir, &bundle)
+    let is_mirror = is_lan_mirror(&headers);
+    let _receive = {
+        let mut svc = st.app.sync.lock().unwrap_or_else(|e| e.into_inner());
+        let lan = svc.lan_status();
+        if !lan.active || lan.pair_code != st.pair_code {
+            return conflict("局域网主机已关闭或重新开启，请重新配对。");
+        }
+        if svc.config().revision != revision {
+            return conflict(SYNC_CONFIG_CHANGED);
+        }
+        svc.begin_lan_receive()
     };
+    let apply_res = bundle.receive_lan(
+        &st.app.db,
+        &st.app.config.data_dir,
+        &st.app.config.images_dir,
+        &scope,
+        is_mirror,
+    );
     match apply_res {
-        Ok(report) => {
-            if report.configs_updated > 0 || is_mirror {
+        Ok(mut report) => {
+            if !report.script_authorization_reset_ids.is_empty() {
+                st.app
+                    .sync
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .note_lan_receive();
+                // 主机端的授权变更与对端无关，既不发送角色 ID，也不触发其本地撤销。
+                report.script_authorization_reset_ids.clear();
+            }
+            if report.configs_applied {
                 reload_memory_configs(&st.app);
             }
             if let Ok(mut svc) = st.app.sync.lock() {
@@ -500,13 +387,13 @@ async fn lan_post_bundle(
 
 async fn lan_get_media(
     State(st): State<LanPeerState>,
-    headers: HeaderMap,
     AxumPath((folder, file)): AxumPath<(String, String)>,
 ) -> Response {
-    if !verify_pair(&headers, &st.pair_code) {
-        return (StatusCode::UNAUTHORIZED, "配对码错误").into_response();
-    }
     let rel = format!("{folder}/{file}");
+    let (_, scope, _) = lan_config(&st.app);
+    if !scope.includes_media(&rel) {
+        return (StatusCode::FORBIDDEN, "此类媒体未启用同步").into_response();
+    }
     let Ok(path) =
         resolve_existing_media_path(&st.app.config.data_dir, &st.app.config.images_dir, &rel)
     else {
@@ -514,49 +401,6 @@ async fn lan_get_media(
     };
     match tokio::fs::read(&path).await {
         Ok(bytes) => bytes.into_response(),
-        Err(_) => (StatusCode::NOT_FOUND, "不存在").into_response(),
-    }
-}
-
-async fn lan_put_media(
-    State(st): State<LanPeerState>,
-    headers: HeaderMap,
-    AxumPath((folder, file)): AxumPath<(String, String)>,
-    body: Bytes,
-) -> Response {
-    if !verify_pair(&headers, &st.pair_code) {
-        return (StatusCode::UNAUTHORIZED, "配对码错误").into_response();
-    }
-    let rel = format!("{folder}/{file}");
-    let Ok(path) = resolve_media_path(&st.app.config.data_dir, &st.app.config.images_dir, &rel)
-    else {
-        return (StatusCode::BAD_REQUEST, "非法路径").into_response();
-    };
-    if let Some(parent) = path.parent() {
-        let _ = tokio::fs::create_dir_all(parent).await;
-    }
-    match tokio::fs::write(&path, &body).await {
-        Ok(()) => (StatusCode::OK, "ok").into_response(),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
-    }
-}
-
-async fn lan_delete_media(
-    State(st): State<LanPeerState>,
-    headers: HeaderMap,
-    AxumPath((folder, file)): AxumPath<(String, String)>,
-) -> Response {
-    if !verify_pair(&headers, &st.pair_code) {
-        return (StatusCode::UNAUTHORIZED, "配对码错误").into_response();
-    }
-    let rel = format!("{folder}/{file}");
-    let Ok(path) =
-        resolve_existing_media_path(&st.app.config.data_dir, &st.app.config.images_dir, &rel)
-    else {
-        return (StatusCode::NOT_FOUND, "不存在").into_response();
-    };
-    match tokio::fs::remove_file(&path).await {
-        Ok(()) => (StatusCode::OK, "deleted").into_response(),
         Err(_) => (StatusCode::NOT_FOUND, "不存在").into_response(),
     }
 }
@@ -603,17 +447,7 @@ pub async fn start_lan_host(State(state): State<Arc<AppState>>) -> Response {
         app: state.clone(),
         pair_code: pair_code.clone(),
     };
-    let router = Router::new()
-        .route("/sync/manifest", get(lan_manifest))
-        .route("/sync/bundle", get(lan_get_bundle).post(lan_post_bundle))
-        .route(
-            "/sync/media/{folder}/{file}",
-            get(lan_get_media)
-                .put(lan_put_media)
-                .delete(lan_delete_media),
-        )
-        .layer(DefaultBodyLimit::max(MAX_SYNC_BODY_BYTES))
-        .with_state(peer_state);
+    let router = lan_router(peer_state);
 
     tokio::spawn(async move {
         let server = axum::serve(listener, router).with_graceful_shutdown(async move {
@@ -669,6 +503,8 @@ pub struct LanSyncRequest {
     pub direction: String,
     #[serde(default = "default_merge")]
     pub mode: String,
+    #[serde(default)]
+    confirmation: Option<SyncConfirmation>,
     #[serde(default = "default_true_flag")]
     pub sync_media: bool,
 }
@@ -703,6 +539,16 @@ pub async fn run_lan_sync(
         return validation("镜像模式仅支持单向「镜像推送」或「镜像拉取」，请明确选择方向");
     }
 
+    let cfg = match confirmed_config(&state, sync_mode, body.confirmation.as_ref()) {
+        Ok(cfg) => cfg,
+        Err(e) => return conflict(e),
+    };
+    let device_name = cfg.device_name;
+    let mut scope = cfg.scope.with_media(cfg.sync_media);
+    if sync_mode != "mirror" {
+        scope = scope.with_media(body.sync_media);
+    }
+
     let client = match reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(120))
@@ -719,6 +565,7 @@ pub async fn run_lan_sync(
     };
 
     // 1. 拉取主机媒体清单（同时校验配对码）
+    let mut remote_revision = String::new();
     let remote_manifest: SyncManifest = match client
         .get(format!("{base}/sync/manifest"))
         .header(PAIR_HEADER, &code)
@@ -732,16 +579,32 @@ pub async fn run_lan_sync(
                 StatusCode::UNAUTHORIZED,
             );
         }
-        Ok(r) if r.status().is_success() => match r.json::<SyncManifest>().await {
-            Ok(m) => m,
-            Err(e) => {
-                return err_with_code(
-                    ErrorCode::Upstream,
-                    format!("解析主机清单失败: {e}"),
-                    StatusCode::BAD_GATEWAY,
-                )
+        Ok(r) if r.status() == StatusCode::CONFLICT => {
+            return conflict("对方资料库正在维护，请完成后重试。")
+        }
+        Ok(r) if r.status().is_success() => {
+            if sync_mode == "mirror" {
+                let Some(rev) = r
+                    .headers()
+                    .get(SYNC_REVISION_HEADER)
+                    .and_then(|v| v.to_str().ok())
+                    .filter(|v| !v.is_empty())
+                else {
+                    return conflict("对方主机无法核对镜像范围，请升级主机后重新确认。");
+                };
+                remote_revision = rev.to_owned();
             }
-        },
+            match r.json::<SyncManifest>().await {
+                Ok(m) => m,
+                Err(e) => {
+                    return err_with_code(
+                        ErrorCode::Upstream,
+                        format!("解析主机清单失败: {e}"),
+                        StatusCode::BAD_GATEWAY,
+                    )
+                }
+            }
+        }
         Ok(r) => {
             return err_with_code(
                 ErrorCode::Upstream,
@@ -758,11 +621,16 @@ pub async fn run_lan_sync(
         }
     };
 
-    let device_name = state
-        .sync
-        .lock()
-        .map(|s| s.config().device_name.clone())
-        .unwrap_or_else(|_| "Kedai".into());
+    if dir_mode != "pull"
+        && (remote_manifest.schema_version < 2 || remote_manifest.included_scope.is_none())
+    {
+        return validation("主机未支持整批接收，请升级主机后再推送。旧版主机仍可普通拉取。");
+    }
+    if let Some(host) = &remote_manifest.included_scope {
+        scope = scope.intersection(host);
+    } else if sync_mode == "mirror" {
+        return validation("主机版本未声明同步范围，请升级后再镜像");
+    }
     let data_dir = state.config.data_dir.clone();
     let images_dir = state.config.images_dir.clone();
     let mut report = SyncReport {
@@ -776,9 +644,14 @@ pub async fn run_lan_sync(
         match client
             .get(format!("{base}/sync/bundle"))
             .header(PAIR_HEADER, &code)
+            .header(SYNC_MODE_HEADER, sync_mode)
+            .header(SYNC_REVISION_HEADER, &remote_revision)
             .send()
             .await
         {
+            Ok(r) if r.status() == StatusCode::CONFLICT => {
+                return conflict("对方正在维护或已修改同步范围，请核对后重新确认。")
+            }
             Ok(r) if r.status().is_success() => {
                 let bytes = match r.bytes().await {
                     Ok(b) => b,
@@ -790,25 +663,97 @@ pub async fn run_lan_sync(
                         )
                     }
                 };
-                match decode_bundle_bytes(&bytes).and_then(|b| {
-                    if sync_mode == "mirror" {
-                        sync_service::apply_sync_bundle_mirror(&state.db, &data_dir, &b)
-                    } else {
-                        sync_service::apply_sync_bundle(&state.db, &data_dir, &b)
+                let b = match decode_bundle_bytes(&bytes) {
+                    Ok(b) => b,
+                    Err(e) => return validation(e),
+                };
+                let included = b
+                    .included_scope
+                    .as_ref()
+                    .map_or_else(|| scope.clone(), |sent| scope.intersection(sent));
+                let mut media = sync_service::media::MediaChanges::default();
+                if included.any_media() {
+                    let local = match scan_media_manifest_scoped(
+                        &data_dir,
+                        &images_dir,
+                        &device_name,
+                        included.avatars,
+                        included.gallery_images,
+                    ) {
+                        Ok(m) => m,
+                        Err(e) => return validation(e),
+                    };
+                    for (rel, entry) in &remote_manifest.media {
+                        if !included.includes_media(rel) || local.media.get(rel) == Some(entry) {
+                            continue;
+                        }
+                        let Ok(dest) = resolve_media_path(&data_dir, &images_dir, rel) else {
+                            return validation("局域网媒体路径无效");
+                        };
+                        let Ok(response) = client
+                            .get(format!("{base}/sync/media/{rel}"))
+                            .header(PAIR_HEADER, &code)
+                            .send()
+                            .await
+                        else {
+                            return validation("局域网附件下载失败");
+                        };
+                        if !response.status().is_success() {
+                            return validation("主机缺少清单中的附件，已停止拉取");
+                        }
+                        let Ok(bytes) = response.bytes().await else {
+                            return validation("局域网附件读取失败");
+                        };
+                        if let Err(e) = media.install(&dest, &bytes, entry.size, &entry.sha256) {
+                            return validation(e);
+                        }
+                        report.media_downloaded += 1;
                     }
-                }) {
+                }
+                if sync_mode == "mirror" && included.any_media() {
+                    let keep: HashSet<_> = remote_manifest.media.keys().cloned().collect();
+                    report.media_deleted += match media.stage_prune(
+                        &data_dir,
+                        &images_dir,
+                        &keep,
+                        included.avatars,
+                        included.gallery_images,
+                    ) {
+                        Ok(n) => n,
+                        Err(e) => return validation(e),
+                    };
+                }
+                let result = {
+                    if sync_mode == "mirror" {
+                        sync_service::apply_sync_bundle_mirror_scoped(
+                            &state.db, &data_dir, &b, &scope,
+                        )
+                    } else {
+                        sync_service::apply_sync_bundle_scoped(&state.db, &data_dir, &b, &scope)
+                    }
+                };
+                match result {
                     Ok(applied) => {
+                        media.commit();
+                        report.script_authorization_reset_ids =
+                            applied.script_authorization_reset_ids;
                         report.characters_merged = applied.characters_merged;
                         report.sessions_merged = applied.sessions_merged;
                         report.messages_merged = applied.messages_merged;
                         report.world_books_merged = applied.world_books_merged;
+                        report.memory_merged = applied.memory_merged;
+                        report.usage_synced = applied.usage_synced;
                         report.configs_updated = applied.configs_updated;
+                        report.configs_applied = applied.configs_applied;
+                        report.skipped_sessions += applied.skipped_sessions;
+                        report.conflicts += applied.conflicts;
+                        report.forks += applied.forks;
                         report.characters_deleted = applied.characters_deleted;
                         report.sessions_deleted = applied.sessions_deleted;
                         report.world_books_deleted = applied.world_books_deleted;
                         report.backup_created = applied.backup_created;
                         report.backup_path = applied.backup_path;
-                        if applied.configs_updated > 0 || sync_mode == "mirror" {
+                        if applied.configs_applied {
                             reload_memory_configs(&state);
                         }
                     }
@@ -832,82 +777,60 @@ pub async fn run_lan_sync(
                 return err_with_code(ErrorCode::Upstream, e.to_string(), StatusCode::BAD_GATEWAY)
             }
         }
-
-        if body.sync_media {
-            let local_manifest = scan_media_manifest(&data_dir, &images_dir, &device_name);
-            for (rel, r_entry) in &remote_manifest.media {
-                let need = local_manifest
-                    .media
-                    .get(rel)
-                    .is_none_or(|l| l.sha256 != r_entry.sha256);
-                if !need {
-                    continue;
-                }
-                let Ok(dest) = resolve_media_path(&data_dir, &images_dir, rel) else {
-                    continue;
-                };
-                if let Ok(resp) = client
-                    .get(format!("{base}/sync/media/{rel}"))
-                    .header(PAIR_HEADER, &code)
-                    .send()
-                    .await
-                {
-                    if resp.status().is_success() {
-                        if let Ok(bytes) = resp.bytes().await {
-                            if let Some(parent) = dest.parent() {
-                                let _ = tokio::fs::create_dir_all(parent).await;
-                            }
-                            if tokio::fs::write(&dest, &bytes).await.is_ok() {
-                                report.media_downloaded += 1;
-                            }
-                        }
-                    }
-                }
-            }
-            if sync_mode == "mirror" {
-                let keep_rels: HashSet<String> = remote_manifest.media.keys().cloned().collect();
-                report.media_deleted += prune_orphan_media(&data_dir, &images_dir, &keep_rels);
-            }
-        }
     }
 
     // 3. Push（merge 或 mirror push）
     if dir_mode == "push" || dir_mode == "both" {
-        let gz = match export_sync_bundle(&state.db, &data_dir, &device_name)
-            .and_then(|b| encode_bundle_gz(&b))
-        {
-            Ok(g) => g,
-            Err(e) => {
-                return err_with_code(ErrorCode::Internal, e, StatusCode::INTERNAL_SERVER_ERROR)
-            }
+        let mut b = match export_sync_bundle_scoped(&state.db, &data_dir, &device_name, &scope) {
+            Ok(b) => b,
+            Err(e) => return validation(e),
+        };
+        report.media_uploaded = match b.attach_lan_media(&data_dir, &images_dir, &remote_manifest) {
+            Ok(n) => n,
+            Err(e) => return validation(e),
+        };
+        let gz = match encode_bundle_gz(&b) {
+            Ok(g) if g.len() <= MAX_SYNC_BODY_BYTES => g,
+            Ok(_) => return validation("局域网同步包超过 64 MiB，请缩小范围或使用整库备份"),
+            Err(e) => return validation(e),
         };
         let mut req = client
             .post(format!("{base}/sync/bundle"))
             .header(PAIR_HEADER, &code)
             .header("Content-Type", "application/gzip");
         if sync_mode == "mirror" {
-            req = req.header(SYNC_MODE_HEADER, "mirror");
+            req = req
+                .header(SYNC_MODE_HEADER, "mirror")
+                .header(SYNC_REVISION_HEADER, &remote_revision);
         }
         match req.body(gz).send().await {
+            Ok(r) if r.status() == StatusCode::CONFLICT => {
+                return conflict("对方正在维护或已修改同步范围，请核对后重新确认。")
+            }
             Ok(r) if r.status().is_success() => {
-                if sync_mode == "mirror" {
-                    if let Ok(val) = r.json::<serde_json::Value>().await {
-                        if let Some(rep) = val.get("report") {
-                            if let Ok(peer_rep) = serde_json::from_value::<SyncReport>(rep.clone())
-                            {
-                                report.characters_merged = peer_rep.characters_merged;
-                                report.sessions_merged = peer_rep.sessions_merged;
-                                report.messages_merged = peer_rep.messages_merged;
-                                report.world_books_merged = peer_rep.world_books_merged;
-                                report.configs_updated = peer_rep.configs_updated;
-                                report.characters_deleted = peer_rep.characters_deleted;
-                                report.sessions_deleted = peer_rep.sessions_deleted;
-                                report.world_books_deleted = peer_rep.world_books_deleted;
-                                report.backup_created = peer_rep.backup_created;
-                                report.backup_path = peer_rep.backup_path;
-                            }
-                        }
-                    }
+                let Ok(val) = r.json::<serde_json::Value>().await else {
+                    return validation("主机未返回处理结果，请核对主机");
+                };
+                let Ok(peer) = serde_json::from_value::<SyncReport>(val["report"].clone()) else {
+                    return validation("主机未确认接收，请核对主机");
+                };
+                report.characters_merged += peer.characters_merged;
+                report.sessions_merged += peer.sessions_merged;
+                report.messages_merged += peer.messages_merged;
+                report.world_books_merged += peer.world_books_merged;
+                report.memory_merged += peer.memory_merged;
+                report.usage_synced |= peer.usage_synced;
+                report.configs_updated += peer.configs_updated;
+                report.skipped_sessions += peer.skipped_sessions;
+                report.conflicts += peer.conflicts;
+                report.forks += peer.forks;
+                report.media_deleted += peer.media_deleted;
+                if dir_mode == "push" {
+                    report.characters_deleted = peer.characters_deleted;
+                    report.sessions_deleted = peer.sessions_deleted;
+                    report.world_books_deleted = peer.world_books_deleted;
+                    report.backup_created = peer.backup_created;
+                    report.backup_path = peer.backup_path;
                 }
             }
             Ok(r) => {
@@ -919,51 +842,6 @@ pub async fn run_lan_sync(
             }
             Err(e) => {
                 return err_with_code(ErrorCode::Upstream, e.to_string(), StatusCode::BAD_GATEWAY)
-            }
-        }
-
-        if body.sync_media {
-            let local_manifest = scan_media_manifest(&data_dir, &images_dir, &device_name);
-            for (rel, l_entry) in &local_manifest.media {
-                let need = remote_manifest
-                    .media
-                    .get(rel)
-                    .is_none_or(|r| r.sha256 != l_entry.sha256);
-                if !need {
-                    continue;
-                }
-                let Ok(src) = resolve_existing_media_path(&data_dir, &images_dir, rel) else {
-                    continue;
-                };
-                if let Ok(bytes) = tokio::fs::read(&src).await {
-                    if let Ok(resp) = client
-                        .put(format!("{base}/sync/media/{rel}"))
-                        .header(PAIR_HEADER, &code)
-                        .body(bytes)
-                        .send()
-                        .await
-                    {
-                        if resp.status().is_success() {
-                            report.media_uploaded += 1;
-                        }
-                    }
-                }
-            }
-            if sync_mode == "mirror" {
-                for rel in remote_manifest.media.keys() {
-                    if !local_manifest.media.contains_key(rel) {
-                        if let Ok(resp) = client
-                            .delete(format!("{base}/sync/media/{rel}"))
-                            .header(PAIR_HEADER, &code)
-                            .send()
-                            .await
-                        {
-                            if resp.status().is_success() {
-                                report.media_deleted += 1;
-                            }
-                        }
-                    }
-                }
             }
         }
     }
@@ -987,3 +865,6 @@ pub async fn run_lan_sync(
     }
     Json(json!({ "ok": true, "report": report })).into_response()
 }
+
+#[cfg(test)]
+mod transfer_tests;

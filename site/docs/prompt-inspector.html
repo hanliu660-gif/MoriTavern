@@ -1,155 +1,143 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-palette="mori">
+<html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="color-scheme" content="light dark" />
   <script>
-    (function () {
-      try {
-        var r = document.documentElement;
-        var p = localStorage.getItem('mori_site_palette');
-        if (p && ['mori','synth','clay','aqua','glass'].indexOf(p) !== -1) r.setAttribute('data-palette', p);
-        var s = localStorage.getItem('mori_site_color_scheme');
-        if (s !== 'dark' && s !== 'light') {
-          var leg = localStorage.getItem('mori_site_dark');
-          if (leg === '1') s = 'dark';
-          else if (leg === '0') s = 'light';
-        }
-        var m = document.querySelector('meta[name="color-scheme"]');
-        if (m) m.content = s || 'light dark';
-        var dark = s === 'dark' || (!s && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
-        if (dark) r.setAttribute('data-theme', 'dark');
-        else r.removeAttribute('data-theme');
-      } catch (_) {}
-    })();
+    try {
+      const scheme = localStorage.getItem('mori_site_color_scheme');
+      if (scheme === 'dark' || (scheme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches)) document.documentElement.dataset.theme = 'dark';
+    } catch {}
   </script>
-  <title>请求透视镜与四协议直连 — MoriTavern 官方文档</title>
-  <meta name="description" content="用顶栏请求透视镜排查预设拼接与世界书命中，以及 OpenAI / Responses / Claude / Gemini 四协议原生接入说明。" />
-  <link rel="icon" href="../favicon.ico" />
+  <title>模型与请求预览 · 森屿酒馆使用指南</title>
+  <meta name="description" content="选对连接，确认角色绑定的预设，查看世界书命中和请求组成。" />
+  <link rel="icon" href="../assets/sail.svg" />
   <link rel="stylesheet" href="../assets/site-common.css" />
   <link rel="stylesheet" href="../assets/docs-page.css" data-page-css="docs" />
 </head>
 <body data-mori-page="docs">
   <header class="site-header">
     <div class="site-header-inner">
-      <a class="site-brand" href="../index.html">
-        <img src="../logo.png" alt="MoriTavern 图标" width="32" height="32" />
-        <span class="site-brand-name">
-          <span>MoriTavern<span class="site-brand-extra"> · 森屿酒馆</span></span>
-          <span id="nav-ver" class="ver-pill">v0.5.3</span>
-        </span>
-      </a>
-
-      <nav class="site-nav" aria-label="主导航">
-        <button type="button" class="site-menu-btn" popovertarget="site-menu" popovertargetaction="toggle" aria-controls="site-menu">
-          <span aria-hidden="true">☰</span>
-          <span>菜单</span>
-        </button>
-        <ul id="site-menu" class="site-menu" popover="auto">
-          <li><a href="../index.html">首页</a></li>
-          <li><a href="../downloads.html">下载</a></li>
-          <li><a href="./index.html" aria-current="page">文档</a></li>
-          <li><a href="./agent-workspace.html">Agent</a></li>
-          <li><a href="./sync-server.html">多端同步</a></li>
-          <li><a href="./widget-plugin-sdk.html">API</a></li>
-          <li><a href="./changelog.html">更新日志</a></li>
-          <li class="menu-mobile-only"><a href="https://github.com/hanliu660-gif/MoriTavern" target="_blank" rel="noopener">GitHub ↗</a></li>
-        </ul>
+      <a class="site-brand" href="../index.html"><svg viewBox="0 0 44 44" width="39" height="39" fill="none" aria-hidden="true">
+  <path d="M22 4C12 13 8 19 5 27l13-3L22 4Zm2 5-2 15 13 4L24 9Z" fill="currentColor"/>
+  <path d="M3 31c14-9 24 7 38-2C32 46 16 28 3 35zM32 2l1.4 4.6L38 8l-4.6 1.4L32 14l-1.4-4.6L26 8l4.6-1.4L32 2Z" fill="var(--gilt)"/>
+</svg><span>森屿酒馆</span></a>
+      <nav class="site-links" id="site-menu" aria-label="主导航">
+        <a href="../index.html">首页</a>
+        <a href="../downloads.html">下载中心</a>
+        <a href="../docs/index.html" aria-current="page">使用指南</a>
+        <a href="../docs/changelog.html">更新日志</a>
+        <a class="nav-small" href="../platforms.html">所有平台</a>
       </nav>
-
       <div class="site-tools">
-        <div class="palette-dots" role="group" aria-label="切换站点皮肤">
-          <button type="button" class="palette-dot active" data-set-palette="mori" title="森屿木屋" aria-label="森屿木屋皮肤" style="background:#c69638"></button>
-          <button type="button" class="palette-dot" data-set-palette="synth" title="实体合成器" aria-label="实体合成器皮肤" style="background:#ef5a08"></button>
-          <button type="button" class="palette-dot" data-set-palette="clay" title="重浮雕陶瓷" aria-label="重浮雕陶瓷皮肤" style="background:#24614b"></button>
-          <button type="button" class="palette-dot" data-set-palette="aqua" title="晨露晶透" aria-label="晨露晶透皮肤" style="background:#33b07f"></button>
-          <button type="button" class="palette-dot" data-set-palette="glass" title="深海液态玻璃" aria-label="深海液态玻璃皮肤" style="background:#38bdf8"></button>
-        </div>
-        <button type="button" class="t-pill" data-theme-toggle aria-pressed="false">🌙 黑夜</button>
-        <a class="t-pill nav-gh-desktop" href="https://github.com/hanliu660-gif/MoriTavern" target="_blank" rel="noopener">GitHub ↗</a>
+        <button class="scheme" type="button" data-theme-toggle aria-label="切换明暗主题"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.7 13.4A9 9 0 0 1 10.6 3.3a9 9 0 1 0 10.1 10.1Z"/><path d="M17.5 3v5M15 5.5h5"/></svg><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg></button>
+        <a class="git-link" href="https://github.com/hanliu660-gif/MoriTavern" aria-label="GitHub 项目" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .9a11.3 11.3 0 0 0-3.6 22c.6.1.8-.2.8-.5v-2.2c-3.2.7-3.9-1.3-3.9-1.3-.5-1.3-1.2-1.6-1.2-1.6-1-.7.1-.7.1-.7 1.1 0 1.7 1.2 1.7 1.2 1 1.8 2.8 1.3 3.4 1 .1-.7.4-1.2.7-1.5-2.5-.3-5.2-1.3-5.2-5.6 0-1.2.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2a11 11 0 0 1 5.8 0c2.2-1.5 3.2-1.2 3.2-1.2.6 1.6.2 2.8.1 3.1.7.8 1.2 1.9 1.2 3.1 0 4.3-2.7 5.3-5.2 5.6.4.4.8 1.1.8 2.2v2.9c0 .3.2.6.8.5A11.3 11.3 0 0 0 12 .9Z"/></svg><span>GitHub</span></a>
+        <button type="button" class="menu-toggle" aria-controls="site-menu" aria-expanded="false" aria-label="打开导航"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
       </div>
     </div>
   </header>
-
   <div class="docs-layout">
     <aside class="sidebar" aria-label="文档导航">
       <div class="search-box">
-        <input id="doc-search" class="search-input" type="search" placeholder="搜索文档与 API…" autocomplete="off" aria-label="搜索全部文档" />
+        <input id="doc-search" class="search-input" type="search" placeholder="搜索使用指南…" autocomplete="off" aria-label="搜索全部文档" />
         <span class="search-kbd" aria-hidden="true">/</span>
         <div id="search-results" class="search-results" role="region" aria-label="搜索结果"></div>
       </div>
-      <div class="nav-group"><div class="nav-group-title">指南</div><a class="nav-link" href="./index.html">森屿酒馆官方文档</a><a class="nav-link" href="./quickstart.html">30 秒极速上手</a><a class="nav-link active" href="./prompt-inspector.html" aria-current="page">请求透视镜与四协议直连</a><a class="nav-link" href="./channels.html">正式版与金丝雀渠道</a></div><div class="nav-group"><div class="nav-group-title">Agent 与架构</div><a class="nav-link" href="./agent-workspace.html">任务模式与 Agent 工作台</a><a class="nav-link" href="./sync-server.html">多端同步与自建 MoriSync</a><a class="nav-link" href="./architecture.html">系统架构与安全模型</a></div><div class="nav-group"><div class="nav-group-title">创作者与 API</div><a class="nav-link" href="./card-compat.html">写卡作者兼容规范</a><a class="nav-link" href="./theme-sdk.html">5 分钟制作森屿皮肤包</a><a class="nav-link" href="./widget-plugin-sdk.html">开放 API 与挂件/插件开发</a></div><div class="nav-group"><div class="nav-group-title">版本与更新</div><a class="nav-link" href="./changelog.html">版本更新日志</a></div>
+      <details id="guide-directory" open><summary>文档目录</summary><div class="nav-group"><div class="nav-group-title">开始使用</div><a class="nav-link" href="./index.html">森屿酒馆使用指南</a><a class="nav-link" href="./quickstart.html">从导卡到第一条回复</a><a class="nav-link" href="./reader.html">角色库、会话与剧情分支</a><a class="nav-link" href="./appearance.html">阅读主题与排版</a></div><div class="nav-group"><div class="nav-group-title">模型与创作</div><a class="nav-link active" href="./prompt-inspector.html" aria-current="page">模型与请求预览</a><a class="nav-link" href="./card-compat.html">互动卡、脚本与变量</a><a class="nav-link" href="./extensions.html">扩展管理与插件工作台</a></div><div class="nav-group"><div class="nav-group-title">资料与设备</div><a class="nav-link" href="./sync-server.html">备份与多端同步</a><a class="nav-link" href="./architecture.html">本机资料与服务连接</a></div><div class="nav-group"><div class="nav-group-title">版本与更新</div><a class="nav-link" href="./channels.html">下载与更新</a><a class="nav-link" href="./changelog.html">版本更新日志</a></div></details>
     </aside>
 
     <main class="article">
       <div class="article-toolbar">
-        <span class="article-sec-pill">指南</span>
+        <span class="article-sec-pill">模型与创作</span>
         <div class="md-actions">
-          <button type="button" id="copy-page-md" class="md-btn">📋 复制 Markdown</button>
-          <a class="md-btn" href="./raw/prompt-inspector.md" target="_blank" rel="noopener">查看 .md 原文 ↗</a>
+          <button type="button" id="copy-page-md" class="md-btn">复制 Markdown</button>
+          <a class="md-btn" href="./raw/prompt-inspector.md" target="_blank" rel="noopener">查看原文</a>
         </div>
       </div>
 
-      <h1 id="请求透视镜与四协议直连指南">请求透视镜与四协议直连指南</h1>
-<p>调预设、写世界书或排查公益站报错时，最怕「不知道到底发了什么给模型」。森屿酒馆在聊天顶栏内置了 <strong>「透视（Prompt Inspector）」</strong> 一键直达入口。</p>
-<h2 id="一、使用请求透视镜（prompt-inspector）">一、使用请求透视镜（Prompt Inspector）<a class="heading-anchor" href="#一、使用请求透视镜（prompt-inspector）" aria-label="链接到此节">#</a></h2>
-<ol><li>在聊天窗口右上角直接点击 <strong>「透视」</strong>（窄屏与手机端在顶栏 <strong><code>⋯ → 请求透视镜</code></strong> 中）。</li><li>顶部数字条即时显示：<strong>当前模式（ST 预设 / 分层提示词）、总消息块数、估算总 Token、世界书命中数与总字符数</strong>。</li><li>三个分签各有用途：</li></ol>
-<ul><li><strong>消息拼接树</strong>：按真实发送顺序逐块查看每条 <code>system</code> / <code>user</code> / <code>assistant</code> 的来源标签、插入深度（<code>@D</code>）与单块 Token，支持按关键词与角色筛选。</li><li><strong>世界书与诊断</strong>：汇总角色分布、本次命中的世界书条目清单，以及提示词健康告警。</li><li><strong>脱敏 JSON 快照</strong>：一键复制完整请求结构，<strong>内置递归脱敏</strong>（自动将所有 <code>api_key</code>、<code>authorization</code>、<code>sk-...</code>、<code>AIza...</code>、<code>Bearer ...</code> 替换为 <code>[REDACTED]</code>），可放心发到群里或 GitHub Issue 问诊。</li></ul>
-<h2 id="二、四大-llm-原生接口方言">二、四大 LLM 原生接口方言<a class="heading-anchor" href="#二、四大-llm-原生接口方言" aria-label="链接到此节">#</a></h2>
-<p>在 <strong>「设置 → 连接与模型 → 连接配置」</strong> 中可为每条连接单独选择方言，所有方言共享相同的重试退避、假流式 600s 长超时与备用镜像故障转移能力：</p>
-<div class="table-wrap" tabindex="0" role="region" aria-label="文档数据表格"><table><thead><tr><th>接口方言</th><th>端点路径约定</th><th>鉴权方式</th><th>典型场景</th></tr></thead><tbody><tr><td><strong>OpenAI Chat Completions</strong></td><td><code>{base}/chat/completions</code></td><td><code>Authorization: Bearer</code></td><td>绝大多数公益站、DeepSeek、OpenRouter、硅基流动等</td></tr><tr><td><strong>OpenAI Responses</strong></td><td><code>{base}/responses</code></td><td><code>Authorization: Bearer</code></td><td>OpenAI 新版推理模型及支持 Responses 的网关</td></tr><tr><td><strong>Anthropic Messages</strong></td><td><code>{base}/v1/messages</code></td><td><code>x-api-key</code> + <code>anthropic-version</code></td><td>Claude 官方与原生 Anthropic 反代（自动附加前缀缓存断点）</td></tr><tr><td><strong>Google Gemini 原生</strong></td><td><code>{base}/v1beta/models/{model}:streamGenerateContent?alt=sse</code></td><td><code>x-goog-api-key</code></td><td>Google AI Studio / Gemini 原生反代（支持思考分片、多模态 <code>inlineData</code> 与缓存统计）</td></tr></tbody></table></div>
-<h3 id="google-gemini-原生配置示例">Google Gemini 原生配置示例<a class="heading-anchor" href="#google-gemini-原生配置示例" aria-label="链接到此节">#</a></h3>
-<div class="code-wrap"><div class="code-bar"><span>text</span><button type="button" class="copy-code">复制</button></div><pre><code>接口方言：Google Gemini 原生
-Base URL：https://generativelanguage.googleapis.com
-API Key：你的 AIza... 密钥（通过 x-goog-api-key 请求头发送，不拼接在 URL 日志中）
-模型名：gemini-2.5-pro 或 gemini-2.5-flash（可点「刷新模型」自动拉取）</code></pre></div>
+      <h1 id="模型与请求预览">模型与请求预览</h1>
+<blockquote><p>操作路径以当前开发界面为准。预览是本机生成的组成说明，模型服务实际收到的内容还会受到宏展开、上下文裁剪和生成步骤影响。</p></blockquote>
+<h2 id="先确认使用哪条连接">先确认使用哪条连接<a class="heading-anchor" href="#先确认使用哪条连接" aria-label="链接到此节">#</a></h2>
+<p>进入「设置 → 模型与生成 → 模型与回复 → 模型连接」。按接入服务提供的协议选择接口方言，填好地址和模型名。服务使用同一个模型名，也可能提供不同协议。拿不准时，请查看服务方提供的接入说明。</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="文档数据表格"><table><thead><tr><th>服务方注明的协议</th><th>在连接中寻找</th></tr></thead><tbody><tr><td>OpenAI 兼容聊天接口</td><td>Chat Completions</td></tr><tr><td>OpenAI 响应接口</td><td>Responses</td></tr><tr><td>Anthropic 原生消息接口</td><td>Anthropic Messages</td></tr><tr><td>Google Gemini 原生接口</td><td>Gemini 原生</td></tr></tbody></table></div>
+<p>「刷新列表」用于拉取可选模型。没有返回列表时，可以手动输入已知的模型名。用「测试连接」验证这条配置，设为默认后保存。测试、聊天和辅助模型调用可能产生服务费用。</p>
+<p>主模型负责聊天。记忆表、会话压缩、小手机和生图提词等功能可能使用副 API。正文能生成但记忆压缩失败时，分别检查两条连接。</p>
+<h2 id="同一个预设为何只在某张卡上生效">同一个预设为何只在某张卡上生效<a class="heading-anchor" href="#同一个预设为何只在某张卡上生效" aria-label="链接到此节">#</a></h2>
+<ol><li>打开「角色档案 → 用户设定 → 单卡专属提示词预设」。这里的选择只绑定当前角色。需要共用时，选「跟随全局预设」。</li><li>在「酒馆工具箱 → 预设与生成 → 预设」可以导入预设 JSON。导入后再点选才会切换。已有专属绑定时，切换全局预设前先读页面上的解除绑定提示。</li><li>回到原来的角色和会话，核对本次实际选中的预设。保存后重新打开菜单，再检查请求组成。</li></ol>
+<h2 id="如何确认小猫之神的选项已生效">如何确认小猫之神的选项已生效<a class="heading-anchor" href="#如何确认小猫之神的选项已生效" aria-label="链接到此节">#</a></h2>
+<p>以 当前开发版和小猫之神 2.1.9-3 的「防抢话」为例，先记下原状态。在当前预设的脚本面板点选开关，核对确认框里的变化。共用这份预设的其他角色也会受影响。如只想查看影响范围，点取消即可。</p>
+<p>确认后重开面板，再看「请求预览」的消息拼接树里是否出现或移除了相应条目。单选组可能会同时关闭原选项。想恢复时，在同一预设中切回之前的状态。模型的具体回复还会受其他提示内容影响。</p>
+<p>本次支持的是映射到预设条目的 23 个开关。面板里的小纸条、缓存档位等脚本设置不在这 23 项中。</p>
+<h2 id="查看当前会话的请求组成">查看当前会话的请求组成<a class="heading-anchor" href="#查看当前会话的请求组成" aria-label="链接到此节">#</a></h2>
+<p>进入「酒馆工具箱 → 检查与调试 → 请求预览」。打开预览不会发送新的聊天消息。</p>
+<div class="table-wrap" tabindex="0" role="region" aria-label="文档数据表格"><table><thead><tr><th>页面</th><th>适合检查</th></tr></thead><tbody><tr><td>消息拼接树</td><td>消息的顺序、角色和所占上下文</td></tr><tr><td>世界书与诊断</td><td>条目命中、变量与兼容提示</td></tr><tr><td>脱敏 JSON 快照</td><td>留存排查记录。分享前再次检查姓名、会话内容和服务信息</td></tr></tbody></table></div>
+<p>需要看本轮的实际步骤或待确认操作时，打开同组的「问题排查」。</p>
 
       <div class="doc-meta-bar">
-        <span>最后更新于 2026-12-07 · MIT 开源文档</span>
-        <a href="https://github.com/hanliu660-gif/MoriTavern/blob/main/docs-site/content/prompt-inspector.md" target="_blank" rel="noopener">在 GitHub 上编辑此页 ↗</a>
+        <span>最后更新于 2027-01-01 · <a href="license.txt">许可与上游声明（MITNC-1.0）</a></span>
+        <a href="https://github.com/hanliu660-gif/MoriTavern/issues" target="_blank" rel="noopener">反馈文档问题</a>
       </div>
-      <nav class="pager" aria-label="文档翻页"><a class="pager-card" href="./quickstart.html"><small>← 上一篇</small><strong>30 秒极速上手</strong></a><a class="pager-card next" href="./channels.html"><small>下一篇 →</small><strong>正式版与金丝雀渠道</strong></a></nav>
+      <nav class="pager" aria-label="文档翻页"><a class="pager-card" href="./appearance.html"><small>上一篇</small><strong>阅读主题与排版</strong></a><a class="pager-card next" href="./card-compat.html"><small>下一篇</small><strong>互动卡、脚本与变量</strong></a></nav>
     </main>
 
     <aside class="toc" aria-label="本页目录">
       <div class="toc-title">本页目录</div>
-      <a class="toc-link lvl-2" href="#一、使用请求透视镜（prompt-inspector）" data-toc-target="一、使用请求透视镜（prompt-inspector）">一、使用请求透视镜（Prompt Inspector）</a><a class="toc-link lvl-2" href="#二、四大-llm-原生接口方言" data-toc-target="二、四大-llm-原生接口方言">二、四大 LLM 原生接口方言</a><a class="toc-link lvl-3" href="#google-gemini-原生配置示例" data-toc-target="google-gemini-原生配置示例">Google Gemini 原生配置示例</a>
+      <a class="toc-link lvl-2" href="#先确认使用哪条连接" data-toc-target="先确认使用哪条连接">先确认使用哪条连接</a><a class="toc-link lvl-2" href="#同一个预设为何只在某张卡上生效" data-toc-target="同一个预设为何只在某张卡上生效">同一个预设为何只在某张卡上生效</a><a class="toc-link lvl-2" href="#如何确认小猫之神的选项已生效" data-toc-target="如何确认小猫之神的选项已生效">如何确认小猫之神的选项已生效</a><a class="toc-link lvl-2" href="#查看当前会话的请求组成" data-toc-target="查看当前会话的请求组成">查看当前会话的请求组成</a>
     </aside>
   </div>
 
-  <script type="text/plain" id="raw-md"># 请求透视镜与四协议直连指南
+  <footer class="site-footer"><div><a href="../index.html" class="site-brand"><svg viewBox="0 0 44 44" width="39" height="39" fill="none" aria-hidden="true">
+  <path d="M22 4C12 13 8 19 5 27l13-3L22 4Zm2 5-2 15 13 4L24 9Z" fill="currentColor"/>
+  <path d="M3 31c14-9 24 7 38-2C32 46 16 28 3 35zM32 2l1.4 4.6L38 8l-4.6 1.4L32 14l-1.4-4.6L26 8l4.6-1.4L32 2Z" fill="var(--gilt)"/>
+</svg><span>森屿酒馆</span></a>
+    <nav aria-label="页脚"><a href="../docs/quickstart.html">快速开始</a><a href="../platforms.html">所有平台</a><a href="https://github.com/hanliu660-gif/MoriTavern/issues">问题反馈</a><a href="../docs/license.txt">许可协议</a></nav>
+    <p>© 千飞夏 · MoriTavern 基于 <a href="https://github.com/Sata1949/kedai">Kedai</a> 开发，森屿原创部分采用 MITNC-1.0 许可。</p>
+  </div></footer>
+  <script type="text/plain" id="raw-md"># 模型与请求预览
 
-调预设、写世界书或排查公益站报错时，最怕「不知道到底发了什么给模型」。森屿酒馆在聊天顶栏内置了 **「透视（Prompt Inspector）」** 一键直达入口。
+> 操作路径以当前开发界面为准。预览是本机生成的组成说明，模型服务实际收到的内容还会受到宏展开、上下文裁剪和生成步骤影响。
 
-## 一、使用请求透视镜（Prompt Inspector）
+## 先确认使用哪条连接
 
-1. 在聊天窗口右上角直接点击 **「透视」**（窄屏与手机端在顶栏 **`⋯ → 请求透视镜`** 中）。
-2. 顶部数字条即时显示：**当前模式（ST 预设 / 分层提示词）、总消息块数、估算总 Token、世界书命中数与总字符数**。
-3. 三个分签各有用途：
-   - **消息拼接树**：按真实发送顺序逐块查看每条 `system` / `user` / `assistant` 的来源标签、插入深度（`@D`）与单块 Token，支持按关键词与角色筛选。
-   - **世界书与诊断**：汇总角色分布、本次命中的世界书条目清单，以及提示词健康告警。
-   - **脱敏 JSON 快照**：一键复制完整请求结构，**内置递归脱敏**（自动将所有 `api_key`、`authorization`、`sk-...`、`AIza...`、`Bearer ...` 替换为 `[REDACTED]`），可放心发到群里或 GitHub Issue 问诊。
+进入「设置 → 模型与生成 → 模型与回复 → 模型连接」。按接入服务提供的协议选择接口方言，填好地址和模型名。服务使用同一个模型名，也可能提供不同协议。拿不准时，请查看服务方提供的接入说明。
 
-## 二、四大 LLM 原生接口方言
+| 服务方注明的协议 | 在连接中寻找 |
+| --- | --- |
+| OpenAI 兼容聊天接口 | Chat Completions |
+| OpenAI 响应接口 | Responses |
+| Anthropic 原生消息接口 | Anthropic Messages |
+| Google Gemini 原生接口 | Gemini 原生 |
 
-在 **「设置 → 连接与模型 → 连接配置」** 中可为每条连接单独选择方言，所有方言共享相同的重试退避、假流式 600s 长超时与备用镜像故障转移能力：
+「刷新列表」用于拉取可选模型。没有返回列表时，可以手动输入已知的模型名。用「测试连接」验证这条配置，设为默认后保存。测试、聊天和辅助模型调用可能产生服务费用。
 
-| 接口方言 | 端点路径约定 | 鉴权方式 | 典型场景 |
-| --- | --- | --- | --- |
-| **OpenAI Chat Completions** | `{base}/chat/completions` | `Authorization: Bearer` | 绝大多数公益站、DeepSeek、OpenRouter、硅基流动等 |
-| **OpenAI Responses** | `{base}/responses` | `Authorization: Bearer` | OpenAI 新版推理模型及支持 Responses 的网关 |
-| **Anthropic Messages** | `{base}/v1/messages` | `x-api-key` + `anthropic-version` | Claude 官方与原生 Anthropic 反代（自动附加前缀缓存断点） |
-| **Google Gemini 原生** | `{base}/v1beta/models/{model}:streamGenerateContent?alt=sse` | `x-goog-api-key` | Google AI Studio / Gemini 原生反代（支持思考分片、多模态 `inlineData` 与缓存统计） |
+主模型负责聊天。记忆表、会话压缩、小手机和生图提词等功能可能使用副 API。正文能生成但记忆压缩失败时，分别检查两条连接。
 
-### Google Gemini 原生配置示例
+## 同一个预设为何只在某张卡上生效
 
-```text
-接口方言：Google Gemini 原生
-Base URL：https://generativelanguage.googleapis.com
-API Key：你的 AIza... 密钥（通过 x-goog-api-key 请求头发送，不拼接在 URL 日志中）
-模型名：gemini-2.5-pro 或 gemini-2.5-flash（可点「刷新模型」自动拉取）
-```
+1. 打开「角色档案 → 用户设定 → 单卡专属提示词预设」。这里的选择只绑定当前角色。需要共用时，选「跟随全局预设」。
+2. 在「酒馆工具箱 → 预设与生成 → 预设」可以导入预设 JSON。导入后再点选才会切换。已有专属绑定时，切换全局预设前先读页面上的解除绑定提示。
+3. 回到原来的角色和会话，核对本次实际选中的预设。保存后重新打开菜单，再检查请求组成。
+
+## 如何确认小猫之神的选项已生效
+
+以 当前开发版和小猫之神 2.1.9-3 的「防抢话」为例，先记下原状态。在当前预设的脚本面板点选开关，核对确认框里的变化。共用这份预设的其他角色也会受影响。如只想查看影响范围，点取消即可。
+
+确认后重开面板，再看「请求预览」的消息拼接树里是否出现或移除了相应条目。单选组可能会同时关闭原选项。想恢复时，在同一预设中切回之前的状态。模型的具体回复还会受其他提示内容影响。
+
+本次支持的是映射到预设条目的 23 个开关。面板里的小纸条、缓存档位等脚本设置不在这 23 项中。
+
+## 查看当前会话的请求组成
+
+进入「酒馆工具箱 → 检查与调试 → 请求预览」。打开预览不会发送新的聊天消息。
+
+| 页面 | 适合检查 |
+| --- | --- |
+| 消息拼接树 | 消息的顺序、角色和所占上下文 |
+| 世界书与诊断 | 条目命中、变量与兼容提示 |
+| 脱敏 JSON 快照 | 留存排查记录。分享前再次检查姓名、会话内容和服务信息 |
+
+需要看本轮的实际步骤或待确认操作时，打开同组的「问题排查」。
 </script>
   <script src="../assets/site-pages.js"></script>
   <script src="../assets/site-shell.js"></script>

@@ -206,24 +206,7 @@ pub fn estimate_historical_playtime_seconds(
     total
 }
 
-/// 提取角色卡标签（顶层 `tags` 或 V3 `data.tags`，去重保序）。
-pub fn extract_card_tags(raw: &Value) -> Vec<String> {
-    let mut out = Vec::new();
-    let arr = raw
-        .get("tags")
-        .and_then(|v| v.as_array())
-        .or_else(|| raw.pointer("/data/tags").and_then(|v| v.as_array()));
-    if let Some(items) = arr {
-        for it in items {
-            if let Some(s) = it.as_str().map(str::trim).filter(|s| !s.is_empty()) {
-                if !out.iter().any(|e| e == s) {
-                    out.push(s.to_string());
-                }
-            }
-        }
-    }
-    out
-}
+pub use crate::parsing::character_derived::extract_card_tags;
 
 fn count_embedded_worldbook_entries(raw: &Value) -> usize {
     let entries = raw

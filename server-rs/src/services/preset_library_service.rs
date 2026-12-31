@@ -2,7 +2,7 @@
 // - 多预设库持久化在 data/presets/index.json 与 data/presets/<id>.json;
 // - 会话级作者注持久化在 data/author_notes.json(按 session_id 索引);
 // - 全部采用原子写入(utils::fs::atomic_write),与既有 SQLite 表零冲突。
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -10,6 +10,15 @@ use uuid::Uuid;
 
 use crate::parsing::st_preset::{ensure_pinned_identifiers, AuthorNoteConfig, StPresetDocument};
 use crate::utils::fs_atomic::write_atomic as atomic_write;
+
+/// 面板只传现有条目的开关，不接收提示词、顺序或其他设置。
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PromptSwitches {
+    character_id: String,
+    updated_at: i64,
+    changes: Vec<crate::parsing::st_preset::StPromptOrderEntry>,
+}
 
 /// 预设库列表摘要项
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -35,6 +44,9 @@ pub struct PresetLibraryEntry {
 struct PresetIndexFile {
     #[serde(default)]
     active_id: Option<String>,
+    /// 首次主动选择后，生效项只由索引指定。None 表示用户选择了自带预设。
+    #[serde(default)]
+    selection_explicit: bool,
     #[serde(default)]
     items: Vec<PresetIndexItem>,
     /// 单卡专属预设绑定：`character_id -> preset_id`（切卡自动生效，不污染全局预设）
@@ -71,6 +83,22 @@ impl PresetLibraryService {
             index,
             author_notes,
         }
+    }
+
+    /// 老安装仍按其保存的当前预设启动。用户明确切换后，索引是唯一选择记录。
+    pub(super) fn selected_entry(data_dir: &Path) -> Option<Option<PresetLibraryEntry>> {
+        let presets_dir = data_dir.join("presets");
+        let index = load_index(&presets_dir);
+        if !index.selection_explicit {
+            return None;
+        }
+        let Some(id) = index.active_id.as_deref() else {
+            return Some(None);
+        };
+        if !index.items.iter().any(|entry| entry.id == id) {
+            return Some(None);
+        }
+        Some(Self::read_entry(&presets_dir, id).ok())
     }
 
     pub fn active_id(&self) -> Option<&str> {
@@ -151,8 +179,12 @@ impl PresetLibraryService {
     }
 
     pub fn get(&self, id: &str) -> Result<PresetLibraryEntry, String> {
+        Self::read_entry(&self.presets_dir, id)
+    }
+
+    fn read_entry(presets_dir: &Path, id: &str) -> Result<PresetLibraryEntry, String> {
         validate_id(id)?;
-        let path = self.preset_path(id);
+        let path = presets_dir.join(format!("{id}.json"));
         let raw = std::fs::read_to_string(&path).map_err(|_| format!("预设不存在: {id}"))?;
         let mut entry: PresetLibraryEntry =
             serde_json::from_str(&raw).map_err(|e| format!("预设文件损坏: {e}"))?;
@@ -189,6 +221,62 @@ impl PresetLibraryService {
             },
         );
         self.save_index()?;
+        Ok(entry)
+    }
+
+    // 与切换、绑定、编辑共用预设库锁，同组开关一次校验并原子替换条目。
+    pub fn switch_prompts(
+        &mut self,
+        id: &str,
+        patch: &PromptSwitches,
+    ) -> Result<PresetLibraryEntry, String> {
+        let effective = self
+            .bound_preset_id(&patch.character_id)
+            .or(self.active_id());
+        if effective != Some(id) {
+            return Err("当前使用的预设已切换".into());
+        }
+        let original = self.get(id)?;
+        if original.updated_at != patch.updated_at || patch.changes.is_empty() {
+            return Err("预设已更新或未指定开关".into());
+        }
+        let mut entry = original.clone();
+        let doc = &mut entry.document;
+        let mut seen = HashSet::new();
+        for change in &patch.changes {
+            let key = change.identifier.as_str();
+            let mut rows = doc.prompt_order.iter_mut().filter(|r| r.identifier == key);
+            let mut definitions = doc.prompts.iter_mut().filter(|p| p.identifier == key);
+            let (Some(row), Some(prompt)) = (rows.next(), definitions.next()) else {
+                return Err("未找到可切换的预设条目".into());
+            };
+            if key.is_empty()
+                || !seen.insert(key)
+                || rows.next().is_some()
+                || definitions.next().is_some()
+            {
+                return Err("预设条目标识不唯一".into());
+            }
+            row.enabled = change.enabled;
+            prompt.enabled = change.enabled;
+        }
+        let pos = self
+            .index
+            .items
+            .iter()
+            .position(|x| x.id == id)
+            .ok_or("预设索引不存在")?;
+        let old_time = self.index.items[pos].updated_at;
+        entry.updated_at = chrono::Utc::now()
+            .timestamp_millis()
+            .max(original.updated_at.saturating_add(1));
+        self.write_entry(&entry)?;
+        self.index.items[pos].updated_at = entry.updated_at;
+        if let Err(e) = self.save_index() {
+            self.index.items[pos].updated_at = old_time;
+            self.write_entry(&original)?;
+            return Err(e);
+        }
         Ok(entry)
     }
 
@@ -232,12 +320,19 @@ impl PresetLibraryService {
                 return Err(format!("预设不存在: {target}"));
             }
         }
+        let prior = (self.index.active_id.clone(), self.index.selection_explicit);
         self.index.active_id = id;
-        self.save_index()
+        self.index.selection_explicit = true;
+        if let Err(err) = self.save_index() {
+            (self.index.active_id, self.index.selection_explicit) = prior;
+            return Err(err);
+        }
+        Ok(())
     }
 
     pub fn delete(&mut self, id: &str) -> Result<bool, String> {
         validate_id(id)?;
+        let prior = self.index.clone();
         let before = self.index.items.len();
         self.index.items.retain(|i| i.id != id);
         if self.index.items.len() == before {
@@ -245,11 +340,14 @@ impl PresetLibraryService {
         }
         if self.index.active_id.as_deref() == Some(id) {
             self.index.active_id = None;
+            self.index.selection_explicit = true;
         }
         self.index.character_bindings.retain(|_, pid| pid != id);
-        let path = self.preset_path(id);
-        let _ = std::fs::remove_file(path);
-        self.save_index()?;
+        if let Err(err) = self.save_index() {
+            self.index = prior;
+            return Err(err);
+        }
+        let _ = std::fs::remove_file(self.preset_path(id));
         Ok(true)
     }
 
@@ -353,6 +451,56 @@ fn load_author_notes(path: &Path) -> HashMap<String, AuthorNoteConfig> {
 mod tests {
     use super::*;
     use crate::parsing::st_preset::parse_st_preset_native;
+
+    #[test]
+    fn prompt_switches_only_update_existing_flags_for_current_binding() {
+        use crate::parsing::st_preset::StPromptOrderEntry;
+        let dir = std::env::temp_dir().join(format!("mori-switch-{}", Uuid::new_v4()));
+        let mut lib = PresetLibraryService::new(&dir);
+        let doc = parse_st_preset_native(r#"{
+          "name":"同名","extensions":{"keep":42},"prompts":[
+            {"identifier":"a","content":"甲"},{"identifier":"b","content":"乙"},{"identifier":"unused","content":"丙"}],
+          "prompt_order":[{"character_id":100001,"order":[{"identifier":"b","enabled":false},{"identifier":"a","enabled":true}]}]
+        }"#,None).unwrap();
+        let global = lib.create(doc.clone()).unwrap();
+        let card = lib.create(doc).unwrap();
+        lib.set_active(Some(global.id.clone())).unwrap();
+        lib.bind_character("one", Some(&card.id)).unwrap();
+        let change = |key: &str, enabled| StPromptOrderEntry {
+            identifier: key.into(),
+            enabled,
+        };
+        let mut patch = PromptSwitches {
+            character_id: "one".into(),
+            updated_at: card.updated_at,
+            changes: vec![change("a", false), change("b", true)],
+        };
+        assert!(lib.switch_prompts(&global.id, &patch).is_err());
+        let mut expected = card.document.clone();
+        for row in &mut expected.prompt_order {
+            if row.identifier == "a" || row.identifier == "b" {
+                row.enabled = row.identifier == "b";
+            }
+        }
+        for row in &mut expected.prompts {
+            if row.identifier == "a" || row.identifier == "b" {
+                row.enabled = row.identifier == "b";
+            }
+        }
+        let saved = lib.switch_prompts(&card.id, &patch).unwrap();
+        assert_eq!(saved.document, expected);
+        assert!(lib.switch_prompts(&card.id, &patch).is_err());
+        patch.updated_at = saved.updated_at;
+        patch.changes = vec![change("a", true), change("unused", true)];
+        assert!(lib.switch_prompts(&card.id, &patch).is_err());
+        patch.changes = vec![change("a", true), change("a", false)];
+        assert!(lib.switch_prompts(&card.id, &patch).is_err());
+        let reopened = PresetLibraryService::new(&dir);
+        assert_eq!(reopened.get(&card.id).unwrap().document, expected);
+        assert_eq!(reopened.get(&global.id).unwrap().document, global.document);
+        assert_eq!(reopened.bound_preset_id("one"), Some(card.id.as_str()));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn preset_library_crud_and_author_note_roundtrip() {

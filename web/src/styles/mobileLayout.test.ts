@@ -1,48 +1,49 @@
-// ANDUI 批移动端窄屏布局源码契约(2026-10-13)。jsdom 无布局引擎、vitest `css:false`
-// 不加载样式,尺寸/遮挡类回归无法用组件测试断言;沿用 UIP 批同一口径
-// (components/sidebarTaskLayout.test.ts),用源码文本守住「一改就悄悄回退」的几条移动端规则。
-// 本轮实证:411×914 下任务列表塌成 12px / 「已关闭」按钮竖排 / 模态底部被底导航遮挡,
-// 修复要求见 ANDROID-UI-FIX-PLAN.md(ANDUI-1~6)。注意 `.css` 的 `?raw` 在本仓返回空串,
-// 故样式一律走 node:fs 读取。
+// 动态行为在 MobileOverhaul 和 readerCanvas 验证，这里锁定窄屏布局、触控和安全区规则。
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import sidebarSource from '../components/Sidebar.vue?raw';
-import contractsSource from '../components/ContractsModal.vue?raw';
-import appSource from '../App.vue?raw';
-import chatMessageSource from '../components/ChatMessageItem.vue?raw';
-import chatInputSource from '../components/ChatInput.vue?raw';
+import library from '../components/reader/Library.vue?raw';
+import volume from '../components/reader/Volume.vue?raw';
+const chatMessageSource = readFileSync(new URL('../components/ChatMessageItem.css', import.meta.url), 'utf8');
 import modelPickerSource from '../components/ModelPicker.vue?raw';
 import chatWindowSource from '../components/ChatWindow.vue?raw';
-import chatEmptyStageSource from '../components/ChatEmptyStage.vue?raw';
-import chatTopbarSource from '../components/ChatTopbar.vue?raw';
-import taskBoardSource from '../components/TaskBoard.vue?raw';
-import taskTranscriptSource from '../components/task/TaskTranscript.vue?raw';
-import markdownBlockSource from '../components/task/MarkdownBlock.vue?raw';
+import pages from '../components/reader/Pages.vue?raw';
 
 /** 读取相对本测试文件的源码文本(readFileSync 直接接受 file: URL)。 */
 const readText = (rel: string): string => readFileSync(new URL(rel, import.meta.url), 'utf8');
+const pageCss = readText('../components/reader/reader.css');
+const layout = readText('../components/reader/original/style.css');
 
 const mobileCss = readText('./mobile.css');
 
 describe('ANDUI 批移动端源码级布局契约', () => {
   it('ANDUI-1:模态 Sheet 底部给底导航让位(底导航 z=53 恒在弹窗上,内容区必须避开)', () => {
     // Sheet 变体组(统一拉满)内的 padding-bottom 必须叠加底导航高,否则弹窗页脚
-    // (聊天记录「完成」/契约编辑底部说明)落在导航之下不可点/被切。
+    // (聊天记录「完成」)落在导航之下不可点/被切。
     // 用 [^}]*? 限定在本块内匹配,防止正则溜到后续 .sv-agent-panel 等同值规则上。
     expect(mobileCss).toMatch(
       /\.sv-modal-mask \.sv-modal,[^}]*?height: 100dvh;[^}]*?padding-bottom: calc\(var\(--mobile-nav-h\) \+ var\(--safe-bottom\)\);/,
     );
   });
 
-  it('ANDUI-2:左侧抽屉底部给底导航让位(「退出 Kedai」可达;与 .sv-agent-panel 先例对齐)', () => {
-    expect(mobileCss).toMatch(
-      /\.sv-sidebar,\s*\.sv-sidebar\.wide \{[^}]*?padding-bottom: calc\(var\(--mobile-nav-h\) \+ var\(--safe-bottom\)\);/,
-    );
+  it('生图工作台以面板宽度分栏，桌面手机预览也从单栏开始', () => {
+    const studio = readText('../components/settings/ImageGenSection.vue');
+    const styles = readText('../components/settings/ImageGenStyleTab.vue');
+    expect(studio).toMatch(/\.kd-ig-studio\s*\{[^}]*container:\s*image-studio\s*\/\s*inline-size/);
+    expect(studio).toMatch(/\.kd-ig-engine-layout\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/);
+    expect(studio).toMatch(/@container image-studio \(min-width: 701px\)\s*\{\s*\.kd-ig-engine-layout\s*\{[^}]*260px/);
+    expect(studio).toMatch(/\.kd-ig-tabs\s*\{[^}]*grid-template-columns:\s*repeat\(2,/);
+    expect(studio).toContain('.kd-span-2 { grid-column: 1 / -1; }');
+    expect(styles).toMatch(/@container image-studio \(max-width: 500px\)\s*\{[^@]*\.kd-ig-outfit-tags/);
+  });
+
+  it('侧栏和手机抽屉使用独立滚动区，安全区内的控制始终可触达', () => {
+    expect(library).toContain('class="sideScroll"');
+    expect(layout).toContain('.sideScroll{overflow:auto;flex:1');
+    expect(pageCss).toContain('padding-bottom:var(--safe-bottom)');
+    expect(pageCss).toContain('aside,.drawer.page-side { padding-left:var(--safe-left) }');
   });
 
   it('ANDUI-3:数据行/按钮行的按钮不被窄屏压缩(不再逐字竖排、不再折行)', () => {
-    // MCP「已关闭」实测被压成 56×80(white-space:normal 逐字换行);照 .sv-inp-row
-    // 的既有豁免先例给行内按钮 nowrap + 不收缩
     expect(mobileCss).toMatch(
       /\.sv-data-row > \.sv-btn:not\(\.sv-btn-fill\) \{\s*flex: 0 0 auto;\s*white-space: nowrap;\s*\}/,
     );
@@ -50,16 +51,11 @@ describe('ANDUI 批移动端源码级布局契约', () => {
     expect(mobileCss).toMatch(/\.sv-btn-row > \.sv-btn \{ white-space: nowrap; \}/);
   });
 
-  it('ANDUI-4:任务中部不再被压缩(抽屉整滚;UIP-4 两条规则保留防回退)', () => {
-    // wrapper 的 grow-不缩钩子只在任务模式挂(Sidebar.vue);实测中部双重可缩时
-    // 列表被压成 12px(3 条任务后两条全不可见)
-    expect(sidebarSource).toContain("'sv-side-body-task': appMode === 'task'");
-    expect(mobileCss).toMatch(/\.sv-side-body-task \{ flex: 1 0 auto; \}/);
-    // UIP-4 既有规则必须保留:中部不另开内滚、列表让出内部滚动
-    expect(mobileCss).toContain('.sv-task-scroll { overflow-y: visible; }');
-    expect(mobileCss).toMatch(
-      /\.sv-task-scroll \.sv-task-list \{\s*flex: 1;\s*min-height: 0;\s*overflow-y: auto;\s*\}/,
-    );
+  it('角色和会话按批加载，窄屏抽屉正文可独立滚动', () => {
+    expect(library).toContain(':count="characters.length"');
+    expect(library).toContain(':count="recent.length"');
+    expect(layout).toContain('.drawerBody{padding:18px 21px 28px;overflow:auto;overscroll-behavior:contain}');
+    expect(pages).toContain('matchingSessions.slice(0, limit)');
   });
 
   it('ANDUI-5:会话/条目行窄屏竖排(标题不再被压成 0 宽、标签不再压按钮)', () => {
@@ -68,27 +64,18 @@ describe('ANDUI 批移动端源码级布局契约', () => {
     );
   });
 
-  it('ANDUI-6:契约编辑双栏窄屏竖排(编辑器不再被 diff 固定宽挤成一列字)', () => {
-    expect(contractsSource).toContain('sv-contract-split');
-    expect(contractsSource).toMatch(
-      /@media \(max-width: 767px\) \{[\s\S]*?\.sv-contract-split \{ flex-direction: column; \}[\s\S]*?\.sv-contract-diff \{ width: auto; max-height: 40%; \}[\s\S]*?\.sv-contract-editor \{ min-height: 180px; \}/,
-    );
+  it('窄屏生成诊断的遮罩和面板处于同一层，正文画布同时禁用', () => {
+    expect(volume).toContain("'sv-modal-mask readerSectionMask': tracing");
+    expect(volume).toContain('class="readerSection" data-section="diagnostics"');
+    expect(volume).toContain('@click.self="store.collapseAgentPanel(); close()"');
+    expect(volume).toContain(':inert="covered || traceOverlay"');
+    expect(volume).toContain(':inert="canvasBlocked"');
   });
 
-  it('2026-11-06 抽屉可交互:遮罩必须在 .sv-body 内(否则被 z-index:1 层叠上下文困住抽屉)', () => {
-    // 遮罩 z=51 若留在 .sv-body 外,会盖住整个 .sv-body(抽屉 z=52 在里层),
-    // 表现为「抽屉展开后点哪儿都没反应」。断言 DOM 顺序:AgentPanel 之后、</div> 之前。
-    expect(appSource).toMatch(
-      /<AgentPanel \/>[\s\S]*?<Transition name="sv-fade">[\s\S]*?sv-drawer-backdrop[\s\S]*?<\/Transition>\s*<\/div>/,
-    );
-  });
-
-  it('2026-11-06 任务内容不横向截断:看板 min-width:0 + 长 token 就地折行', () => {
-    expect(taskBoardSource).toMatch(/\.sv-taskboard \{[^}]*?min-width: 0;/);
-    expect(taskTranscriptSource).toMatch(
-      /\.sv-transcript \.sv-task-step-name,\s*\.sv-transcript \.sv-task-step-goal,\s*\.sv-transcript \.sv-task-step-result \{ overflow-wrap: anywhere; \}/,
-    );
-    expect(markdownBlockSource).toMatch(/\.sv-task-result \{[^}]*?overflow-wrap: anywhere;/);
+  it('普通正文和卡片正文都允许长内容换行，卡片不会盖住输入框', () => {
+    expect(pageCss).toContain('#stream .prose { overflow-wrap:anywhere; }');
+    expect(pageCss).toContain('.readerMarkdown pre,.readerMarkdown table { display:block; overflow:auto; max-width:100%; }');
+    expect(volume).toContain('.reader-canvas { position:absolute; display:flex; overflow:hidden; min-width:0; min-height:0;');
   });
 
   it('移动端普通台词不套框，HTML 内容仍有独立容器，发送键保持内联不压图标且顶栏穿透状态栏', () => {
@@ -96,17 +83,11 @@ describe('ANDUI 批移动端源码级布局契约', () => {
     expect(chatMessageSource).toMatch(
       /@media \(max-width: 767px\) \{[\s\S]*?\.sv-msg\.assistant \.sv-msg-html \{[^}]*?border-width: var\(--bw-thin\);/,
     );
-    // 手机单行极简输入条：[ ＋ ][ 输入框 ][ 发送/停止 ]，低频参数收进 `+` 折叠抽屉
-    expect(chatInputSource).toMatch(
-      /@media \(max-width: 767px\) \{[\s\S]*?\.sv-inputbox\.sv-mobile-slim-row \{[\s\S]*?display: flex;/,
-    );
-    expect(chatInputSource).toMatch(/\.sv-btn-send \{[^}]*?position: static;/);
-    expect(chatInputSource).toContain('sv-mobile-composer-drawer');
-    expect(chatInputSource).toContain('sv-mobile-plus-btn');
-    expect(chatInputSource).toMatch(/\.sv-inputbox textarea \{[^}]*?display: block;/);
-    // Android 真全面屏：顶栏吸收 --safe-top，根容器不再顶出死色条
-    expect(mobileCss).toMatch(/\.sv-frame-col \{[^}]*?padding-top: 0;/);
-    expect(mobileCss).toMatch(/\.sv-topbar \{[^}]*?padding: calc\(var\(--space-2\) \+ var\(--safe-top\)\)/);
+    expect(layout).toContain('.send{margin-left:auto;min-height:36px');
+    expect(volume).toContain('class="composeBottom"');
+    expect(volume).toContain('aria-label="生成参数"');
+    expect(volume).toContain('aria-label="添加附件"');
+    expect(pageCss).toContain('#chat > header, aside > .sideTop { padding-top:var(--safe-top) }');
   });
 
   it('2026-11-06 触屏操作行不挤气泡:用户消息换行 + 按钮 44px 横向命中区', () => {
@@ -124,32 +105,22 @@ describe('ANDUI 批移动端源码级布局契约', () => {
     expect(chatWindowSource).toMatch(/padding-inline-start: calc\(var\(--chat-avatar-size\) \+ var\(--chat-avatar-gap\)\);/);
     expect(chatWindowSource).toMatch(/\.sv-chat-masthead-title \{[^}]*?overflow-wrap: anywhere;/);
     // 初始两行空高改为窄屏一行;自定义模型选择器保持紧凑 30px
-    expect(chatInputSource).toContain(':rows="narrowViewport ? 1 : 2"');
+    expect(volume).toContain('rows="1" aria-label="输入消息"');
     expect(modelPickerSource).toMatch(/\.sv-model-select \{[^}]*?height: 30px;[^}]*?min-height: 30px;/);
   });
 
-  it('2026-11-06 移动端空态首屏呼吸感:Bento 窄屏单列折行、封面缩紧凑', () => {
-    // 空态已迁至独立组件 ChatEmptyStage.vue，锁定窄屏单列与紧凑封面契约。
-    expect(chatEmptyStageSource).toMatch(/@media \(max-width: 900px\) \{\s*\.mori-bento \{ grid-template-columns: 1fr; \}/);
-    expect(chatEmptyStageSource).toMatch(/\.mori-hero-actions \{[^}]*?display: flex;[^}]*?flex-wrap: wrap;/);
-    expect(chatEmptyStageSource).toMatch(
-      /@media \(max-width: 767px\) \{[\s\S]*?\.mori-cover \{ width: 72px; height: 84px;/,
-    );
+  it('小屏封面收紧，空会话有选择或导入角色的操作入口', () => {
+    expect(layout).toContain('.cover{height:clamp(110px,17vh,140px)');
+    expect(volume).toContain('aria-label="角色库和会话"');
+    expect(chatWindowSource).toContain("emit('open', 'import')");
   });
 
-  it('移动端顶栏三段整合、自定义会话抽屉与单行输入条契约', () => {
-    // 手机低频模式/思考强度收进 `+` 抽屉芯片组，选中态清晰高亮
-    expect(chatInputSource).toMatch(
-      /\.sv-mcd-chip \{[^}]*?background: transparent;[^}]*?color: var\(--sv-ink-soft\);/,
-    );
-    expect(modelPickerSource).toMatch(
-      /\.sv-model-select \{[^}]*?border: 0;[^}]*?background-color: transparent;/,
-    );
-    // 顶栏:蓝方块、小徽标与原生会话下拉在手机端隐藏（由居中角色名呼出自定义 SessionListSheet 接管）
-    expect(chatTopbarSource).toMatch(
-      /\.sv-topbar-identity \.sv-supreme\.blue,[\s\S]*?\.sv-topbar-session-desktop \{ display: none; \}/,
-    );
-    expect(chatTopbarSource).toContain('<SessionListSheet');
-    expect(mobileCss).toContain('--mobile-nav-h: 0px;');
+  it('移动端会话、正文、快捷操作和输入栏共用单一阅读器', () => {
+    expect(volume).toContain('aria-label="切换会话"');
+    expect(volume).toContain('aria-label="更多会话操作"');
+    expect(volume).toContain('aria-label="酒馆工具箱"');
+    expect(pages).toContain('class="row sess"');
+    expect(layout).toContain('@container stage (max-width:690px)');
+    expect(pageCss).toContain('.cardTools button { flex:none; min-height:36px; white-space:nowrap; }');
   });
 });

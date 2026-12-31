@@ -199,9 +199,6 @@ mod tests {
         ToolContext {
             session_id: session_id.into(),
             character_id: character_id.into(),
-            agent_depth: 0,
-            scope: None,
-            budget: None,
         }
     }
 
@@ -218,14 +215,6 @@ mod tests {
             f.registry.clone(),
             f.kaleido.clone(),
         );
-        tools
-            .permissions()
-            .authorize("get_state", "session", &sid)
-            .unwrap();
-        tools
-            .permissions()
-            .authorize("apply_patch", "session", &sid)
-            .unwrap();
 
         // 无变量树:get_state 返回 {}
         let out = tools
@@ -237,7 +226,15 @@ mod tests {
         // apply_patch 无契约放行,写入并持久化
         let args = json!({ "patches": [{ "op": "replace", "path": "好感度", "value": 5 }] });
         let out = tools
-            .execute("apply_patch", &args.to_string(), ctx(&sid, &cid))
+            .execute_with_decision(
+                "apply_patch",
+                &args.to_string(),
+                ctx(&sid, &cid),
+                &crate::tools::permissions::PermissionDecision::allowed(
+                    crate::models::tool_policy::ToolRisk::Dangerous,
+                    "用户仅允许本次调用".into(),
+                ),
+            )
             .await
             .unwrap();
         assert!(out.contains("\"ok\":true"), "out: {out}");
@@ -258,22 +255,30 @@ mod tests {
             f.registry.clone(),
             f.kaleido.clone(),
         );
-        tools
-            .permissions()
-            .authorize("apply_patch", "session", &sid)
-            .unwrap();
 
         let err = tools
-            .execute("apply_patch", r#"{"patches": []}"#, ctx(&sid, &cid))
+            .execute_with_decision(
+                "apply_patch",
+                r#"{"patches": []}"#,
+                ctx(&sid, &cid),
+                &crate::tools::permissions::PermissionDecision::allowed(
+                    crate::models::tool_policy::ToolRisk::Dangerous,
+                    "用户仅允许本次调用".into(),
+                ),
+            )
             .await
             .unwrap_err();
         assert!(err.contains("不能为空"), "err: {err}");
 
         let err = tools
-            .execute(
+            .execute_with_decision(
                 "apply_patch",
                 r#"{"patches": [{"op": "delta", "path": "x", "value": "abc"}]}"#,
                 ctx(&sid, &cid),
+                &crate::tools::permissions::PermissionDecision::allowed(
+                    crate::models::tool_policy::ToolRisk::Dangerous,
+                    "用户仅允许本次调用".into(),
+                ),
             )
             .await
             .unwrap_err();
@@ -341,10 +346,6 @@ mod tests {
             f.registry.clone(),
             f.kaleido.clone(),
         );
-        tools
-            .permissions()
-            .authorize("apply_patch", "session", &sid)
-            .unwrap();
 
         // 第一轮:高置信写入 + 低置信 pending + 未声明拒绝
         let args = serde_json::json!({
@@ -355,7 +356,15 @@ mod tests {
             ]
         });
         let out = tools
-            .execute("apply_patch", &args.to_string(), ctx(&sid, &cid))
+            .execute_with_decision(
+                "apply_patch",
+                &args.to_string(),
+                ctx(&sid, &cid),
+                &crate::tools::permissions::PermissionDecision::allowed(
+                    crate::models::tool_policy::ToolRisk::Dangerous,
+                    "用户仅允许本次调用".into(),
+                ),
+            )
             .await
             .unwrap();
         let resp: Value = serde_json::from_str(&out).unwrap();
@@ -398,7 +407,15 @@ mod tests {
             "patches": [{ "op": "replace", "path": "心之所向.信任度", "value": 4 }]
         });
         let out = tools
-            .execute("apply_patch", &args.to_string(), ctx(&sid, &cid))
+            .execute_with_decision(
+                "apply_patch",
+                &args.to_string(),
+                ctx(&sid, &cid),
+                &crate::tools::permissions::PermissionDecision::allowed(
+                    crate::models::tool_policy::ToolRisk::Dangerous,
+                    "用户仅允许本次调用".into(),
+                ),
+            )
             .await
             .unwrap();
         let resp: Value = serde_json::from_str(&out).unwrap();
@@ -422,7 +439,15 @@ mod tests {
             "patches": [{ "op": "replace", "path": "心之所向.好感度", "value": 9, "confidence": "Low" }]
         });
         let err = tools
-            .execute("apply_patch", &args.to_string(), ctx(&sid, &cid))
+            .execute_with_decision(
+                "apply_patch",
+                &args.to_string(),
+                ctx(&sid, &cid),
+                &crate::tools::permissions::PermissionDecision::allowed(
+                    crate::models::tool_policy::ToolRisk::Dangerous,
+                    "用户仅允许本次调用".into(),
+                ),
+            )
             .await
             .unwrap_err();
         assert!(err.contains("低置信"), "err: {err}");

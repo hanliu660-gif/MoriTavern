@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import SceneIcon from './scene/SceneIcon.vue';
+import { edition } from './scene/edition';
+import { vDialogue } from './scene/dialogue';
+import { clockLabel, illustrated } from './scene/reader';
 // 单条消息渲染组件(前端性能优化·渲染缓存):
 // 消息气泡模板与 assistant 渲染逻辑从 ChatWindow 迁入,渲染结果用 computed 按消息维度缓存,
 // 依赖精确到 (消息 id/content/content_display/extra、正则脚本版本 hash、renderHtml 偏好);
@@ -14,7 +18,6 @@ import { useUserPersona } from '../composables/useUserPersona';
 import { useImageGenStore } from '../stores/imageGen';
 import { stripInlineImageTagsForDisplay } from '../utils/imageTags';
 import type { GeneratedImageSlot } from '../api/imageGen';
-import { extractRouteHealth } from '../api/routeGuard';
 import { resolveMessageSpeaker } from '../utils/groupSpeaker';
 import type { CharacterRenderTemplates } from '../utils/renderTemplates';
 import { askConfirm, showToast } from '../composables/useFeedback';
@@ -35,11 +38,10 @@ import {
 } from '../composables/useMessageItemRender';
 const ThinkingBubble = defineAsyncComponent(() => import('./ThinkingBubble.vue'));
 const MessageIllustCard = defineAsyncComponent(() => import('./image-gen/MessageIllustCard.vue'));
-const RouteHealthPill = defineAsyncComponent(() => import('./RouteHealthPill.vue'));
 
 const { userName } = useUserPersona();
+const userPortrait = computed(() => edition?.portraits?.[userName.value]);
 const imgStore = useImageGenStore();
-const routeHealth = computed(() => extractRouteHealth(props.m.extra));
 const speaker = computed(() => resolveMessageSpeaker(props.m.extra, props.characterName, props.avatarUrl));
 
 const props = defineProps<{
@@ -261,8 +263,8 @@ onUnmounted(() => {
 
 /**
  * assistant 消息渲染(缓存于 computed,键见下):
- *  - 远程资源界面优先:消息含 `$('body').load('https://…')` → 沙箱 iframe 资源卡片,独立于 HTML 开关。
- *  - 渲染面板:消息正文含整页 HTML 代码块 → 面板壳(与 scoped 注入互斥,独立 iframe 隔离执行)。
+ *  - HTML 与脚本分别授权。关闭 HTML 后只渲染普通正文。
+ *  - 消息中的整页卡片和整页正则模板未授权时只预览静态内容。远程界面也要求脚本授权。
  *  - HTML 渲染开启:脚本命中走 scoped HTML(样式作用域化 + 脚本受控执行);
  *    脚本未命中走 HTML 子集路径(酒馆式:白名单放行结构标签,剥样式/事件,见 renderMessageHtml)。
  *  - HTML 渲染关闭:先剥隐藏占位符(<StatusPlaceHolderImpl/> 等),再 markdown。
@@ -467,10 +469,10 @@ const canContinue = computed<boolean>(() => {
 /** 截断/中断提示条数据(合并同构模板以保持轻量) */
 const truncNotice = computed<{ tag: string; text: string } | null>(() => {
   if (truncated(props.m)) {
-    return { tag: '截断', text: '回复达到输出上限被截断，可直接继续生成或调大最大生成长度后重发。' };
+    return { tag: '截断', text: '回复已达到长度上限。点「接着写」继续，或在「模型与回复」的「回复设置」调高回复上限。' };
   }
   if (interrupted(props.m)) {
-    return { tag: '已中断', text: '本次生成被手动停止，以上为已生成部分；可继续生成或生成新版本重试。' };
+    return { tag: '已中断', text: '已停止。可以接着写，也可以再生成一版。' };
   }
   return null;
 });
@@ -498,10 +500,19 @@ async function confirmAndRun(title: string, message: string, confirmText: string
   await runWithToast(title, fn);
 }
 
-async function onResend(): Promise<void> {
-  const drop = followingCount();
-  if (drop > 0) return confirmAndRun('重发此消息', `重发将丢弃本条之后的 ${drop} 条消息并重新生成，确定继续？`, '重发', () => store.resendMessage(props.m.id));
-  await runWithToast('重发消息', () => store.resendMessage(props.m.id));
+async function onResend(edited = false): Promise<void> {
+  const count = followingCount();
+  const session = store.currentSessionId;
+  const id = props.m.id;
+  const text = editText.value;
+  if (count > 0 && !(await askConfirm({
+    title: edited ? '在分支保存并重发' : '在分支重发',
+    message: `这条消息后还有 ${count} 条消息。将在新分支中继续，原会话和后文都保留，可从会话列表切回。`,
+    confirmText: '在分支重发',
+  }))) return;
+  if (store.currentSessionId !== session || props.m.id !== id || store.generating) return;
+  if (edited) emit('save-edit', { id, text, resend: true });
+  else await runWithToast('重发消息', () => store.resendMessage(id));
 }
 
 async function onRegenerate(): Promise<void> {
@@ -564,24 +575,32 @@ defineExpose({ rootEl });
       <textarea v-model="editText" rows="5" @input="autosizeEditBox($event.target)"></textarea>
       <div class="sv-edit-actions">
         <button class="sv-btn ghost sv-btn-sm" @click="emit('cancel-edit')">取消</button>
-        <button class="sv-btn ghost sv-btn-sm" @click="emit('save-edit', { id: m.id, text: editText, resend: false })">保存</button>
+        <button class="sv-btn ghost sv-btn-sm" @click="emit('save-edit', { id: m.id, text: editText, resend: false })">只改文字</button>
         <button
           class="sv-btn primary sv-btn-sm"
-          title="保存修改并丢弃其后所有消息,重新生成"
-          @click="emit('save-edit', { id: m.id, text: editText, resend: true })"
+          title="有后续消息时，在新分支保存修改并重新生成"
+          :disabled="store.generating || !editText.trim()"
+          @click="onResend(true)"
         >
-          保存并重发
+          {{ followingCount() ? '保存并从这里分支重发' : '保存并重发' }}
         </button>
       </div>
     </div>
     <!-- 展示态 -->
     <template v-else>
-      <div class="sv-msg-name">你</div>
+      <template v-if="illustrated">
+        <span class="sv-avatar sv-scene-user" aria-hidden="true">
+          <img v-if="userPortrait" :src="userPortrait" alt="" />
+          <template v-else>{{ (userName || '我').charAt(0) }}</template>
+        </span>
+        <div class="sv-msg-name">{{ userName || '你' }} <small>我</small><time v-if="m.created_at" :datetime="m.created_at">{{ clockLabel(m.created_at) }}</time></div>
+      </template>
+      <div v-else class="sv-msg-name">你</div>
       <!-- UIVIS-2/UI-A3:用户正文改走 markdown(与助手同一排版语言)。
            html:false 保证原始标签转义,故可直接 v-html,不经 sanitizeHtml 白名单。
            图像附件仍留在气泡内、文本之后(不能与 v-html 同元素,故文本单独一层)。 -->
       <div class="mes_text sv-msg-bubble sv-msg-md sv-chat-reply" :class="{ 'sv-stream-cursor': m.streaming }">
-        <div v-html="userHtml" />
+        <div v-dialogue="illustrated" v-html="userHtml" />
         <!-- 图像附件(视觉能力包 D2):extra.image_refs 只存引用,渲染走 /api/images(免 Bearer)。
              放在气泡内、文本之后;模板层渲染,不进 v-html 渲染缓存(缓存键不含 extra)。 -->
         <div v-if="userImages.length" class="sv-msg-images">
@@ -598,10 +617,10 @@ defineExpose({ rootEl });
         </div>
       </div>
       <div v-if="!m.streaming" class="sv-msg-actions">
-        <button class="sv-msg-action" @click="copyMessage(displayText(m))">{{ copied ? '已复制' : '复制' }}</button>
-        <button class="sv-msg-action" :disabled="store.generating" @click="emit('start-edit', m)">编辑</button>
-        <button class="sv-msg-action" :disabled="store.generating" title="丢弃其后所有消息,以本条内容重新生成" @click="onResend">
-          重发
+        <button class="sv-msg-action" :title="copied ? '已复制' : '复制'" @click="copyMessage(displayText(m))"><SceneIcon v-if="illustrated" :name="copied ? 'check-check' : 'copy'" :size="15" /><span :class="{ 'sr-only': illustrated }">{{ copied ? '已复制' : '复制' }}</span></button>
+        <button class="sv-msg-action" :disabled="store.generating" title="编辑" @click="emit('start-edit', m)"><SceneIcon v-if="illustrated" name="pencil" :size="15" /><span :class="{ 'sr-only': illustrated }">编辑</span></button>
+        <button class="sv-msg-action" :disabled="store.generating" title="有后续消息时，在新分支重新生成" @click="onResend()">
+          <SceneIcon v-if="illustrated" name="git-branch" :size="15" /><span :class="{ 'sr-only': illustrated }">{{ followingCount() ? '从这里分支重发' : '重发' }}</span>
         </button>
         <span class="sv-msg-more-wrap">
           <button
@@ -641,7 +660,7 @@ defineExpose({ rootEl });
       <template v-else>{{ speaker.name.charAt(0) }}</template>
     </span>
     <div class="min-w-0">
-      <div class="sv-msg-name">{{ speaker.name }}</div>
+      <div class="sv-msg-name">{{ speaker.name }}<time v-if="illustrated && m.created_at" :datetime="m.created_at">{{ clockLabel(m.created_at) }}</time></div>
 
       <!-- 编辑态 -->
       <div v-if="editing" class="sv-edit-box">
@@ -649,7 +668,7 @@ defineExpose({ rootEl });
         <textarea v-model="editText" rows="6" @input="autosizeEditBox($event.target)"></textarea>
         <div class="sv-edit-actions">
           <button class="sv-btn ghost sv-btn-sm" @click="emit('cancel-edit')">取消</button>
-          <button class="sv-btn primary sv-btn-sm" @click="emit('save-edit', { id: m.id, text: editText, resend: false })">保存</button>
+          <button class="sv-btn primary sv-btn-sm" @click="emit('save-edit', { id: m.id, text: editText, resend: false })">只改文字</button>
         </div>
       </div>
 
@@ -669,6 +688,7 @@ defineExpose({ rootEl });
         ></div>
         <div
           v-if="!m.streaming || displayText(m).length > 0 || !thinkingText"
+          v-dialogue="illustrated && !renderHtml"
           class="sv-msg-bubble sv-msg-md mes_text"
           :class="{
             'sv-stream-cursor': m.streaming,
@@ -694,7 +714,7 @@ defineExpose({ rootEl });
             type="button"
             class="sv-btn primary sv-btn-sm sv-trunc-act"
             @click="onContinue"
-          >继续生成</button>
+          >接着写</button>
         </div>
         <div v-if="statusBarVisible" class="sv-status-bar">{{ statusBar(m) }}</div>
         <MessageIllustCard
@@ -721,7 +741,7 @@ defineExpose({ rootEl });
               @click="onSwipe(swipePosition(m))"
             >▶</button>
           </template>
-          <button class="sv-msg-action" @click="copyMessage(displayText(m))">{{ copied ? '已复制' : '复制' }}</button>
+          <button class="sv-msg-action" :title="copied ? '已复制' : '复制'" @click="copyMessage(displayText(m))"><SceneIcon v-if="illustrated" :name="copied ? 'check-check' : 'copy'" :size="15" /><span :class="{ 'sr-only': illustrated }">{{ copied ? '已复制' : '复制' }}</span></button>
           <button
             v-if="m.id > 0"
             type="button"
@@ -729,16 +749,16 @@ defineExpose({ rootEl });
             :disabled="store.generating"
             title="为本条剧情生成插画配图"
             @click="onIllustrateMessage"
-          >配图</button>
+          ><SceneIcon v-if="illustrated" name="image" :size="15" /><span :class="{ 'sr-only': illustrated }">配图</span></button>
           <button v-if="ttsEnabled && !m.streaming && m.id > 0" class="sv-msg-action" :disabled="store.generating" @click="onSpeakMessage">{{ ttsLoadingId === m.id ? '合成中…' : (ttsPlayingId === m.id ? '⏹ 停止' : '朗读') }}</button>
           <button
             v-if="canRegenerate"
             class="sv-msg-action"
             :disabled="store.generating"
-            title="保留本条,生成新版本(原内容并入版本列表)"
+            title="生成另一版回复。有后文时需先确认删除后续消息"
             @click="onRegenerate"
-          >生成新版本</button>
-          <button class="sv-msg-action" :disabled="store.generating" @click="emit('start-edit', m)">编辑</button>
+          ><SceneIcon v-if="illustrated" name="rotate-ccw" :size="15" /><span :class="{ 'sr-only': illustrated }">{{ followingCount() ? '删除后文并重新生成' : '再生成一版' }}</span></button>
+          <button class="sv-msg-action" :disabled="store.generating" title="编辑" @click="emit('start-edit', m)"><SceneIcon v-if="illustrated" name="pencil" :size="15" /><span :class="{ 'sr-only': illustrated }">编辑</span></button>
           <span class="sv-msg-more-wrap">
             <button
               type="button"
@@ -756,7 +776,7 @@ defineExpose({ rootEl });
                 role="menuitem"
                 :disabled="store.generating"
                 @click="moreOpen = false; onContinue()"
-              >继续生成</button>
+              >接着写</button>
               <button
                 v-if="canFork"
                 type="button"
@@ -774,13 +794,6 @@ defineExpose({ rootEl });
               >删除</button>
             </div></Transition>
           </span>
-          <RouteHealthPill
-            v-if="routeHealth"
-            :report="routeHealth"
-            :can-regenerate="canRegenerate"
-            :generating="store.generating"
-            @regenerate="onRegenerate"
-          />
         </div>
       </template>
     </div>
@@ -792,189 +805,4 @@ defineExpose({ rootEl });
   </div>
 </template>
 
-<style scoped>
-/* 截断提示条(可观测性问题①,2026-09-15)。按 style.css 的设计纪律,新增组件样式
-   写在组件 scoped 块内(非 style.css)。视觉沿用至上主义 token:海报红细描边 +
-   白底小牌,与调用情况面板的 .sv-badge.trunc 同一语言,左侧红竖线做几何分隔。 */
-.sv-trunc-note {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-2);
-  margin-top: var(--space-2);
-  padding: var(--space-1-5) var(--space-2-5);
-  border-left: var(--bw) solid var(--sv-red);
-  background: var(--sv-white);
-  box-shadow: var(--shadow-card);
-}
-.sv-trunc-note .sv-trunc-text {
-  font-size: var(--text-sm);
-  line-height: 1.5;
-  color: var(--sv-ink-soft);
-  min-width: 0;
-  flex: 1;
-}
-.sv-trunc-note .sv-trunc-act {
-  flex-shrink: 0;
-}
-.sv-trunc-note .sv-badge {
-  flex-shrink: 0;
-  margin-top: 1px;
-}
-
-/* 用户消息图像附件(视觉能力包 D2):引用式渲染(extra.image_refs → GET /api/images),
-   多图换行、限高缩略;点击/新窗口打开原图 */
-.sv-msg-images {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1-5);
-  margin-top: var(--space-1-5);
-}
-.sv-msg-images img {
-  display: block;
-  max-width: 220px;
-  max-height: 220px;
-  border: var(--bw-thin) solid var(--sv-line-strong);
-  background: var(--sv-white);
-}
-
-/* 头像槽位和页眉缩进由 ChatWindow 共用；这里不另设一组手机尺寸。 */
-.sv-msg { margin-bottom: var(--space-5); }
-.sv-msg.assistant { gap: var(--chat-avatar-gap); }
-.sv-msg .sv-avatar.char {
-  width: var(--chat-avatar-size);
-  height: var(--chat-avatar-size);
-  font: 620 var(--text-base)/1 var(--font-reading-title);
-}
-.sv-msg-name {
-  color: var(--sv-ink);
-  font: 600 var(--text-sm)/1.5 var(--font-reading-body);
-  letter-spacing: .02em;
-  margin: 0 0 var(--space-1);
-}
-/* 去框只用于普通 Markdown。HTML 模式的自定义内容仍保留原容器和尺寸规则。 */
-.sv-msg.assistant .sv-chat-prose {
-  max-width: min(100%, 35em);
-  padding: 0;
-  border: 0;
-  background: transparent;
-  font: 400 var(--chat-font-size, var(--text-lg))/var(--lh-prose) var(--font-reading-body);
-  line-break: strict;
-  word-break: normal;
-  overflow-wrap: anywhere;
-}
-.sv-msg.assistant .sv-msg-html,
-.sv-msg.system .sv-msg-bubble,
-.sv-edit-box textarea {
-  font-size: var(--chat-font-size, var(--text-base));
-}
-.sv-msg.user {
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 0;
-}
-.sv-msg.user .sv-msg-name { color: var(--sv-ink-faint); }
-.sv-msg.user .sv-chat-reply {
-  max-width: min(84%, 35em);
-  padding: var(--space-2-5) var(--space-4);
-  border-inline-end: 3px solid var(--chat-reply-accent);
-  background: color-mix(in srgb, var(--chat-reply-accent) 6%, var(--sv-surface-elevated));
-  color: var(--sv-ink);
-  font: 400 var(--chat-font-size, 1rem)/var(--lh-body) var(--font-reading-body);
-  line-break: strict;
-}
-.sv-chat-reply { --chat-reply-accent: var(--sv-pink-dark); }
-.sv-chat-prose :deep(> p), .sv-chat-reply :deep(> div > p) { margin: 0; text-wrap: pretty; }
-.sv-msg-bubble :deep(q)::before, .sv-msg-bubble :deep(q)::after { content: none; }
-.sv-chat-prose :deep(> p + p), .sv-chat-reply :deep(> div > p + p) { margin-block-start: .55em; }
-.sv-msg-actions { margin-block-start: var(--space-1); }
-.sv-render-slot { width: 100%; }
-.sv-render-slot-before { margin-block-end: var(--space-2); }
-.sv-render-slot-after { margin-block-start: var(--space-2); }
-.sv-msg:focus-within .sv-msg-actions { opacity: 1; }
-.sv-msg-more-wrap {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-}
-.sv-msg-more-menu {
-  position: absolute;
-  bottom: calc(100% + var(--space-1));
-  right: 0;
-  min-width: 112px;
-  padding: var(--space-1);
-  border: 1px solid var(--sv-line-strong);
-  border-radius: var(--radius);
-  background: var(--sv-surface-elevated);
-  box-shadow: var(--shadow-ctx);
-  z-index: var(--z-popover);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-.sv-msg-more-item {
-  width: 100%;
-  border: 0;
-  background: transparent;
-  color: var(--sv-ink);
-  font-size: var(--text-xs);
-  text-align: left;
-  padding: var(--space-1-5) var(--space-2-5);
-  border-radius: var(--radius);
-  cursor: pointer;
-  white-space: nowrap;
-}
-.sv-msg-more-item:hover:not(:disabled) {
-  background: var(--sv-pink-light);
-}
-.sv-msg-more-danger {
-  color: var(--sv-red);
-}
-:deep(.sv-think-fold) {
-  margin: var(--space-1-5) 0 var(--space-2-5);
-  border: var(--bw-thin) solid var(--sv-line-strong);
-  border-radius: var(--radius);
-  background: var(--sv-paper);
-  overflow: hidden;
-}
-:deep(.sv-think-fold > summary) {
-  padding: var(--space-1-5) var(--space-2-5);
-  font-size: var(--text-xs);
-  font-weight: 700;
-  color: var(--sv-ink-dim);
-  cursor: pointer;
-  user-select: none;
-}
-:deep(.sv-think-fold[open] > summary) {
-  border-bottom: var(--bw-thin) dashed var(--sv-line);
-}
-:deep(.sv-think-fold > :not(summary)) {
-  padding-inline: var(--space-3);
-  font-size: var(--text-sm);
-  color: var(--sv-ink-dim);
-}
-
-@media (max-width: 767px) {
-  .sv-msg { margin-bottom: var(--space-3); }
-  .sv-msg.assistant .sv-chat-prose { font-size: var(--chat-font-size, 1rem); }
-  .sv-msg.user .sv-chat-reply { max-width: 92%; padding: var(--space-2) var(--space-3); }
-  .sv-msg.assistant .sv-msg-html, .sv-msg.system .sv-msg-bubble {
-    max-width: none;
-    padding: var(--space-3) var(--space-3-5);
-    font-size: var(--chat-font-size, var(--text-md));
-  }
-  .sv-msg.assistant .sv-msg-html {
-    border-width: var(--bw-thin);
-    border-top-width: 2px;
-  }
-  /* 保留触屏操作：另起一行，长按钮不挤正文列，触达仍为 44px。 */
-  .sv-msg-actions { align-items: center; flex-wrap: wrap; gap: var(--space-2-5); }
-  .sv-msg.user .sv-msg-actions { justify-content: flex-end; }
-  .sv-msg .sv-msg-action {
-    min-width: 44px;
-    padding: 0 var(--space-1);
-    white-space: nowrap;
-    font-size: var(--text-2xs);
-  }
-  .sv-msg-images img { max-width: 100%; max-height: 260px; }
-}
-</style>
+<style scoped src="./ChatMessageItem.css"></style>

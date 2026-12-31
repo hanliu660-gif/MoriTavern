@@ -5,7 +5,7 @@
 // **真值都能从代码或脚本里数出来,却没有门禁去对**——count-tests.mjs 只管测试数字(且原先
 // 只比对文件里的第一处),check-docs.mjs 只管六类文档的结构/索引/链接。于是:
 //   表数 28/30/31、ensure_* 9/11/13、MAPPINGS 10/11/18/21、check-arch 规则字母 A~K/A–L、
-//   BASELINE_BARE_ERROR 105/1、SseEvent|TaskEventKind「十/十一」、check-all「8 个 stage」…
+//   BASELINE_BARE_ERROR 105/1、SseEvent「十/十一」、check-all「8 个 stage」…
 // 同一事实在不同文档各写一个数,谁也不报错。
 //
 // 本脚本**只锁已校正过的这几类计数**,不追求解析全部 prose:每条断言 = 「派生器(从代码/脚本
@@ -107,7 +107,6 @@ function baselineValue(name) {
 function enumVariantCount(name) {
   const candidates = [
     'server-rs/src/models/types/sse.rs',
-    'server-rs/src/models/types/task.rs',
     'server-rs/src/models/types/llm.rs',
     'server-rs/src/models/types/chat.rs',
     'server-rs/src/models/types/tool_runtime.rs',
@@ -286,15 +285,6 @@ const CLAIMS = [
     ],
   },
   {
-    id: 'task-event-kind-values',
-    desc: 'TaskEventKind 取值数',
-    derive: () => enumVariantCount('TaskEventKind'),
-    checks: [
-      { file: 'docs/契约.md', re: /`TaskEventKind` 枚举线格式 \| snake_case；(\d+) 个取值/g, requireMatch: true },
-      { file: 'docs/契约.md', re: /`TaskEventKind` 全部取值（(\d+) 个）/g, requireMatch: true },
-    ],
-  },
-  {
     id: 'check-all-stages',
     desc: 'check-all.ps1 的阶段数与审计段数',
     derive: checkAllStageCount,
@@ -406,7 +396,7 @@ function routeCallBodies(src) {
 /** 后端实际注册的 (METHOD /api/path) 集合。 */
 function backendRoutes() {
   const apiDir = path.join(ROOT, 'server-rs/src/api');
-  const files = [path.join(apiDir, 'mod.rs')];
+  const files = ['mod.rs', 'mori_plugin.rs', 'library_backup/routes.rs'].map(name => path.join(apiDir, name));
   for (const f of fs.readdirSync(path.join(apiDir, 'routes'))) {
     if (f.endsWith('.rs')) files.push(path.join(apiDir, 'routes', f));
   }

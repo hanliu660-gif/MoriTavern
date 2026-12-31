@@ -3,6 +3,9 @@ use super::*;
 use crate::models::db::Db;
 use crate::utils::test_support::TempDataDir;
 
+#[path = "session_service/mvu_archive_tests.rs"]
+mod archived_mvu;
+
 /// 返回 (守卫, 服务):解构绑定按**逆序**析构,守卫在前才活到最后(见 test_support 模块头)
 fn service() -> (TempDataDir, SessionService) {
     let dir = TempDataDir::new("session");
@@ -25,6 +28,26 @@ fn service() -> (TempDataDir, SessionService) {
         .unwrap();
     }
     (dir, svc)
+}
+
+#[test]
+fn session_list_counts_include_empty_and_keep_order() {
+    let (_dir, svc) = service();
+    let c = svc.db.write();
+    c.execute_batch(
+        "INSERT INTO sessions(id, character_id, title, created_at, updated_at) VALUES ('s2','c1','空场','','z');
+         INSERT INTO messages(session_id, role, content, created_at) VALUES ('s1','user','甲',''),('s1','assistant','乙','');",
+    ).unwrap();
+    drop(c);
+    let expected = svc.list_all();
+    let actual = svc.list_all_with_counts();
+    assert_eq!(actual.len(), 2);
+    for (item, previous) in actual.iter().zip(expected) {
+        let mut old = serde_json::to_value(&previous).unwrap();
+        old["message_count"] = serde_json::json!(svc.message_count(&previous.id));
+        assert_eq!(serde_json::to_value(item).unwrap(), old);
+    }
+    assert_eq!((actual[0].message_count, actual[1].message_count), (0, 2));
 }
 
 #[test]
@@ -261,7 +284,7 @@ fn clear_messages_cleans_only_that_session_scope_variables() {
         &serde_json::json!({ "v": 2 }),
     );
 
-    svc.clear_messages("s1");
+    svc.clear_messages("s1").unwrap();
     assert!(
         svc.load_scope_variables("message", &m1.id.to_string())
             .is_none(),
@@ -377,4 +400,437 @@ fn delete_assistant_message_recalculates_session_assistant_vars() {
     // 再删除最后的 assistant 消息 a1 → 清空为 {}
     assert!(svc.delete_message("s1", a1.id));
     assert_eq!(svc.load_assistant_vars("s1").tree(), &serde_json::json!({}));
+}
+
+#[test]
+fn compaction_edit_invalidates_only_changed_prefix_across_update_paths() {
+    for path in 0..3 {
+        let (_dir, svc) = service();
+        let ids: Vec<_> = (0..5)
+            .map(|_| {
+                svc.add_message("s1", "assistant", "原文", serde_json::json!({}))
+                    .unwrap()
+                    .id
+            })
+            .collect();
+        svc.save_compaction("s1", ids[0], "前序", "m").unwrap();
+        svc.save_compaction("s1", ids[2], "校订", "m (已编辑)")
+            .unwrap();
+        svc.save_compaction("s1", ids[3], "过期", "m").unwrap();
+        svc.update_message_full("s1", ids[1], "原文", serde_json::json!({"swipe_id":1}))
+            .unwrap();
+        svc.update_message("s1", ids[4], "尾部").unwrap();
+        assert_eq!(svc.list_compactions("s1").len(), 3);
+        match path {
+            0 => svc.update_message("s1", ids[1], "新正文"),
+            1 => svc.update_message_content("s1", ids[1], "新正文"),
+            _ => svc.update_message_full("s1", ids[1], "新正文", serde_json::json!({})),
+        }
+        .unwrap();
+        assert_eq!(svc.get_compaction("s1"), Some((ids[0], "前序".into())));
+        assert_eq!(svc.list_compactions("s1").len(), 1);
+        assert!(svc.rollback_latest_compaction("s1").unwrap());
+        assert!(svc.get_compaction("s1").is_none());
+    }
+}
+
+#[test]
+fn compaction_same_cutoff_rollback_preserves_edited_and_archived_versions() {
+    let (_dir, svc) = service();
+    let id = svc
+        .add_message("s1", "user", "原文", serde_json::json!({}))
+        .unwrap()
+        .id;
+    svc.save_compaction("s1", id, "原摘要", "m").unwrap();
+    svc.save_compaction("s1", id, "校订", "m (已编辑)").unwrap();
+    svc.save_compaction("s1", id, "归档", "m (归档)").unwrap();
+    for expected in ["校订", "原摘要"] {
+        assert!(svc.rollback_latest_compaction("s1").unwrap());
+        assert_eq!(svc.get_compaction("s1"), Some((id, expected.into())));
+    }
+    svc.delete_compaction("s1").unwrap();
+    assert!(!svc.rollback_latest_compaction("s1").unwrap());
+}
+
+#[test]
+fn compaction_commit_rechecks_visibility_without_rejecting_display_metadata() {
+    let (_dir, svc) = service();
+    let msg = svc
+        .add_message("s1", "assistant", "旧约", serde_json::json!({}))
+        .unwrap();
+    let source = svc.compaction_source("s1", None).unwrap();
+    svc.merge_message_extra("s1", msg.id, serde_json::json!({"hidden":true}))
+        .unwrap();
+    assert!(svc
+        .commit_compaction("s1", None, &source.history, "过期", "m")
+        .is_err());
+    assert!(svc
+        .compaction_source("s1", None)
+        .unwrap()
+        .previous
+        .is_none());
+    svc.merge_message_extra(
+        "s1",
+        msg.id,
+        serde_json::json!({"hidden":false, "color":"blue"}),
+    )
+    .unwrap();
+    assert!(svc
+        .commit_compaction("s1", None, &source.history, "公开", "m")
+        .is_ok());
+}
+
+#[test]
+fn compaction_commit_rechecks_source_and_keeps_manual_backup_out_of_projection() {
+    let (_dir, svc) = service();
+    let mid = svc
+        .add_message("s1", "assistant", "北桥", serde_json::json!({}))
+        .unwrap()
+        .id;
+    let source = svc.compaction_source("s1", None).unwrap();
+    svc.update_message("s1", mid, "南站").unwrap();
+    assert!(svc
+        .commit_compaction("s1", None, &source.history, "过期", "m")
+        .is_err());
+    svc.save_compaction("s1", mid, "新版", "m").unwrap();
+    let prior = svc.get_compaction_detail("s1").unwrap();
+    svc.commit_compaction("s1", Some(&prior), &[], "人工修订", "m (已编辑)")
+        .unwrap();
+    assert!(svc
+        .commit_compaction("s1", Some(&prior), &[], "旧归档", "m")
+        .is_err());
+    svc.save_compaction("s1", mid, "归档后", "m (归档)")
+        .unwrap();
+    assert_eq!(svc.list_compactions("s1").len(), 3);
+    svc.update_message_content("s1", mid, "东港").unwrap();
+    assert!(svc.list_compactions("s1").is_empty());
+    assert_eq!(svc.compaction_edit_backups("s1")[0].summary, "人工修订");
+    assert!(!svc.rollback_latest_compaction("s1").unwrap());
+    svc.delete_compaction("s1").unwrap();
+    assert!(svc.compaction_edit_backups("s1").is_empty());
+}
+
+#[test]
+fn story_index_does_not_publish_partial_or_stale_snapshots() {
+    let (_dir, svc) = service();
+    let first = svc
+        .add_message(
+            "s1",
+            "assistant",
+            "c：「铜铃暗号是青杏七号。」",
+            serde_json::json!({}),
+        )
+        .unwrap();
+    svc.save_compaction("s1", first.id, "原摘要", "m").unwrap();
+    let second = svc
+        .add_message(
+            "s1",
+            "assistant",
+            "c：「铜铃暗号改为红叶三号。」",
+            serde_json::json!({}),
+        )
+        .unwrap();
+    let source = svc.compaction_source("s1", None).unwrap();
+    svc.db.write().execute_batch("CREATE TRIGGER fail_story BEFORE INSERT ON story_sources BEGIN SELECT RAISE(ABORT, 'test'); END;").unwrap();
+    assert!(svc
+        .commit_story(
+            "s1",
+            &source,
+            second.id,
+            Some(("新摘要", "m")),
+            |_, _, _| {}
+        )
+        .is_err());
+    assert_eq!(svc.get_compaction("s1"), Some((first.id, "原摘要".into())));
+    svc.db
+        .write()
+        .execute_batch("DROP TRIGGER fail_story;")
+        .unwrap();
+    svc.update_message("s1", second.id, "内容已改").unwrap();
+    assert!(svc
+        .commit_story("s1", &source, second.id, Some(("过期", "m")), |_, _, _| {})
+        .is_err());
+    assert_eq!(svc.get_compaction("s1"), Some((first.id, "原摘要".into())));
+}
+
+#[test]
+fn story_sources_are_current_scoped_and_reversible() {
+    let (_dir, svc) = service();
+    for i in 0..42 {
+        let text = match i {
+            1 => "c：「铜铃暗号是青杏七号。」",
+            37 => "c：「铜铃暗号改为红叶三号。」",
+            38 => "旁人：「铜铃暗号是四号。」",
+            39 => "c：「铜铃暗号是五号。」",
+            40 => "c：「铜铃暗号是六号。」",
+            41 => "c：「铜铃暗号是八号。」（暗想）",
+            _ => "普通旁白",
+        };
+        svc.add_message(
+            "s1",
+            if i == 39 { "user" } else { "assistant" },
+            text,
+            if i == 40 {
+                serde_json::json!({"hidden":true})
+            } else {
+                serde_json::json!({})
+            },
+        )
+        .unwrap();
+    }
+    let source = svc.compaction_source("s1", None).unwrap();
+    let end = source.history.last().unwrap().id;
+    let mut phases = Vec::new();
+    let count = svc
+        .commit_story("s1", &source, end, Some(("摘要", "m")), |p, d, t| {
+            phases.push((p, d, t))
+        })
+        .unwrap();
+    assert!(count >= 2);
+    assert_eq!(phases.last(), Some(&("checking", count, count)));
+    let query = |sid: &str, cid: &str, who: &str, upto: i64| {
+        svc.story_excerpt(sid, cid, who, upto, &source.history, "还记得铜铃暗号吗")
+    };
+    let hit = query("s1", "c1", "c", end).unwrap();
+    assert!(hit.contains("红叶三号") && !hit.contains("青杏"));
+    assert!(hit.contains(&source.history[37].id.to_string()));
+    assert!(query("s1", "c1", "旁人", end).is_none());
+    assert!(query("s1", "c2", "c", end).is_none());
+    assert!(query("s1", "c1", "c", end - 1).is_none());
+    assert!(query("s2", "c1", "c", end).is_none());
+    let mut wrong = source.history.clone();
+    wrong[37].content = "c：「铜铃暗号已修改。」".into();
+    assert!(svc
+        .story_excerpt("s1", "c1", "c", end, &wrong, "铜铃暗号")
+        .is_none());
+    assert!(svc
+        .story_excerpt("s1", "c1", "c", end, &source.history, "下一幕")
+        .is_none());
+    svc.update_message("s1", source.history[37].id, "新版本")
+        .unwrap();
+    assert!(query("s1", "c1", "c", end).is_none());
+}
+
+#[test]
+fn story_excludes_reported_speech_and_private_thoughts_inside_quotes() {
+    let (_dir, svc) = service();
+    for line in [
+        "c：「听说石桥口令是松鼠。」",
+        "c：「他对我说晚钟序号是十一。」",
+        "c：「她跟我说雾岛坐标在这里。」",
+        "c：「据说溪谷暗号是云朵。」",
+        "c：「船夫说白塔编号是四。」",
+        "c：「转述一下，码头代号是小船。」",
+        "c：「（心想）木屋钥匙在抽屉。」",
+        "c：「内心独白：青石密语是燕子。」",
+        "c：「我暗想，旧城接头点是池边。」",
+        "c：「海风暗记是『海鸟』。」",
+        "旁人：「纸伞颜色是白色。」",
+        "旁白描述北城灯火。",
+        "c：「我可以确认，春雨信号是三声。」",
+    ] {
+        svc.add_message("s1", "assistant", line, serde_json::json!({}))
+            .unwrap();
+    }
+    let src = svc.compaction_source("s1", None).unwrap();
+    let end = src.history.last().unwrap().id;
+    svc.commit_story("s1", &src, end, Some(("摘要", "m")), |_, _, _| {})
+        .unwrap();
+    let lookup = |q: &str| svc.story_excerpt("s1", "c1", "c", end, &src.history, q);
+    assert!(lookup("春雨信号").is_some());
+    for query in [
+        "晚钟序号",
+        "雾岛坐标",
+        "石桥口令",
+        "溪谷暗号",
+        "白塔编号",
+        "码头代号",
+        "木屋钥匙",
+        "青石密语",
+        "旧城接头点",
+        "海风暗记",
+        "纸伞颜色",
+        "北城灯火",
+    ] {
+        assert!(lookup(query).is_none());
+    }
+}
+
+#[test]
+fn story_reindex_undo_preserves_the_previous_summary_and_history() {
+    let (_dir, svc) = service();
+    let msg = svc
+        .add_message(
+            "s1",
+            "assistant",
+            "c：「纸船编号是三。」",
+            serde_json::json!({}),
+        )
+        .unwrap();
+    svc.save_compaction("s1", msg.id, "旧版", "m").unwrap();
+    svc.save_compaction("s1", msg.id, "校订", "m").unwrap();
+    let src = svc.compaction_source("s1", None).unwrap();
+    let current = || svc.compaction_source("s1", None).unwrap();
+    assert!(!src.indexed);
+    let reindex = || {
+        svc.commit_story("s1", &src, msg.id, None, |_, _, _| {})
+            .unwrap()
+    };
+    assert_eq!(reindex(), 1);
+    assert_eq!(reindex(), 0);
+    assert!(current().indexed);
+    svc.save_compaction("s1", msg.id, "再修订", "m").unwrap();
+    assert!(svc.rollback_latest_compaction("s1").unwrap());
+    assert!(current().indexed);
+    assert_eq!(current().previous, src.previous);
+    assert_eq!(
+        svc.rollback_compaction_detail("s1").unwrap(),
+        CompactionRollback::IndexOnly
+    );
+    assert!(!current().indexed);
+    assert_eq!(current().previous, src.previous);
+    assert_eq!(current().history[0].content, msg.content);
+    assert!(svc.rollback_latest_compaction("s1").unwrap());
+    assert_eq!(current().previous.unwrap().summary, "旧版");
+}
+
+#[test]
+fn story_index_is_revoked_when_visibility_owner_or_messages_change() {
+    let (_dir, svc) = service();
+    let msg = svc
+        .add_message(
+            "s1",
+            "assistant",
+            "c：「石桥口令是松鼠。」",
+            serde_json::json!({}),
+        )
+        .unwrap();
+    svc.save_compaction("s1", msg.id, "摘要", "m").unwrap();
+    let current = || svc.compaction_source("s1", None).unwrap();
+    let reindex = || {
+        let src = current();
+        assert!(!src.indexed);
+        svc.commit_story("s1", &src, msg.id, None, |_, _, _| {})
+            .unwrap();
+        assert!(current().indexed);
+    };
+    reindex();
+    let old = current();
+    let old_lookup = || svc.story_excerpt("s1", "c1", "c", msg.id, &old.history, "石桥口令");
+    assert!(old_lookup().is_some());
+    svc.merge_message_extra("s1", msg.id, serde_json::json!({"hidden": true}))
+        .unwrap();
+    assert!(old_lookup().is_none());
+    reindex();
+    assert!(svc
+        .story_excerpt("s1", "c1", "c", msg.id, &current().history, "石桥口令")
+        .is_none());
+    svc.merge_message_extra("s1", msg.id, serde_json::json!({"hidden": false}))
+        .unwrap();
+    reindex();
+    svc.db.write().execute(
+        "INSERT INTO characters (id, name, chara_name, description, file_path, data_raw, created_at)
+         VALUES ('c2', 'd', 'd', '', '', '{}', '')", [],
+    ).unwrap();
+    assert!(svc.reassign_character("s1", "c2"));
+    assert!(svc.reassign_character("s1", "c1"));
+    assert!(old_lookup().is_none());
+    reindex();
+    assert!(svc.delete_message("s1", msg.id));
+    assert!(old_lookup().is_none());
+    assert!(!current().indexed);
+}
+
+#[test]
+fn clear_messages_preserves_everything_on_mid_transaction_failure() {
+    let (_dir, svc) = service();
+    svc.add_message("s1", "user", "保留", serde_json::json!({}))
+        .unwrap();
+    svc.save_session_vars(
+        "s1",
+        &HashMap::from([("flag".to_string(), "原值".to_string())]),
+    );
+    svc.db.write().execute_batch(
+        "CREATE TEMP TRIGGER fail_clear BEFORE DELETE ON session_vars BEGIN SELECT RAISE(ABORT,'simulate'); END;"
+    ).unwrap();
+    assert!(svc.clear_messages("s1").is_err());
+    assert_eq!(svc.get_messages("s1").len(), 1);
+    assert_eq!(svc.load_session_vars("s1")["flag"], "原值");
+}
+
+fn manual_change(id: i64, latest: i64, op: &str) -> super::manual_mvu::ManualChange {
+    serde_json::from_value(serde_json::json!({
+        "operation":op, "character_id":"c1", "message_id":id, "latest_id":latest,
+        "content":"original", "swipe_id":1, "expected":{"hp":8}, "live":{"hp":8},
+        "next":{"stat_data":{"hp":6},"display_data":{"hp":"6"},"snapshot":false}
+    }))
+    .unwrap()
+}
+
+#[test]
+fn manual_mvu_history_updates_only_target_and_respects_pinned_metadata() {
+    let (_dir, svc) = service();
+    let extra = serde_json::json!({"swipe_id":1,"mvu":{"stat_data":{"hp":8.0},"custom":7}});
+    let first = svc
+        .add_message("s1", "assistant", "original", extra.clone())
+        .unwrap()
+        .id;
+    let last = svc
+        .add_message("s1", "assistant", "original", extra.clone())
+        .unwrap()
+        .id;
+    assert!(svc
+        .apply_manual_mvu("s1", manual_change(first, last, "retry"))
+        .is_err());
+    assert!(svc
+        .apply_manual_mvu("s1", manual_change(first, first, "pin"))
+        .is_err());
+    assert!(svc
+        .apply_manual_mvu("s2", manual_change(first, last, "pin"))
+        .is_err());
+    let (pinned, live) = svc
+        .apply_manual_mvu("s1", manual_change(first, last, "pin"))
+        .unwrap();
+    assert!(!live);
+    assert_eq!(pinned["snapshot"], true);
+    let (history, live) = svc
+        .apply_manual_mvu("s1", manual_change(first, last, "replay"))
+        .unwrap();
+    assert!(!live);
+    assert_eq!(history["snapshot"], true);
+    assert_eq!(history["custom"], 7);
+    assert_eq!(history["stat_data"]["hp"], 6);
+    assert!(svc.load_assistant_vars("s1").is_empty());
+    assert_eq!(svc.get_message("s1", last).unwrap().extra, extra);
+    let (_, live) = svc
+        .apply_manual_mvu("s1", manual_change(last, last, "retry"))
+        .unwrap();
+    assert!(live);
+    assert_eq!(svc.load_assistant_vars("s1").tree()["hp"], 6);
+    assert!(svc
+        .apply_manual_mvu("s1", manual_change(last, last, "retry"))
+        .is_err());
+    assert_eq!(svc.get_message("s1", last).unwrap().content, "original");
+}
+
+#[test]
+fn manual_mvu_transaction_rolls_back_if_live_write_fails() {
+    let (_dir, svc) = service();
+    let extra = serde_json::json!({"swipe_id":1,"mvu":{"stat_data":{"hp":8}}});
+    let last = svc
+        .add_message("s1", "assistant", "original", extra.clone())
+        .unwrap()
+        .id;
+    svc.db
+        .write()
+        .execute_batch(
+            "CREATE TRIGGER fail_mvu BEFORE INSERT ON session_assistant_vars
+        BEGIN SELECT RAISE(ABORT, 'test'); END;",
+        )
+        .unwrap();
+    assert!(svc
+        .apply_manual_mvu("s1", manual_change(last, last, "retry"))
+        .is_err());
+    assert_eq!(svc.get_message("s1", last).unwrap().extra, extra);
+    assert!(svc.load_assistant_vars("s1").is_empty());
 }

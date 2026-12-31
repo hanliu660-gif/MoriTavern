@@ -11,7 +11,7 @@
  *      (字段写了 action 才会被拦),存量无害赋值经 BASELINE 白名单豁免。
  *
  * 后端分层与冻结检查(2026-09-13 起,落实三结合 L1/L2 边界):
- *   C. `services/task_engine/**` 不得 import `task_service`(任务引擎依赖倒置)。
+ *   C. 禁止重新注册退役的任务服务、控制模块和旧路由。
  *   D. L1(parsing/models/contracts)不得 `use crate::services::`(老层不被上层渗透)。
  *   E. `services/**` 生产代码不得出现 `.expect(`(连接池异常不得 panic 掉请求线程)。
  *   G. `api/**` 不得新增「裸 {error}」响应(错误形状 ratchet,数量不得超基线)。
@@ -44,7 +44,7 @@
  * 新增白名单须写明理由:白名单条目代表「已确认无害、暂不修」,不是「检测不到」。
  */
 
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -367,22 +367,27 @@ function productionLineCount(src) {
 const backendFailures = [];
 const backendWarnings = [];
 
-// --- 规则 C:task_engine 不得依赖 task_service(批次 B 断环) ---
+// --- 规则 C:酒馆服务边界，既检查旧实现也检查在其他文件中重新注册的路由 ---
 {
-  const dir = join(SERVER, 'services', 'task_engine');
-  let hits = 0;
-  for (const f of collect(dir, ['.rs'])) {
-    const src = readFileSync(f, 'utf8');
-    src.split('\n').forEach((line, i) => {
-      if (/^\s*(?:pub(?:\([^)]*\))?\s+)?use\s+crate::services::task_service/.test(line)) {
-        hits++;
-        backendFailures.push(
-          `[C] 任务引擎反向依赖 task_service:${relative(ROOT, f)}:${i + 1}(应经 task_core::TaskBackend 接口)`,
-        );
+  const forbidden = [
+    'services/task_engine', 'services/task_service', 'api/tasks.rs', 'api/exec.rs',
+    'api/computer_use.rs', 'api/extensions.rs', 'api/workspace.rs', 'tools/agent_tools_fs.rs',
+  ];
+  for (const file of forbidden) {
+    if (existsSync(join(SERVER, file))) backendFailures.push('[C] 发现已退役的服务文件 ' + file);
+  }
+  const retired = /["']\/api\/(?:agent|agent-flows|task-executors|tasks|exec|mcp|repo-index|workspace|plugins|skills|computer-use|extensions|screen)(?:\/|["'])/;
+  const services = /\b(?:TaskService|TaskEngine|McpManager|ComputerUseControl|ExtensionHub|register_(?:bash|fs|vision|agent|screenshot)_tools?)\b/;
+  for (const f of [...collect(join(SERVER, 'api'), ['.rs']), join(SERVER, 'lib.rs'), join(SERVER, 'tools/mod.rs')]) {
+    const source = readFileSync(f,'utf8');
+    const limit = productionLineCount(source);
+    source.split('\n').slice(0,limit).forEach((line,i) => {
+      if (/^\s*\/\//.test(line)) return;
+      if (retired.test(line) || services.test(line)) {
+        backendFailures.push('[C] 退役能力被重新接入 ' + relative(ROOT, f) + ':' + (i + 1));
       }
     });
   }
-  if (VERBOSE) console.log(`  [C] task_engine → task_service 违规 import:${hits} 处`);
 }
 
 // --- 规则 D:L1 不得依赖 services ---

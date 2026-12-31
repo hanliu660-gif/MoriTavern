@@ -3,7 +3,7 @@ name = "mori-connectors"
 version = "0.4.5+st.1"
 edition = "2021"
 description = "MoriTavern 多厂商 LLM 连接器(OpenAI / Anthropic / Gemini / Mock 协议适配独立编译单元)"
-license = "MIT"
+license-file = "../../LICENSE"
 
 [dependencies]
 mori-core = { path = "../mori-core" }

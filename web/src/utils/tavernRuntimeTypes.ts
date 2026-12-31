@@ -143,6 +143,8 @@ export interface InjectedPromptWire {
 }
 
 export interface TavernPresetSnapshot {
+  libraryId?: string;
+  prompt_order?: Array<{ identifier: string; enabled: boolean }>;
   name: string;
   settings: Record<string, unknown>;
   prompts: Array<Record<string, unknown>>;

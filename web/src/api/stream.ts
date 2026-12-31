@@ -1,14 +1,4 @@
 // 流式与上传请求底座(SSE 读循环 + multipart 上传)。
-//
-// **收口背景(2026-09-16)**:`/api/chat/send` 与 `/api/tasks/events` 各自逐行复制
-// 「非 2xx 错误体解析 + getReader 读循环 + finish」;4 处 multipart 上传
-// (characters / plugins / settings / world-books)各自手写
-// `throw new Error(body.error ?? '上传失败')`,错误口径与主链路 `client.ts` 的
-// `ApiError` + `apiErrorMessage` 不一致(前端拿到的是无 code 的裸 Error)。
-//
-// 本模块只收敛**共通机制**,流各自的语义保留在调用方:
-//   - 聊天流「必发终态」:非 2xx 时补合成 step + finish 事件复位 generating;
-//   - 任务流「长连接」:非 2xx 时抛 ApiError,由调用方退避重连(重连算法不动)。
 import { ApiError, BASE, apiErrorMessage, authorizedFetch, retryOnUnauthorized } from './client';
 import { createSseFrameParser } from './sseParser';
 

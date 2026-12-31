@@ -180,7 +180,7 @@ describe('蒸馏反馈文案', () => {
 
   it('失败:未开启(400)→ 追加去设置开启的指引;其余错误原样带前缀', () => {
     expect(distillErrorText('跨会话记忆蒸馏未开启,请先在设置中打开 memory_distill_enabled')).toBe(
-      '蒸馏失败:跨会话记忆蒸馏未开启,请先在设置中打开 memory_distill_enabled。可到 设置 → 生成参数 打开「记忆蒸馏」后重试',
+      '蒸馏失败:跨会话记忆蒸馏未开启,请先在设置中打开 memory_distill_enabled。请在「记忆与压缩 → 规则设置」中开启「允许提取跨会话记忆」后重试',
     );
     expect(distillErrorText('会话不存在: s9')).toBe('蒸馏失败:会话不存在: s9');
   });

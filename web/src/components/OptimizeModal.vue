@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import ToolWindowHead from './reader/ToolWindowHead.vue';
 // 优化面板(阶段六 6d):提示词检查 + 一键推荐设置 + 上下文健康度。
-//  - 提示词检查:复用 useAgentPromptEditor 的 promptPreview/previewLoading/loadPromptPreview,
+//  - 提示词检查:复用 useTavernPromptPreview 的 promptPreview/previewLoading/loadPromptPreview,
 //    layers 渲染模板搬自 SettingsModal.vue:388-396;每层内容调 countTokens 显示 token 估算
 //    (懒加载:预览加载后逐层计数;失败静默不阻塞展示)。
 //  - 一键推荐设置:静态常量 RECOMMENDED_SETTINGS,仅勾选项经 store.queueSettingsSave 串行套用。
@@ -9,7 +10,7 @@ import { ref, computed, watch } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useAppStore } from '../store';
 import * as api from '../api';
-import { useAgentPromptEditor } from '../composables/useAgentPromptEditor';
+import { useTavernPromptPreview } from '../composables/useTavernPromptPreview';
 import { useDialogFocus } from '../composables/useDialogFocus';
 import { promptWarningText } from '../utils/promptWarnings';
 import {
@@ -22,11 +23,12 @@ import CacheHealthPanel from './CacheHealthPanel.vue';
 import MemoryPanel from './MemoryPanel.vue';
 import CompactionPanel from './CompactionPanel.vue';
 
+defineProps<{ reader?: boolean }>();
 const store = useAppStore();
 const { lastUsage } = storeToRefs(store);
 // 记忆库按当前角色/会话拉取(store 字段:currentCharacterId / currentSessionId)
-const { currentCharacterId, currentSessionId, appMode } = storeToRefs(store);
-const { promptPreview, previewLoading, previewError, loadPromptPreview } = useAgentPromptEditor();
+const { currentCharacterId, currentSessionId } = storeToRefs(store);
+const { promptPreview, previewLoading, previewError, loadPromptPreview } = useTavernPromptPreview();
 
 /** 每层 token 估算(懒加载:预览就绪后逐层计数;失败保持 undefined 静默) */
 const layerTokens = ref<Array<number | undefined>>([]);
@@ -36,79 +38,65 @@ const stPreview = ref<api.PresetPreviewResponse | null>(null);
 const stPreviewLoading = ref(false);
 const stPreviewError = ref('');
 
+let previewRevision = 0;
 async function refreshPreview(): Promise<void> {
+  const ticket = ++previewRevision;
+  const characterId = currentCharacterId.value;
+  const sessionId = currentSessionId.value;
+  const current = () => ticket === previewRevision && currentCharacterId.value === characterId && currentSessionId.value === sessionId;
   stPreview.value = null;
+  promptPreview.value = null;
   stPreviewError.value = '';
+  previewError.value = '';
   layerTokens.value = [];
-  if (appMode.value !== 'task') {
-    try {
-      const cfg = await api.getPromptInject();
-      if (cfg.mode === 'st_preset' && cfg.st_preset) {
-        stPreviewLoading.value = true;
-        try {
-          stPreview.value = await api.previewPresetMessages({
-            sessionId: currentSessionId.value,
-            characterId: currentCharacterId.value,
-          });
-          tokenCounting.value = true;
-          layerTokens.value = await Promise.all(
-            stPreview.value.messages.map(async (m) => {
-              try {
-                return await api.countTokens([{ role: m.role, content: m.content }]);
-              } catch {
-                return undefined;
-              }
-            }),
-          );
-        } catch (err) {
-          stPreviewError.value = `加载 ST 预设预览失败：${(err as Error).message}`;
-        } finally {
-          stPreviewLoading.value = false;
-          tokenCounting.value = false;
-        }
-        return;
-      }
-    } catch {
-      /* 回退旧版 6 层预览 */
-    }
-  }
-  await loadPromptPreview();
-  if (!promptPreview.value) return;
-  tokenCounting.value = true;
+  stPreviewLoading.value = true;
+  tokenCounting.value = false;
   try {
-    layerTokens.value = await Promise.all(
-      promptPreview.value.layers.map(async (l) => {
-        try {
-          return await api.countTokens([{ role: l.role, content: l.content }]);
-        } catch {
-          return undefined; // 失败静默,不阻塞整体展示
-        }
-      }),
-    );
+    const cfg = await api.getPromptInject(characterId);
+    if (!current()) return;
+    let rows: Array<{role:string;content:string}>;
+    if (cfg.mode === 'st_preset' && cfg.st_preset) {
+      const preview = await api.previewPresetMessages({ sessionId, characterId });
+      if (!current()) return;
+      stPreview.value = preview;
+      rows = preview.messages;
+    } else {
+      await loadPromptPreview();
+      if (!current()) return;
+      const latest = promptPreview.value as api.PromptPreview | null;
+      if (!latest) return;
+      rows = latest.layers;
+    }
+    tokenCounting.value = true;
+    const counts = await Promise.all(rows.map(async ({role, content}) => {
+      try {return await api.countTokens([{role, content}]);}
+      catch {return undefined;}
+    }));
+    if (current()) layerTokens.value = counts;
+  } catch (error) {
+    if (current()) stPreviewError.value = '加载预览失败，请检查连接并重试。' + (error instanceof Error ? error.message : '');
   } finally {
-    tokenCounting.value = false;
+    if (current()) {
+      stPreviewLoading.value = false;
+      tokenCounting.value = false;
+    }
   }
 }
 
-// 切模式后已加载过的预览必须重拉(RTSPLIT-2):本面板没有挂载时自动加载,
-// 不重拉就会一直显示上一个模式的层与告警,而徽标早已换成新模式。
-watch(appMode, () => {
-  if (promptPreview.value || stPreview.value) void refreshPreview();
-});
+watch([currentCharacterId, currentSessionId], () => {
+  if (promptPreview.value || stPreview.value || stPreviewLoading.value) void refreshPreview();
+}, {flush: 'sync'});
 
-// ===== 按模式动态上下文体检 =====
 const cacheGuardEnabled = ref(true);
 const checked = ref<Record<string, boolean>>({});
 const applying = ref(false);
 const applyMsg = ref<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
 const smartItems = computed<SmartRecommendationItem[]>(() =>
-  buildSmartRecommendations(appMode.value, {
+  buildSmartRecommendations({
     cacheGuardEnabled: cacheGuardEnabled.value,
     mvuVarsPosition: store.mvuVarsPosition,
     maxContextTokens: store.maxContextTokens,
-    authorizationMode: store.authorizationMode,
-    maxToolRounds: store.maxToolRounds,
   }),
 );
 const pendingSmartItems = computed(() => smartItems.value.filter((s) => !s.alreadyOptimal));
@@ -157,12 +145,19 @@ async function applyRecommended(): Promise<void> {
 
 // ===== 上下文健康度（内存 lastUsage 优先；重启软件为空时自动兜底读取最近一轮入库记录） =====
 const dbFallbackUsage = ref<api.TokenUsage | null>(null);
+watch([currentCharacterId, currentSessionId], () => { dbFallbackUsage.value = null; }, { flush: 'sync' });
 function onCacheLoaded(diag: api.CacheDiagnostics): void {
   if (diag.cache_guard) {
     cacheGuardEnabled.value = diag.cache_guard.enabled;
   }
-  const latest = diag.entries[diag.entries.length - 1];
-  if (!latest) return;
+  // 未选择会话时缓存窗口覆盖全部请求，不能借用它显示“本会话上次请求”。
+  const sid = currentSessionId.value;
+  if (!sid || diag.session_id !== sid) return;
+  const latest = diag.entries.at(-1);
+  if (!latest || latest.session_id !== sid) {
+    dbFallbackUsage.value = null;
+    return;
+  }
   dbFallbackUsage.value = {
     prompt_tokens: latest.prompt_tokens,
     completion_tokens: latest.completion_tokens,
@@ -199,21 +194,16 @@ useDialogFocus(modalMask, close);
 
 <template>
   <div ref="modalMask" class="sv-modal-mask" @click.self="close">
-    <div class="sv-modal wb-modal">
+    <div class="sv-modal wb-modal" :class="{ readerUsage: reader }" role="dialog" aria-modal="true" :aria-label="reader ? '上下文与缓存' : '优化面板'">
       <!-- 头部 -->
-      <div class="sv-modal-head">
-        <h2 class="flex items-center gap-2">
-          <span class="sv-supreme pink" /> 优化面板
-        </h2>
-        <button class="sv-btn ghost sv-btn-square" @click="close">✕</button>
-      </div>
+      <ToolWindowHead :title="reader ? '上下文与缓存' : '优化面板'" icon="gauge" @close="close" />
 
       <div class="sv-modal-body">
         <!-- 提示词检查 -->
-        <div class="sv-field">
+        <div v-if="!reader" class="sv-field">
           <div class="sv-field-label"><span class="sv-supreme blue" /> 提示词检查</div>
           <p class="sv-note" style="margin: 0 0 var(--space-2); line-height: 1.8">
-            ST 原生预设模式下直接展示真实下发的 <code>messages[]</code> 装配顺序（含缓存护盾前置与 <code>@D</code> 稳态化结果）；非 ST 模式按 6 层结构展示。
+            启用酒馆预设后可查看消息顺序，核对角色资料、世界书和聊天记录的位置。
           </p>
           <button class="sv-btn ghost sv-btn-sm" :disabled="previewLoading || stPreviewLoading || tokenCounting" @click="refreshPreview">
             {{ previewLoading || stPreviewLoading ? '加载中…' : tokenCounting ? '估算中…' : '刷新最终提示词预览' }}
@@ -221,7 +211,7 @@ useDialogFocus(modalMask, close);
           <div v-if="stPreviewError || previewError" class="sv-feedback err" style="margin-top: var(--space-1-5)">{{ stPreviewError || previewError }}</div>
           <div v-if="stPreview" class="sv-stack" style="margin-top: var(--space-2-5)">
             <div class="sv-feedback info">
-              ST 原生预设「{{ stPreview.preset_name }}」真实装配顺序，共 {{ stPreview.count }} 条消息（不含 API Key）。
+              预设「{{ stPreview.preset_name }}」真实装配顺序，共 {{ stPreview.count }} 条消息（不含 API Key）。
             </div>
             <div v-for="(m, i) in stPreview.messages" :key="`st-${m.index}-${m.source_id}`" class="sv-data-row">
               <div class="info">
@@ -257,10 +247,10 @@ useDialogFocus(modalMask, close);
         </div>
 
         <!-- 智能上下文体检（按当前模式动态检测，不再展示过时 64K 或跨模式无关项） -->
-        <div class="sv-field">
+        <div v-if="!reader" class="sv-field">
           <div class="sv-field-label">
             <span class="sv-supreme yellow" />
-            {{ appMode === 'roleplay' ? '角色扮演 · 智能上下文体检' : '任务模式 · 智能上下文体检' }}
+            上下文体检
           </div>
           <p class="sv-note" style="margin: 0 0 var(--space-2); line-height: 1.8">
             {{
@@ -301,8 +291,21 @@ useDialogFocus(modalMask, close);
           <div v-if="applyMsg" class="sv-feedback" :class="applyMsg.kind" style="margin-top: var(--space-1-5)">{{ applyMsg.text }}</div>
         </div>
 
+        <div v-if="reader" class="readerUsageSummary">
+          <strong>当前上下文</strong>
+          <span v-if="store.maxContextTokens > 0 && store.contextTokens > 0">
+            {{ store.contextTokens.toLocaleString() }} / {{ store.maxContextTokens.toLocaleString() }} token
+          </span>
+          <span v-else>暂无用量记录</span>
+          <progress
+v-if="store.maxContextTokens > 0 && store.contextTokens > 0"
+            aria-label="上下文用量" :value="store.contextTokens" :max="store.maxContextTokens" />
+          <p v-if="effectiveUsage" class="sv-note">
+            上次请求 · 输入 {{ effectiveUsage.prompt_tokens.toLocaleString() }}，输出 {{ effectiveUsage.completion_tokens.toLocaleString() }} token
+          </p>
+        </div>
         <!-- 上下文健康度 -->
-        <div class="sv-field">
+        <div v-else class="sv-field">
           <div class="sv-field-label"><span class="sv-supreme green" /> 上下文健康度</div>
           <p class="sv-note" style="margin: 0 0 var(--space-2); line-height: 1.8">
             缓存命中率 = 缓存命中 token ÷ prompt token(DeepSeek 等提供商);无缓存字段时不显示。
@@ -333,13 +336,13 @@ useDialogFocus(modalMask, close);
         </div>
 
         <!-- 缓存健康(近 N 轮加权命中率 / 费用估算 / 四级水位,数据来自 /api/diagnostics/cache) -->
-        <CacheHealthPanel :session-id="currentSessionId ?? undefined" @loaded="onCacheLoaded" />
+        <CacheHealthPanel :reader="reader" :session-id="currentSessionId ?? undefined" @loaded="onCacheLoaded" />
 
         <!-- 记忆库(当前角色跨会话记忆:蒸馏 / 补录 / 注入开关,数据来自 /api/memory) -->
-        <MemoryPanel :character-id="currentCharacterId" :session-id="currentSessionId" />
+        <MemoryPanel v-if="!reader" :character-id="currentCharacterId" :session-id="currentSessionId" />
 
         <!-- 上下文压缩（可视可编辑摘要 + 副 API + 大总结归档） -->
-        <div class="sv-field">
+        <div v-if="!reader" class="sv-field">
           <div class="sv-field-label"><span class="sv-supreme purple" /> 上下文压缩</div>
           <p class="sv-note" style="margin: 0 0 var(--space-2); line-height: 1.8">
             当前上下文占比
@@ -351,9 +354,16 @@ useDialogFocus(modalMask, close);
         </div>
       </div>
 
-      <div class="sv-modal-foot">
+      <div v-if="!reader" class="sv-modal-foot">
         <button class="sv-btn primary" @click="close">完成</button>
       </div>
     </div>
   </div>
 </template>
+
+<style scoped>
+.readerUsageSummary { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:10px; margin:4px 0 18px; font-size:14px }
+.readerUsageSummary progress { width:100%; height:8px; accent-color:var(--sv-pink-deep) }
+.readerUsageSummary p { margin:0 }
+.readerUsage .sv-modal-body { overflow-wrap:anywhere }
+</style>

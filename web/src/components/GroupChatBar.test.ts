@@ -21,6 +21,52 @@ describe('GroupChatBar', () => {
     store.currentSessionId = 'sg-1';
   });
 
+  const group = (session_id: string) => ({
+    group: {
+      session_id, name: session_id, member_ids: ['c1', 'c2'], muted_ids: [],
+      strategy: 'natural' as const, next_speaker_id: null, last_speaker_id: null, updated_at: '',
+    },
+    members: [{ id: 'c1', name: session_id, chara_name: session_id, avatar_file: null, muted: false }],
+  });
+
+  it.each(['成员读取', '点将'])('%s 的旧回包不覆盖后来打开的群聊', async mode => {
+    const store = useAppStore();
+    let release!: (value: ReturnType<typeof group>) => void;
+    const delayed = new Promise<ReturnType<typeof group>>(resolve => { release = resolve; });
+    vi.mocked(api.getSessionGroupChat).mockImplementation(async id => group(id));
+    if (mode === '成员读取') vi.mocked(api.getSessionGroupChat).mockReturnValueOnce(delayed);
+    else vi.mocked(api.setGroupNextSpeaker).mockReturnValueOnce(delayed);
+    const bar = mount(GroupChatBar);
+    try {
+      await flushPromises();
+      if (mode === '点将') await bar.get('.kd-gbar-pill').trigger('click');
+      store.chatRevision++;
+      store.currentSessionId = 'sg-2';
+      await flushPromises();
+      release(group('sg-1'));
+      await flushPromises();
+      expect(bar.get('.kd-gbar-name').text()).toBe('sg-2');
+    } finally { bar.unmount(); }
+  });
+
+  it('会话不可用时拒绝点将、背景切换和接话，再次可用后恢复操作', async () => {
+    const store = useAppStore();
+    vi.mocked(api.getSessionGroupChat).mockResolvedValue(group('sg-1'));
+    store.chatLoadFailure = 'history';
+    const reply = vi.spyOn(store, 'triggerGroupReply').mockResolvedValue({ accepted: true });
+    const bar = mount(GroupChatBar);
+    try {
+      await flushPromises();
+      for (const item of bar.findAll('.kd-gbar-pill, .kd-gbar-role, .kd-gbar-act.primary')) {
+        expect(item.attributes('disabled')).toBeDefined();
+      }
+      expect(reply).not.toHaveBeenCalled();
+      store.chatLoadFailure = null;
+      await flushPromises();
+      expect(bar.get('.kd-gbar-pill').attributes('disabled')).toBeUndefined();
+    } finally { bar.unmount(); }
+  });
+
   it('renders nothing for non-group sessions', async () => {
     vi.mocked(api.getSessionGroupChat).mockResolvedValue({ group: null, members: [] });
     const wrapper = mount(GroupChatBar);

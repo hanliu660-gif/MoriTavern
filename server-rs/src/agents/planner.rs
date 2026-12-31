@@ -7,19 +7,15 @@ pub const DIRECT_STEP_PROMPT: &str = "【本步指令·正文】严格依据上�
      服从用户字数与风格要求,用户提问必须正面回答。";
 
 /// agent 正文步在通用正文指令之后追加的工具说明(deep 主生成无工具,不追加)。
-pub const DIRECT_STEP_TOOL_SUFFIX: &str = "你可以通过 function calling 自主调用下方列出的工具:\
-     需要随机数用 role、联网查最新信息用 search、读世界书/角色资料用 read、写对话气泡或文件用 write、\
-     需要后台并行处理子任务用 agentgo;需要时再调用,不必每轮都调。";
+pub const DIRECT_STEP_TOOL_SUFFIX: &str = "你可以通过 function calling 自主调用以下酒馆工具，需要掷骰时用 role，查阅世界书和角色时用 read。仅在需要时调用。";
 
 /// 规划器(与 Node 版 planner.ts 对齐)
 use crate::models::types::{Plan, PlanStep};
-use crate::services::agent_flow_service::resolve_graph;
 use crate::tools::tool_sets::ARCHIVE_TOOLS;
 
 /// fast: 单步直接生成;deep/agent: 草稿(隐藏) → 正文 → 反思(强制批判+定点修改)
 /// → 归档与词条同步(RPFLOW-2);
 /// agent 的正文步启用完整 function calling 工具循环(模型可多轮自主调用工具);
-/// custom: 自定义流程(见 make_custom_plan),由设置中编辑的步骤序列驱动。
 pub fn make_plan(user_input: &str, mode: &str) -> Plan {
     if mode == "agent" {
         let _ = user_input;
@@ -52,7 +48,7 @@ pub fn make_plan(user_input: &str, mode: &str) -> Plan {
                 archive_step(),
             ],
             summary:
-                "Agent 模式:草稿(隐藏) → 正文(工具循环) → 强制批判与修改(最多 4 次) → 归档与词条同步。"
+                "酒馆工具 · 草稿(隐藏) → 正文(工具循环) → 强制批判与修改(最多 4 次) → 归档与词条同步。"
                     .into(),
         }
     } else if mode == "deep" {
@@ -81,7 +77,7 @@ pub fn make_plan(user_input: &str, mode: &str) -> Plan {
                 },
                 archive_step(),
             ],
-            summary: "深度模式:草稿(隐藏) → 正文 → 强制批判与修改(最多 2 次) → 归档与词条同步。"
+            summary: "润色回复 · 草稿(隐藏) → 正文 → 强制批判与修改(最多 2 次) → 归档与词条同步。"
                 .into(),
         }
     } else {
@@ -93,7 +89,7 @@ pub fn make_plan(user_input: &str, mode: &str) -> Plan {
                 generates: Some(true),
                 ..Default::default()
             }],
-            summary: "快速模式:直接生成回复".into(),
+            summary: "直接回复 · 直接生成回复".into(),
         }
     }
 }
@@ -119,17 +115,13 @@ pub const DRAFT_PROMPT: &str = "【本步指令·草稿】为 {{char}} 的下一
      只输出草稿本身,不要写正文,不要解释,不要复述用户输入。";
 
 /// 归档步(RPFLOW-2:deep/agent 流程第 4 步;产物不进正文,失败不影响本轮):
-/// 更新角色文件区的 大纲.md / 人物关系.md,并按开关同步世界书词条
 /// (绿灯=触发条目可更新;蓝灯=常驻条目不改写,改为新建绿灯条目)。
 pub const ARCHIVE_PROMPT: &str = "【本步指令·归档与同步】本步不面向用户,不要输出给用户看的正文。\
      按顺序处理,无变化就跳过(不要为打卡而写入):\
-     ① 用 read(type=file) 查看角色文件区的 大纲.md 与 人物关系.md(系统已按当前会话自动隔离,不存在则用 create 新建);\
-     依据本轮正文只更新有变化的部分——大纲.md 记剧情主线与当前进展,人物关系.md 记角色关系与状态变化;\
-     保持精炼(每次增量几十字以内),不要复述全文。\
-     ② 若本轮剧情推演导致角色设定或世界观发生变化:先用 read(type=world_book) 查看相关条目,\
+     若本轮剧情推演导致角色设定或世界观发生变化:先用 read(type=world_book) 查看相关条目,\
      再用 worldbook_update(topic, content, keywords) 写入最新情况——对应条目是绿灯(触发)条目则更新它;\
      是蓝灯(常驻)条目则**不要改写它**,改为新建一条绿灯条目。\
-     ③ 无变化时不要做任何写入。完成后用一两句话报告你做了什么。";
+     无变化时不要做任何写入。完成后用一两句话报告你做了什么。";
 
 /// 归档步骤构造(deep/agent 共用):工具白名单 = [`ARCHIVE_TOOLS`](只按名单释放;
 /// `worldbook_update` 不在默认工具列表内,见 tools::tool_sets::META_TOOLS)。
@@ -142,32 +134,6 @@ fn archive_step() -> PlanStep {
         tools: Some(ARCHIVE_TOOLS.iter().map(|s| s.to_string()).collect()),
         ..Default::default()
     }
-}
-
-/// 自定义流程(custom 模式):按用户配置的步骤序列构建计划。
-/// 过滤 disabled 步骤;兜底校验至少一个会生成的 direct 步骤(由 PUT /api/agent-flows
-/// 的 validate_flow 强制,此处防御外部手改配置后再次兜底)。
-pub fn make_custom_plan(steps: &[PlanStep]) -> Result<Plan, String> {
-    let active: Vec<PlanStep> = steps.iter().filter(|s| s.enabled).cloned().collect();
-    if active.is_empty() {
-        return Err("自定义流程为空:请先在设置中启用至少一个步骤".into());
-    }
-    if !active
-        .iter()
-        .any(|s| s.action == "direct" && s.generates == Some(true))
-    {
-        return Err("自定义流程缺少生成步骤:至少需要一个「生成正文」的 direct 步骤".into());
-    }
-    // 二维流程:聊天侧按**拓扑序线性化**(聊天不并行,分支结构被忽略——见
-    // docs/契约.md「Agent 执行流程(custom 模式)」执行语义);线性兼容流程顺序不变。
-    // 图合法性由保存期 validate_flow 保证,此处按同一原语再解析一次做兜底。
-    let graph = resolve_graph(&active)?;
-    let ordered: Vec<PlanStep> = graph.order.iter().map(|&i| active[i].clone()).collect();
-    let summary = format!("自定义流程:共 {} 步", ordered.len());
-    Ok(Plan {
-        steps: ordered,
-        summary,
-    })
 }
 
 /// 判断输入是否像计算式(角色扮演防误触发):
@@ -400,7 +366,7 @@ mod tests {
         let p = make_plan("你好", "fast");
         assert_eq!(p.steps.len(), 1);
         assert_eq!(p.steps[0].action, "direct");
-        assert_eq!(p.summary, "快速模式:直接生成回复");
+        assert_eq!(p.summary, "直接回复 · 直接生成回复");
     }
 
     #[test]
@@ -444,7 +410,7 @@ mod tests {
             "正文步应提 function calling: {sp}"
         );
         assert!(
-            sp.contains("role") && sp.contains("search"),
+            sp.contains("role") && sp.contains("read") && !sp.contains("search"),
             "正文步应含工具名: {sp}"
         );
         assert!(
@@ -459,8 +425,8 @@ mod tests {
         assert_eq!(ar.action, "archive");
         let ap = ar.system_prompt.as_deref().unwrap_or("");
         assert!(
-            ap.contains("大纲.md") && ap.contains("人物关系.md"),
-            "归档步应点名两份 md: {ap}"
+            !ap.contains(".md") && ap.contains("read(type=world_book)"),
+            "归档仅使用世界书词条: {ap}"
         );
         assert!(
             ap.contains("worldbook_update"),
@@ -555,83 +521,5 @@ mod tests {
         assert_eq!(extract_expression("帮我算一下 12.5*2"), "12.5*2");
         assert_eq!(extract_expression("计算 3.14*4"), "3.14*4");
         assert_eq!(extract_expression("0.5+0.25"), "0.5+0.25");
-    }
-
-    #[test]
-    fn custom_plan_filters_disabled_steps() {
-        let steps = vec![
-            PlanStep {
-                id: "a".into(),
-                name: "理解".into(),
-                enabled: false,
-                goal: "理解意图".into(),
-                action: "direct".into(),
-                generates: Some(false),
-                ..Default::default()
-            },
-            PlanStep {
-                id: "b".into(),
-                name: "生成".into(),
-                enabled: true,
-                goal: "生成正文".into(),
-                action: "direct".into(),
-                generates: Some(true),
-                ..Default::default()
-            },
-            PlanStep {
-                id: "c".into(),
-                name: "反思".into(),
-                enabled: true,
-                goal: "检查质量".into(),
-                action: "reflect".into(),
-                generates: None,
-                ..Default::default()
-            },
-        ];
-        let plan = make_custom_plan(&steps).unwrap();
-        assert_eq!(plan.steps.len(), 2, "disabled 步骤应被过滤");
-        assert_eq!(plan.steps[0].id, "b");
-        assert_eq!(plan.steps[1].action, "reflect");
-        assert_eq!(plan.summary, "自定义流程:共 2 步");
-    }
-
-    #[test]
-    fn custom_plan_empty_rejected() {
-        assert!(make_custom_plan(&[]).is_err());
-        let disabled = vec![PlanStep {
-            id: "a".into(),
-            name: "禁用".into(),
-            enabled: false,
-            goal: "g".into(),
-            action: "direct".into(),
-            generates: Some(true),
-            ..Default::default()
-        }];
-        assert!(make_custom_plan(&disabled).is_err());
-    }
-
-    #[test]
-    fn custom_plan_missing_generating_step_rejected() {
-        let steps = vec![
-            PlanStep {
-                id: "a".into(),
-                name: "理解".into(),
-                enabled: true,
-                goal: "理解意图".into(),
-                action: "direct".into(),
-                generates: Some(false),
-                ..Default::default()
-            },
-            PlanStep {
-                id: "b".into(),
-                name: "反思".into(),
-                enabled: true,
-                goal: "检查质量".into(),
-                action: "reflect".into(),
-                generates: None,
-                ..Default::default()
-            },
-        ];
-        assert!(make_custom_plan(&steps).is_err());
     }
 }

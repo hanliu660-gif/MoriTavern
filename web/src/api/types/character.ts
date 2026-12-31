@@ -8,12 +8,16 @@ export interface CharacterRecord {
   file_path: string;
   avatar_path: string | null;
   data_raw?: Record<string, unknown>;
+  /** 列表与详情的标签。仅旧宿主可能不返回。 */
+  tags?: string[];
   /** 开场白(first_mes) */
   first_mes?: string;
   /** 备用开场列表(alternate_greetings;与 first_mes 组成多开场) */
   alternate_greetings?: string[];
   /** 角色卡正则脚本(用于消息 HTML 渲染) */
   regex_scripts?: RegexScript[];
+  /** 仅详情返回。原库未替换的卡为空字符串，导入替换或整库恢复的卡为新代次。 */
+  script_authorization_generation?: string;
   /** 角色卡内嵌插件检测结果(酒馆助手等;仅详情接口返回) */
   card_plugins?: CardPluginInfo[];
   /** 卡元数据(远程资源页 TavernHelper shim 口令推导用;列表/详情均携带) */
@@ -77,7 +81,7 @@ export interface SessionInfo {
   updated_at: string;
 }
 
-/** 会话 + 角色名 + 消息数(聊天记录面板) */
+/** 会话 + 角色名 + 消息数(角色档案) */
 export interface SessionWithCharacter extends SessionInfo {
   character_name?: string | null;
   message_count?: number;

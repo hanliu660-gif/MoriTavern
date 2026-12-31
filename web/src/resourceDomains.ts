@@ -9,7 +9,9 @@
 //
 // 记忆落 localStorage(与 renderHtmlOverrides 同族的本机偏好,不进 settings.json,
 // 不新增设置字段);键值:域名(host,含端口)的 JSON 数组,小写。
-const STORAGE_KEY = 'kedai.resource-allowed-domains';
+import { libraryScopedKey } from './libraryScope';
+
+const STORAGE_KEY = libraryScopedKey('kedai.resource-allowed-domains');
 
 /** 取 URL 的域名(host,含端口,小写);非法 URL 返回 null(调用方按未授权处理)。 */
 export function resourceDomainOf(url: string): string | null {

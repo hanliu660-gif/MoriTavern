@@ -204,10 +204,7 @@ pub async fn extract_and_persist_with_mode(
         tool_choice: crate::models::types::ToolChoice::None,
         connection_id: None,
         parallel_tool_calls: None,
-        step_budget: None,
-        semantic_guard: None,
         response_format: Some(crate::models::types::ResponseFormat::Json),
-        focused_action: false,
         reasoning_effort: None,
     };
     let chunks = conn

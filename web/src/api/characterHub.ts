@@ -59,7 +59,13 @@ export async function getCharacterOverview(id: string): Promise<CharacterOvervie
   const res = await request<{ ok: boolean; overview: CharacterOverview }>(
     `/characters/${encodeURIComponent(id)}/overview`,
   );
-  return res.overview;
+  const data = res?.overview;
+  if (res?.ok !== true || !data || data.character_id !== id || !data.stats
+    || typeof data.stats !== 'object' || Array.isArray(data.stats)
+    || !Array.isArray(data.sessions) || !Array.isArray(data.tags) || !data.tags.every(t => typeof t === 'string')) {
+    throw new Error('角色档案未能完整读取，请重新打开。');
+  }
+  return data;
 }
 
 export async function recordCharacterPlaytime(

@@ -5,9 +5,8 @@ pub use crate::api::chat_outbound::prepare_outbound;
 pub use crate::api::chat_raw::{generate_raw, GenerateRawBody, GenerateRawMessage};
 use crate::api::json_body::JsonBody;
 use crate::api::{db_err, err_status};
-use crate::models::types::{GenerationParams, ImageRef, PlanStep, SseEvent};
+use crate::models::types::{GenerationParams, ImageRef, SseEvent};
 use crate::services::image_service::{ImageService, MAX_IMAGES_PER_MESSAGE, MAX_TOTAL_IMAGE_BYTES};
-use crate::services::prompt_inject_service::{output_budget_for_word_count, InjectMode};
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::sse::Event;
@@ -118,6 +117,8 @@ pub struct CompactStatusQuery {
 
 #[derive(Deserialize)]
 pub struct UpdateCompactBody {
+    #[serde(default)]
+    pub expected: Option<crate::services::session_service::CompactionRecord>,
     pub session_id: String,
     pub summary: String,
 }
@@ -181,8 +182,13 @@ pub async fn send(
     let mode = match body.agent_mode.as_deref() {
         Some("agent") => "agent",
         Some("deep") => "deep",
-        Some("custom") => "custom",
-        _ => "fast",
+        Some("fast") | None => "fast",
+        _ => {
+            return err_status(
+                "请选择直接回复、润色回复或酒馆工具",
+                StatusCode::BAD_REQUEST,
+            )
+        }
     };
     // 请求体优先，否则用运行期设置快照；不持锁跨 await。
     let (mut params, max_context_tokens) = {
@@ -199,96 +205,19 @@ pub async fn send(
                 tool_choice: crate::models::types::ToolChoice::Auto,
                 connection_id: None,
                 parallel_tool_calls: None,
-                step_budget: None,
-                semantic_guard: None,
                 response_format: None,
-                focused_action: false,
                 reasoning_effort: body.reasoning_effort.clone(),
             },
             Some(s.max_context_tokens),
         )
     };
-    // 简单模式注入的输出预算协调(R1):字数要求 > 当前输出上限时自动上调,
-    // 否则思考模型推理占用预算后回复被截断,表现为「注入不生效」。
-    {
-        let inj = state
-            .prompt_inject
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get()
-            .clone();
-        if inj.mode == InjectMode::Simple
-            && inj.simple.word_count_enabled
-            && inj.simple.word_count > 0
-        {
-            let before = params.max_tokens;
-            params.max_tokens =
-                output_budget_for_word_count(inj.simple.word_count, params.max_tokens);
-            if params.max_tokens != before {
-                tracing::info!(
-                    word_count = inj.simple.word_count,
-                    max_tokens_before = before,
-                    max_tokens_after = params.max_tokens,
-                    "简单模式字数注入:输出预算自动上调"
-                );
-            }
-        }
-    }
-    // AGENT 模式:把工具定义下发给模型(function calling);其余模式不启用
-    // (custom 模式由引擎按步骤的工具配置注入)。多步变量工具(get_state/apply_patch)
-    // 不进正文默认列表——它们只服务于多步变量驱动器与显式白名单,泄漏进正文会
-    // 诱导模型在正文轮里误用变量补丁通道。
+
     if mode == "agent" {
-        // 聊天没有任务身份与工作区，排除工作区族、任务回读与正文元工具。
-        // 截图另按全局开关过滤，与任务侧共用 filter_screenshot 判据。
-        params.tools = crate::tools::tool_sets::exclude_task_context(
-            crate::tools::tool_sets::exclude_workspace(crate::tools::tool_sets::exclude_meta(
-                state.tool_registry.list_definitions(),
-            )),
-        );
-        params.tools = crate::tools::tool_sets::filter_screenshot(
-            params.tools,
-            state.settings_snapshot().vision_screenshot_enabled,
-        );
-    }
-    // 自定义流程(custom 模式):校验启用与合法性,步骤快照随请求传入引擎
-    let mut flow_steps: Vec<PlanStep> = Vec::new();
-    if mode == "custom" {
-        let flow = match state.flow.lock().unwrap_or_else(|e| e.into_inner()).get() {
-            Some(f) => f.clone(),
-            // 流程库为空或未选中(仅删除全部流程后出现)
-            None => {
-                return err_status(
-                    "未选择执行流程:请先在设置中新建或选择一个 Agent 执行流程",
-                    StatusCode::BAD_REQUEST,
-                );
-            }
-        };
-        if !flow.enabled || flow.steps.is_empty() {
-            return err_status(
-                "自定义模式需要先在设置中启用并保存执行流程",
-                StatusCode::BAD_REQUEST,
-            );
+        params.tools =
+            crate::tools::tool_sets::exclude_meta(state.tool_registry.list_definitions());
+        if !state.image_gen.is_enabled() {
+            params.tools.retain(|tool| tool.name != "generate_image");
         }
-        if let Err(e) = state
-            .flow
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .validate(&flow)
-        {
-            return err_status(format!("执行流程配置无效:{e}"), StatusCode::BAD_REQUEST);
-        }
-        flow_steps = match state
-            .flow
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .chat_flow_steps(&flow)
-        {
-            Ok(steps) => steps,
-            Err(e) => {
-                return err_status(format!("执行流程配置无效:{e}"), StatusCode::BAD_REQUEST);
-            }
-        };
     }
 
     const MAX_GENERATION_TOKENS: u32 = 131_072;
@@ -348,6 +277,12 @@ pub async fn send(
     }
 
     if let Some(ref ov) = body.outbound_override {
+        if ov.source_revision.is_empty() {
+            return err_status(
+                "脚本消息缺少历史版本，请刷新客户端后重试",
+                StatusCode::BAD_REQUEST,
+            );
+        }
         if let Err(e) = ov.validate_and_convert() {
             return err_status(e, StatusCode::BAD_REQUEST);
         }
@@ -507,11 +442,6 @@ pub async fn send(
         mode: mode.to_string(),
         params,
         max_context_tokens,
-        flow: if mode == "custom" {
-            Some(flow_steps)
-        } else {
-            None
-        },
         regenerate_assistant_id: body.regenerate_assistant_id,
         continue_assistant_id: body.continue_assistant_id,
         injected_prompts,
@@ -627,17 +557,19 @@ pub async fn compact_status(
             "pending_compactable": 0,
             "latest": null,
             "history": [],
+            "edit_backups": [],
         }))
         .into_response();
     }
     let sessions = state.sessions.clone();
     let sid_q = sid.clone();
-    let (msgs, latest, history) = match state
+    let (msgs, latest, history, edit_backups) = match state
         .db_call(move || {
             (
                 sessions.get_messages(&sid_q),
                 sessions.get_compaction_detail(&sid_q),
                 sessions.list_compactions(&sid_q),
+                sessions.compaction_edit_backups(&sid_q),
             )
         })
         .await
@@ -697,6 +629,7 @@ pub async fn compact_status(
         "pending_compactable": pending_compactable,
         "latest": latest_json,
         "history": history_json,
+        "edit_backups": edit_backups,
     }))
     .into_response()
 }
@@ -706,6 +639,9 @@ pub async fn update_compact_prefs(
     State(state): State<Arc<AppState>>,
     JsonBody(prefs): JsonBody<crate::services::compaction_prefs::CompactionPrefs>,
 ) -> Response {
+    if let Err(e) = prefs.check_window() {
+        return err_status(e, StatusCode::BAD_REQUEST);
+    }
     match prefs.save(&state.config.data_dir) {
         Ok(()) => Json(json!({ "ok": true, "prefs": state.engine.load_compaction_prefs() }))
             .into_response(),
@@ -713,7 +649,19 @@ pub async fn update_compact_prefs(
     }
 }
 
-/// POST /api/chat/compact:手动压缩会话历史(支持副 API 与保留条数覆盖，off 模式也可显式触发)。
+/// GET /api/chat/compact/progress 只返回阶段与计数。
+pub async fn compact_progress(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<CompactStatusQuery>,
+) -> Response {
+    let sid = q.session_id.unwrap_or_default();
+    if sid.trim().is_empty() {
+        return err_status("缺少 session_id", StatusCode::BAD_REQUEST);
+    }
+    Json(state.engine.compaction_progress(&sid)).into_response()
+}
+
+/// POST /api/chat/compact：同一入口完成增量摘要与出处索引。
 pub async fn compact(
     State(state): State<Arc<AppState>>,
     JsonBody(body): JsonBody<CompactBody>,
@@ -729,12 +677,12 @@ pub async fn compact(
     }
     match state
         .engine
-        .compact_session_with_keep(&sid, body.keep_recent)
+        .compact_with_sources(&sid, body.keep_recent)
         .await
     {
-        Ok(compacted) => {
+        Ok((compacted, indexed_segments)) => {
             let detail = state.sessions.get_compaction_detail(&sid);
-            Json(json!({ "ok": true, "compacted": compacted, "latest": detail })).into_response()
+            Json(json!({ "ok": true, "compacted": compacted, "indexed_segments":indexed_segments, "latest": detail })).into_response()
         }
         Err(e) => err_status(&e, StatusCode::BAD_REQUEST),
     }
@@ -751,10 +699,11 @@ pub async fn update_compact(
     if state.engine.is_active(&body.session_id) {
         return err_status("该会话正在生成中,暂不能修改摘要", StatusCode::CONFLICT);
     }
-    match state
-        .engine
-        .update_compaction_summary(&body.session_id, &body.summary)
-    {
+    match state.engine.update_compaction_summary(
+        &body.session_id,
+        &body.summary,
+        body.expected.as_ref(),
+    ) {
         Ok(record) => Json(json!({ "ok": true, "latest": record })).into_response(),
         Err(e) => err_status(&e, StatusCode::BAD_REQUEST),
     }
@@ -794,8 +743,14 @@ pub async fn rollback_compact(
     if state.engine.is_active(&sid) {
         return err_status("该会话正在生成中,暂不能回退", StatusCode::CONFLICT);
     }
-    match state.engine.rollback_compaction(&sid) {
-        Ok(rolled_back) => Json(json!({ "ok": true, "rolled_back": rolled_back })).into_response(),
+    use crate::services::session_service::CompactionRollback;
+    match state.sessions.rollback_compaction_detail(&sid) {
+        Ok(outcome) => Json(json!({
+            "ok": true,
+            "rolled_back": outcome != CompactionRollback::Empty,
+            "index_only": outcome == CompactionRollback::IndexOnly,
+        }))
+        .into_response(),
         Err(e) => err_status(&e, StatusCode::INTERNAL_SERVER_ERROR),
     }
 }

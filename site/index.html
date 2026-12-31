@@ -1,221 +1,142 @@
-<!DOCTYPE html>
-<html lang="zh-CN" data-palette="mori">
+<!doctype html>
+<html lang="zh-CN">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="color-scheme" content="light dark" />
-  <script>
-    (function () {
-      try {
-        var r = document.documentElement;
-        var p = localStorage.getItem('mori_site_palette');
-        if (p && ['mori','synth','clay','aqua','glass'].indexOf(p) !== -1) r.setAttribute('data-palette', p);
-        var s = localStorage.getItem('mori_site_color_scheme');
-        if (s !== 'dark' && s !== 'light') {
-          var leg = localStorage.getItem('mori_site_dark');
-          if (leg === '1') s = 'dark';
-          else if (leg === '0') s = 'light';
-        }
-        var m = document.querySelector('meta[name="color-scheme"]');
-        if (m) m.content = s || 'light dark';
-        var dark = s === 'dark' || (!s && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
-        if (dark) r.setAttribute('data-theme', 'dark');
-        else r.removeAttribute('data-theme');
-      } catch (_) {}
-    })();
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>森屿酒馆 MoriTavern · 与角色相遇，把故事写下去</title>
+  <meta name="description" content="森屿酒馆是一个以阅读为中心的 AI 角色扮演应用。导入角色卡、连接模型，沿着对话写出不同的故事分支。可在线试读《潮声来信》。">
+  <link rel="icon" href="./assets/sail.svg">
+  <link rel="preload" as="image" href="./assets/harbor.webp" fetchpriority="high">
+  <script data-initial-scheme>
+    try {
+      const scheme = localStorage.getItem('mori_site_color_scheme');
+      if (scheme === 'dark' || (scheme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches)) document.documentElement.dataset.theme = 'dark';
+    } catch {}
   </script>
-  <title>MoriTavern（森屿酒馆）— 原生多端 AI 角色扮演客户端</title>
-  <meta name="description" content="MoriTavern（森屿酒馆）：基于 Rust + Vue 3 + Tauri 2 构建的开源本地 AI 角色扮演客户端与智能体工作台，Windows 与 Android 原生直装，免装 Termux，MIT 开源免费。" />
-  <link rel="icon" href="./favicon.ico" />
-  <link rel="stylesheet" href="./assets/site-common.css" />
-  <link rel="stylesheet" href="./assets/home-page.css" data-page-css="home" />
+  <link rel="stylesheet" href="./assets/site-common.css">
+  <link rel="stylesheet" href="./assets/home-page.css">
 </head>
 <body data-mori-page="home">
   <header class="site-header">
     <div class="site-header-inner">
-      <a class="site-brand" href="./index.html">
-        <img src="./logo.png" alt="MoriTavern 图标" width="32" height="32" />
-        <span class="site-brand-name">
-          <span>MoriTavern<span class="site-brand-extra"> · 森屿酒馆</span></span>
-          <span id="nav-ver" class="ver-pill">v0.5.3</span>
-        </span>
-      </a>
-
-      <nav class="site-nav" aria-label="主导航">
-        <button type="button" class="site-menu-btn" popovertarget="site-menu" popovertargetaction="toggle" aria-controls="site-menu">
-          <span aria-hidden="true">☰</span>
-          <span>菜单</span>
-        </button>
-        <ul id="site-menu" class="site-menu" popover="auto">
-          <li><a href="./index.html" aria-current="page">首页</a></li>
-          <li><a href="./downloads.html">下载</a></li>
-          <li><a href="./docs/index.html">文档</a></li>
-          <li><a href="./docs/agent-workspace.html">Agent</a></li>
-          <li><a href="./docs/sync-server.html">多端同步</a></li>
-          <li><a href="./docs/widget-plugin-sdk.html">API</a></li>
-          <li><a href="./docs/changelog.html">更新日志</a></li>
-          <li class="menu-mobile-only"><a href="https://github.com/hanliu660-gif/MoriTavern" target="_blank" rel="noopener">GitHub ↗</a></li>
-        </ul>
+      <a class="site-brand" href="./index.html"><svg viewBox="0 0 44 44" width="39" height="39" fill="none" aria-hidden="true">
+  <path d="M22 4C12 13 8 19 5 27l13-3L22 4Zm2 5-2 15 13 4L24 9Z" fill="currentColor"/>
+  <path d="M3 31c14-9 24 7 38-2C32 46 16 28 3 35zM32 2l1.4 4.6L38 8l-4.6 1.4L32 14l-1.4-4.6L26 8l4.6-1.4L32 2Z" fill="var(--gilt)"/>
+</svg><span>森屿酒馆</span></a>
+      <nav class="site-links" id="site-menu" aria-label="主导航">
+        <a href="./index.html" aria-current="page">首页</a>
+        <a href="./downloads.html">下载中心</a>
+        <a href="./docs/index.html">使用指南</a>
+        <a href="./docs/changelog.html">更新日志</a>
+        <a class="nav-small" href="./platforms.html">所有平台</a>
       </nav>
-
       <div class="site-tools">
-        <div class="palette-dots" role="group" aria-label="切换站点皮肤">
-          <button type="button" class="palette-dot active" data-set-palette="mori" title="森屿木屋" aria-label="森屿木屋皮肤" style="background:#c69638"></button>
-          <button type="button" class="palette-dot" data-set-palette="synth" title="实体合成器" aria-label="实体合成器皮肤" style="background:#ef5a08"></button>
-          <button type="button" class="palette-dot" data-set-palette="clay" title="重浮雕陶瓷" aria-label="重浮雕陶瓷皮肤" style="background:#24614b"></button>
-          <button type="button" class="palette-dot" data-set-palette="aqua" title="晨露晶透" aria-label="晨露晶透皮肤" style="background:#33b07f"></button>
-          <button type="button" class="palette-dot" data-set-palette="glass" title="深海液态玻璃" aria-label="深海液态玻璃皮肤" style="background:#38bdf8"></button>
-        </div>
-        <button type="button" class="t-pill" data-theme-toggle aria-pressed="false">🌙 黑夜</button>
-        <a class="t-pill nav-gh-desktop" href="https://github.com/hanliu660-gif/MoriTavern" target="_blank" rel="noopener">GitHub ↗</a>
+        <button class="scheme" type="button" data-theme-toggle aria-label="切换明暗主题"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.7 13.4A9 9 0 0 1 10.6 3.3a9 9 0 1 0 10.1 10.1Z"/><path d="M17.5 3v5M15 5.5h5"/></svg><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg></button>
+        <a class="git-link" href="https://github.com/hanliu660-gif/MoriTavern" aria-label="GitHub 项目" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .9a11.3 11.3 0 0 0-3.6 22c.6.1.8-.2.8-.5v-2.2c-3.2.7-3.9-1.3-3.9-1.3-.5-1.3-1.2-1.6-1.2-1.6-1-.7.1-.7.1-.7 1.1 0 1.7 1.2 1.7 1.2 1 1.8 2.8 1.3 3.4 1 .1-.7.4-1.2.7-1.5-2.5-.3-5.2-1.3-5.2-5.6 0-1.2.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2a11 11 0 0 1 5.8 0c2.2-1.5 3.2-1.2 3.2-1.2.6 1.6.2 2.8.1 3.1.7.8 1.2 1.9 1.2 3.1 0 4.3-2.7 5.3-5.2 5.6.4.4.8 1.1.8 2.2v2.9c0 .3.2.6.8.5A11.3 11.3 0 0 0 12 .9Z"/></svg><span>GitHub</span></a>
+        <button type="button" class="menu-toggle" aria-controls="site-menu" aria-expanded="false" aria-label="打开导航"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
       </div>
     </div>
   </header>
-
-  <main class="wrap">
-    <!-- Hero -->
-    <section class="panel hero">
-      <div>
-        <div class="kicker">开源免费 · Windows / Android 原生直装</div>
-        <h1>把酒馆生态，<br />装进一座温润的书屋。</h1>
-        <p class="hero-desc">
-          基于 Rust + Vue 3 + Tauri 2 构建的本地 AI 角色扮演客户端与智能体工作台，免装 Termux，开箱即用。
-        </p>
-        <div class="cta-row">
-          <a id="hero-dl-btn" class="btn btn-primary" href="https://ota.huyasi.top/dl/Apps/MoriTavern-Windows/MoriTavern-v0.5.3-win64-portable.zip">下载 Windows 版</a>
-          <a class="btn btn-ghost" href="./downloads.html">全部平台</a>
-          <a class="btn btn-ghost" href="./docs/quickstart.html">开始阅读</a>
-          <a class="btn btn-ghost" href="https://github.com/hanliu660-gif/MoriTavern" target="_blank" rel="noopener">GitHub</a>
+  <main>
+    <section class="harbor" aria-labelledby="opening">
+      <img class="coast" src="./assets/harbor.webp" alt="" fetchpriority="high" width="1880" height="836">
+      <div class="opening-copy">
+        <div class="wordmark" lang="en">MoriTavern</div>
+        <h1 id="opening">与角色相遇，<br>把故事写下去。</h1>
+        <p>导入角色卡，连接你喜欢的 AI 模型。<br class="wide">从一句对白开始，写出属于你的故事分支。</p>
+        <div class="intro-actions">
+          <a class="cta start" href="./downloads.html">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>下载森屿
+          </a>
+          <button class="cta read" type="button" data-open-story aria-haspopup="dialog" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6C9 4 6 4 2 5v14c4-1 7-1 10 1 3-2 6-2 10-1V5c-4-1-7-1-10 1Zm0 0v14"/></svg>试读《潮声来信》
+          </button>
         </div>
-        <p id="hero-sub" class="hero-sub">v0.5.3 · Windows 12.57 MB · Android 20.39 MB · MIT</p>
+        <div class="editions">
+          <a href="./downloads.html">稳定版 v0.5.3</a><i></i><a href="./platforms.html">查看所有平台</a>
+        </div>
       </div>
+      <a href="#showcase" class="down" aria-label="浏览阅读器实景"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 9 7 7 7-7"/></svg></a>
+    </section>
 
-      <div class="hero-right">
-        <div class="quick-skins" role="group" aria-label="实时预览皮肤">
-          <button type="button" class="t-pill active" data-set-palette="mori"><span class="swatch" style="background:#c69638"></span>森屿木屋</button>
-          <button type="button" class="t-pill" data-set-palette="synth"><span class="swatch" style="background:#ef5a08"></span>合成器</button>
-          <button type="button" class="t-pill" data-set-palette="clay"><span class="swatch" style="background:#24614b"></span>白陶</button>
-          <button type="button" class="t-pill" data-set-palette="aqua"><span class="swatch" style="background:#33b07f"></span>晨露</button>
-          <button type="button" class="t-pill" data-set-palette="glass"><span class="swatch" style="background:#38bdf8"></span>液态玻璃</button>
+    <section class="showcase" id="showcase" aria-labelledby="showcase-title">
+      <div class="section-lead">
+        <svg class="chapter" viewBox="0 0 58 16" fill="none" aria-hidden="true"><path d="M1 5Q8 0 15 5T29 5T43 5T57 5M9 12Q16 7 23 12T37 12T51 12" stroke="currentColor" stroke-width="1.5"/></svg>
+        <h2 id="showcase-title">选一处喜欢的风景，慢慢读。</h2>
+        <p>同一封《潮声来信》，在四种阅读主题里打开。</p>
+      </div>
+      <div class="gallery">
+        <div class="swatches" role="group" aria-label="预览阅读主题">
+          <button type="button" data-scene="dusk" aria-pressed="true">暮海</button>
+          <button type="button" data-scene="glass" aria-pressed="false">深海液态玻璃</button>
+          <button type="button" data-scene="wood" aria-pressed="false">森屿木屋</button>
+          <button type="button" data-scene="sage" aria-pressed="false">鼠尾草陶瓷</button>
         </div>
-
-        <div class="mockup" aria-label="MoriTavern 界面皮肤预览">
-          <div class="mock-side">
-            <div class="mock-brand">
-              <img src="./logo.png" alt="" width="22" height="22" />
-              <span>MORITAVERN</span>
-            </div>
-            <div class="mock-oled">
-              <b>12.4万</b>
-              <span>累计对话字数</span>
-            </div>
-            <div class="mock-char">
-              <strong>林间守夜人</strong>
-              <small>专属预设 · 4 个存档</small>
-            </div>
-            <div class="mock-char" style="opacity:0.78">
-              <strong>雨夜书屋群聊</strong>
-              <small>3 位角色</small>
-            </div>
+        <figure data-current="dusk">
+          <div class="devices">
+            <button class="enlarge monitor" aria-label="放大电脑端截图" aria-haspopup="dialog" type="button">
+              <img src="./assets/dusk-desktop.webp" width="1440" height="920" alt="暮海主题的电脑端阅读器" loading="lazy" id="reader-view">
+            </button>
+            <button class="enlarge handset" aria-label="放大手机端截图" aria-haspopup="dialog" type="button">
+              <img src="./assets/dusk-phone.webp" width="390" height="844" alt="暮海主题的手机端阅读器" loading="lazy" id="phone-view">
+            </button>
           </div>
-          <div class="mock-main">
-            <div class="mock-top">
-              <span>林间守夜人</span>
-              <span class="mock-tag">剧场模式</span>
-            </div>
-            <div class="mock-story">
-              <em>林间守夜人 · 刚刚</em>
-              窗外雨丝敲打在胡桃木窗棂上，壁炉里的松木发出细碎爆裂声。他把温好的热可可推到羊皮纸笔记旁，抬头望向刚推门进来的你。
-            </div>
-            <div class="mock-composer">
-              <span>输入消息…</span>
-              <span class="mock-send">发送 ↵</span>
-            </div>
-          </div>
-        </div>
+          <figcaption><span id="scene-name" aria-live="polite">暮海 · 电脑与手机</span><span>点击屏幕查看大图</span></figcaption>
+        </figure>
       </div>
     </section>
 
-    <!-- 核心能力（6 张短卡） -->
-    <section class="bento" aria-label="核心特性">
-      <article class="feat">
-        <h2>轻巧原生</h2>
-        <p>Rust + Vue 3 + Tauri 2 构建，Windows 12.5 MB / Android 15.6 MB，免装 Termux，安装即用。</p>
-      </article>
-      <article class="feat">
-        <h2>完整酒馆生态</h2>
-        <p>内置酒馆助手（TH）垫片、V8 EJS、MVU 容错、记忆表格与剧情小手机，支持 ST / TT / SillyDroid 大包直迁。</p>
-      </article>
-      <article class="feat">
-        <h2>剧场与角色档案</h2>
-        <p>去气泡长文排版、单卡专属预设与正则、游玩时长与字数存档统计，内置 5 套双色实体皮肤。</p>
-      </article>
-      <article class="feat">
-        <h2>多协议与后台通知</h2>
-        <p>原生直连 OpenAI / Responses / Claude / Gemini，支持请求透视镜与后台回复通知。</p>
-      </article>
-      <article class="feat">
-        <h2>零知识多端同步</h2>
-        <p>支持局域网配对、WebDAV 加密与自建 MoriSync；纯本地存储、零遥测，API 密钥本机加密不离手。</p>
-      </article>
-      <article class="feat">
-        <h2>Agent 与开放扩展</h2>
-        <p>内置任务模式、画布流、MCP 与免 Git 皮肤/挂件工坊，工作区与命令权限默认关闭、按需授权。</p>
-      </article>
-    </section>
-
-    <!-- 实机界面 -->
-    <section id="showcase" class="panel" aria-labelledby="showcase-title">
-      <div data-mori-tabs>
-        <div class="sec-head">
-          <h2 id="showcase-title">实机界面</h2>
-          <div class="mori-tablist" role="tablist" aria-label="切换实机截图" style="margin-block-end:0">
-            <button type="button" role="tab" class="mori-tab" id="shot-tab-hero" aria-selected="true" tabindex="0">双端浅色</button>
-            <button type="button" role="tab" class="mori-tab" id="shot-tab-dark" aria-selected="false" tabindex="-1">壁炉深夜</button>
-            <button type="button" role="tab" class="mori-tab" id="shot-tab-mobile" aria-selected="false" tabindex="-1">Android 实拍</button>
-          </div>
-        </div>
-        <div class="mori-tabpanels">
-          <div role="tabpanel" aria-labelledby="shot-tab-hero">
-            <div class="mori-tabpanel-body">
-              <div class="showcase-stage">
-                <img src="./assets/hero-showcase.png" alt="MoriTavern Windows 与 Android 双端实机截图" width="1440" height="920" fetchpriority="high" decoding="async" />
-              </div>
-            </div>
-          </div>
-          <div role="tabpanel" aria-labelledby="shot-tab-dark" hidden="until-found">
-            <div class="mori-tabpanel-body">
-              <div class="showcase-stage">
-                <img src="./assets/desktop-dark.png" alt="MoriTavern 壁炉深夜模式桌面截图" width="1024" height="840" fetchpriority="low" loading="lazy" decoding="async" />
-              </div>
-            </div>
-          </div>
-          <div role="tabpanel" aria-labelledby="shot-tab-mobile" hidden="until-found">
-            <div class="mori-tabpanel-body">
-              <div class="showcase-stage">
-                <img class="is-mobile" src="./assets/mobile-light.png" alt="MoriTavern Android 竖屏实机截图" width="473" height="1024" fetchpriority="low" loading="lazy" decoding="async" />
-              </div>
-            </div>
-          </div>
-        </div>
+    <section class="guide" aria-labelledby="guide-title">
+      <div class="section-lead">
+        <svg class="chapter" viewBox="0 0 58 16" fill="none" aria-hidden="true"><path d="M1 5Q8 0 15 5T29 5T43 5T57 5M9 12Q16 7 23 12T37 12T51 12" stroke="currentColor" stroke-width="1.5"/></svg>
+        <h2 id="guide-title">从第一张角色卡开始</h2>
+      </div>
+      <div class="guide-links">
+        <a href="./docs/quickstart.html">
+          <svg viewBox="0 0 36 36" aria-hidden="true"><rect x="8" y="7" width="21" height="26" rx="3"/><circle cx="18.5" cy="16" r="4"/><path d="M12 28a6.5 6.5 0 0 1 13 0M4 26V6a3 3 0 0 1 3-3h17"/></svg>
+          <h3>认识你的角色</h3>
+          <p>从角色库导入一张卡，连好自己的模型。读过开场白，想一想你会怎么回应。</p>
+          <span>导入角色卡与连接模型</span>
+        </a>
+        <a href="./docs/reader.html">
+          <svg viewBox="0 0 36 36" aria-hidden="true"><circle cx="10" cy="6" r="3.5"/><circle cx="10" cy="30" r="3.5"/><circle cx="26" cy="11" r="3.5"/><path d="M10 10v16m0-1c0-8 16-2 16-10"/></svg>
+          <h3>换个选择试试</h3>
+          <p>回到那句没说出口的告白，或是错过的最后一班船。保留原来的存档，另开一条分支。</p>
+          <span>创建与切换剧情分支</span>
+        </a>
+        <a href="./docs/sync-server.html">
+          <svg viewBox="0 0 36 36" aria-hidden="true"><path d="M28 23V5H10a4 4 0 0 0-4 4v18m22-4H10a4 4 0 0 0 0 8h20m-3-8v8M15 5v12l4-3 4 3V5"/></svg>
+          <h3>留住这一章</h3>
+          <p>把喜欢的会话导出成故事，也可以备份角色和存档，换一台设备接着读。</p>
+          <span>备份与迁移资料</span>
+        </a>
       </div>
     </section>
-
-    <footer class="home-footer">
-      <p>MIT License · 作者：千飞夏 · 基于 <a href="https://github.com/Sata1949/kedai" target="_blank" rel="noopener">Sata1949/kedai</a>（十七凌云）二次开发</p>
-      <nav aria-label="页脚链接">
-        <a href="./downloads.html">下载中心</a>
-        <a href="./platforms.html">其他平台</a>
-        <a href="./docs/index.html">官方文档</a>
-        <a href="./docs/card-compat.html">兼容规范</a>
-        <a href="./docs/architecture.html">架构与隐私</a>
-        <a href="./docs/changelog.html">更新日志</a>
-        <a href="https://github.com/hanliu660-gif/MoriTavern/issues" target="_blank" rel="noopener">问题反馈</a>
-      </nav>
-    </footer>
   </main>
-
-  <script src="./assets/site-pages.js"></script>
+  <footer class="site-footer"><div><a href="./index.html" class="site-brand"><svg viewBox="0 0 44 44" width="39" height="39" fill="none" aria-hidden="true">
+  <path d="M22 4C12 13 8 19 5 27l13-3L22 4Zm2 5-2 15 13 4L24 9Z" fill="currentColor"/>
+  <path d="M3 31c14-9 24 7 38-2C32 46 16 28 3 35zM32 2l1.4 4.6L38 8l-4.6 1.4L32 14l-1.4-4.6L26 8l4.6-1.4L32 2Z" fill="var(--gilt)"/>
+</svg><span>森屿酒馆</span></a>
+    <nav aria-label="页脚"><a href="./docs/quickstart.html">快速开始</a><a href="./platforms.html">所有平台</a><a href="https://github.com/hanliu660-gif/MoriTavern/issues">问题反馈</a><a href="./docs/license.txt">许可协议</a></nav>
+    <p>© 千飞夏 · MoriTavern 基于 <a href="https://github.com/Sata1949/kedai">Kedai</a> 开发，森屿原创部分采用 MITNC-1.0 许可。</p>
+  </div></footer>
+  <dialog class="novella" id="story" aria-labelledby="novel-name">
+    <div class="novel-top">
+      <span id="novel-name">潮声来信</span><span>互动短篇</span>
+      <button class="close-modal" type="button" aria-label="结束试读" data-dismiss>×</button>
+    </div>
+    <div class="novel-body">
+      <div aria-live="polite" id="passage"><h2 tabindex="-1"></h2><div id="prose"></div></div>
+      <div id="choices"></div>
+    </div>
+    <div class="novel-tools"><button id="go-back" type="button">上一页</button><small>预写分支 · 无需连接模型</small></div>
+  </dialog>
+  <dialog id="zoom" aria-label="阅读器大图">
+    <button class="close-modal" aria-label="关闭大图" type="button" data-dismiss>×</button>
+    <img alt="">
+  </dialog>
   <script src="./assets/site-shell.js"></script>
+  <script src="./assets/harbor.js"></script>
 </body>
 </html>

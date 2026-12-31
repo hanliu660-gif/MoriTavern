@@ -1,15 +1,10 @@
-//! 生成参数与上下文压缩(roleplay 写扁平;task 写覆盖层——`for_mode` 会合并)。
+//! 生成参数与上下文压缩。
 use crate::services::settings_service::RuntimeSettings;
 
 use super::super::UpdateSettingsBody;
-use super::apply_mode;
 use super::PatchError;
 
-pub(super) fn apply(
-    s: &mut RuntimeSettings,
-    body: &UpdateSettingsBody,
-    is_task: bool,
-) -> Result<(), PatchError> {
+pub(super) fn apply(s: &mut RuntimeSettings, body: &UpdateSettingsBody) -> Result<(), PatchError> {
     if let Some(v) = body.default_temperature {
         if !(0.0..=2.0).contains(&v) {
             return Err(PatchError::new(
@@ -17,7 +12,7 @@ pub(super) fn apply(
                 "default_temperature 必须在 0.0..=2.0",
             ));
         }
-        apply_mode!(s, is_task, default_temperature, v);
+        s.default_temperature = v;
     }
     if let Some(v) = body.default_top_p {
         if !(0.0..=1.0).contains(&v) {
@@ -26,7 +21,7 @@ pub(super) fn apply(
                 "default_top_p 必须在 0.0..=1.0",
             ));
         }
-        apply_mode!(s, is_task, default_top_p, v);
+        s.default_top_p = v;
     }
     if let Some(v) = body.default_max_tokens {
         if v == 0 || v > 131_072 {
@@ -35,20 +30,20 @@ pub(super) fn apply(
                 "default_max_tokens 必须在 1..=131072",
             ));
         }
-        apply_mode!(s, is_task, default_max_tokens, v);
+        s.default_max_tokens = v;
     }
     if let Some(v) = body.max_context_tokens {
-        if !(65_536..=2_097_152).contains(&v) {
+        if !(4_096..=2_097_152).contains(&v) {
             return Err(PatchError::new(
                 "max_context_tokens",
-                "max_context_tokens 必须在 65536..=2097152(64K~2M)",
+                "max_context_tokens 必须在 4096..=2097152(4K~2M)",
             ));
         }
-        apply_mode!(s, is_task, max_context_tokens, v);
+        s.max_context_tokens = v;
     }
     // HTML 渲染开关
     if let Some(v) = body.render_html {
-        apply_mode!(s, is_task, render_html, v);
+        s.render_html = v;
     }
     // 上下文压缩模式:仅接受 off / manual / auto(非法值 400,不再静默忽略)
     if let Some(v) = &body.compaction_mode {
@@ -59,7 +54,7 @@ pub(super) fn apply(
                 "compaction_mode 仅支持 off / manual / auto",
             ));
         }
-        apply_mode!(s, is_task, compaction_mode, t);
+        s.compaction_mode = t;
     }
     // 上下文压缩阈值:仅接受 0.5..=0.95
     if let Some(v) = body.compaction_threshold {
@@ -69,7 +64,7 @@ pub(super) fn apply(
                 "compaction_threshold 必须在 0.5..=0.95",
             ));
         }
-        apply_mode!(s, is_task, compaction_threshold, v);
+        s.compaction_threshold = v;
     }
     // 压缩保留条数(缓存感知管线):2..=200
     if let Some(v) = body.compaction_keep_recent {
@@ -79,7 +74,7 @@ pub(super) fn apply(
                 "compaction_keep_recent 必须在 2..=200",
             ));
         }
-        apply_mode!(s, is_task, compaction_keep_recent, v);
+        s.compaction_keep_recent = v;
     }
     // snip 零成本裁剪阈值(字节):0 = 禁用,上限 1MB
     if let Some(v) = body.compaction_snip_bytes {
@@ -89,11 +84,11 @@ pub(super) fn apply(
                 "compaction_snip_bytes 必须在 0..=1048576",
             ));
         }
-        apply_mode!(s, is_task, compaction_snip_bytes, v);
+        s.compaction_snip_bytes = v;
     }
     // LLM 请求快照开关
     if let Some(v) = body.llm_request_log {
-        apply_mode!(s, is_task, llm_request_log, v);
+        s.llm_request_log = v;
     }
     // HB-7:变量两步生成的独立模型/温度档。清除语义用哨兵值表达,避免引入
     // 「Option<Option<T>>」这类与既有 PATCH 体例不符的写法:

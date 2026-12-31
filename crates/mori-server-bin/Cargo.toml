@@ -3,7 +3,7 @@ name = "mori-server-bin"
 version = "0.4.5+st.1"
 edition = "2021"
 description = "Kedai 独立 HTTP 服务入口(按需构建; 依赖反转注入 mori-assets, 改前端零重编后端)"
-license = "MIT"
+license-file = "../../LICENSE"
 
 [[bin]]
 name = "mori-server"

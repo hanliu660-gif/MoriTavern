@@ -1,168 +1,137 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-palette="mori">
+<html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="color-scheme" content="light dark" />
   <script>
-    (function () {
-      try {
-        var r = document.documentElement;
-        var p = localStorage.getItem('mori_site_palette');
-        if (p && ['mori','synth','clay','aqua','glass'].indexOf(p) !== -1) r.setAttribute('data-palette', p);
-        var s = localStorage.getItem('mori_site_color_scheme');
-        if (s !== 'dark' && s !== 'light') {
-          var leg = localStorage.getItem('mori_site_dark');
-          if (leg === '1') s = 'dark';
-          else if (leg === '0') s = 'light';
-        }
-        var m = document.querySelector('meta[name="color-scheme"]');
-        if (m) m.content = s || 'light dark';
-        var dark = s === 'dark' || (!s && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
-        if (dark) r.setAttribute('data-theme', 'dark');
-        else r.removeAttribute('data-theme');
-      } catch (_) {}
-    })();
+    try {
+      const scheme = localStorage.getItem('mori_site_color_scheme');
+      if (scheme === 'dark' || (scheme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches)) document.documentElement.dataset.theme = 'dark';
+    } catch {}
   </script>
-  <title>30 秒极速上手 — MoriTavern 官方文档</title>
-  <meta name="description" content="导卡、导预设、填公益站/四协议 API、开前端卡与从 ST/TT/SillyDroid 一键搬家。" />
-  <link rel="icon" href="../favicon.ico" />
+  <title>从导卡到第一条回复 · 森屿酒馆使用指南</title>
+  <meta name="description" content="选择角色，配置聊天模型，验证第一条回复，再按需要导入预设或旧资料。" />
+  <link rel="icon" href="../assets/sail.svg" />
   <link rel="stylesheet" href="../assets/site-common.css" />
   <link rel="stylesheet" href="../assets/docs-page.css" data-page-css="docs" />
 </head>
 <body data-mori-page="docs">
   <header class="site-header">
     <div class="site-header-inner">
-      <a class="site-brand" href="../index.html">
-        <img src="../logo.png" alt="MoriTavern 图标" width="32" height="32" />
-        <span class="site-brand-name">
-          <span>MoriTavern<span class="site-brand-extra"> · 森屿酒馆</span></span>
-          <span id="nav-ver" class="ver-pill">v0.5.3</span>
-        </span>
-      </a>
-
-      <nav class="site-nav" aria-label="主导航">
-        <button type="button" class="site-menu-btn" popovertarget="site-menu" popovertargetaction="toggle" aria-controls="site-menu">
-          <span aria-hidden="true">☰</span>
-          <span>菜单</span>
-        </button>
-        <ul id="site-menu" class="site-menu" popover="auto">
-          <li><a href="../index.html">首页</a></li>
-          <li><a href="../downloads.html">下载</a></li>
-          <li><a href="./index.html" aria-current="page">文档</a></li>
-          <li><a href="./agent-workspace.html">Agent</a></li>
-          <li><a href="./sync-server.html">多端同步</a></li>
-          <li><a href="./widget-plugin-sdk.html">API</a></li>
-          <li><a href="./changelog.html">更新日志</a></li>
-          <li class="menu-mobile-only"><a href="https://github.com/hanliu660-gif/MoriTavern" target="_blank" rel="noopener">GitHub ↗</a></li>
-        </ul>
+      <a class="site-brand" href="../index.html"><svg viewBox="0 0 44 44" width="39" height="39" fill="none" aria-hidden="true">
+  <path d="M22 4C12 13 8 19 5 27l13-3L22 4Zm2 5-2 15 13 4L24 9Z" fill="currentColor"/>
+  <path d="M3 31c14-9 24 7 38-2C32 46 16 28 3 35zM32 2l1.4 4.6L38 8l-4.6 1.4L32 14l-1.4-4.6L26 8l4.6-1.4L32 2Z" fill="var(--gilt)"/>
+</svg><span>森屿酒馆</span></a>
+      <nav class="site-links" id="site-menu" aria-label="主导航">
+        <a href="../index.html">首页</a>
+        <a href="../downloads.html">下载中心</a>
+        <a href="../docs/index.html" aria-current="page">使用指南</a>
+        <a href="../docs/changelog.html">更新日志</a>
+        <a class="nav-small" href="../platforms.html">所有平台</a>
       </nav>
-
       <div class="site-tools">
-        <div class="palette-dots" role="group" aria-label="切换站点皮肤">
-          <button type="button" class="palette-dot active" data-set-palette="mori" title="森屿木屋" aria-label="森屿木屋皮肤" style="background:#c69638"></button>
-          <button type="button" class="palette-dot" data-set-palette="synth" title="实体合成器" aria-label="实体合成器皮肤" style="background:#ef5a08"></button>
-          <button type="button" class="palette-dot" data-set-palette="clay" title="重浮雕陶瓷" aria-label="重浮雕陶瓷皮肤" style="background:#24614b"></button>
-          <button type="button" class="palette-dot" data-set-palette="aqua" title="晨露晶透" aria-label="晨露晶透皮肤" style="background:#33b07f"></button>
-          <button type="button" class="palette-dot" data-set-palette="glass" title="深海液态玻璃" aria-label="深海液态玻璃皮肤" style="background:#38bdf8"></button>
-        </div>
-        <button type="button" class="t-pill" data-theme-toggle aria-pressed="false">🌙 黑夜</button>
-        <a class="t-pill nav-gh-desktop" href="https://github.com/hanliu660-gif/MoriTavern" target="_blank" rel="noopener">GitHub ↗</a>
+        <button class="scheme" type="button" data-theme-toggle aria-label="切换明暗主题"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.7 13.4A9 9 0 0 1 10.6 3.3a9 9 0 1 0 10.1 10.1Z"/><path d="M17.5 3v5M15 5.5h5"/></svg><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg></button>
+        <a class="git-link" href="https://github.com/hanliu660-gif/MoriTavern" aria-label="GitHub 项目" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .9a11.3 11.3 0 0 0-3.6 22c.6.1.8-.2.8-.5v-2.2c-3.2.7-3.9-1.3-3.9-1.3-.5-1.3-1.2-1.6-1.2-1.6-1-.7.1-.7.1-.7 1.1 0 1.7 1.2 1.7 1.2 1 1.8 2.8 1.3 3.4 1 .1-.7.4-1.2.7-1.5-2.5-.3-5.2-1.3-5.2-5.6 0-1.2.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2a11 11 0 0 1 5.8 0c2.2-1.5 3.2-1.2 3.2-1.2.6 1.6.2 2.8.1 3.1.7.8 1.2 1.9 1.2 3.1 0 4.3-2.7 5.3-5.2 5.6.4.4.8 1.1.8 2.2v2.9c0 .3.2.6.8.5A11.3 11.3 0 0 0 12 .9Z"/></svg><span>GitHub</span></a>
+        <button type="button" class="menu-toggle" aria-controls="site-menu" aria-expanded="false" aria-label="打开导航"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
       </div>
     </div>
   </header>
-
   <div class="docs-layout">
     <aside class="sidebar" aria-label="文档导航">
       <div class="search-box">
-        <input id="doc-search" class="search-input" type="search" placeholder="搜索文档与 API…" autocomplete="off" aria-label="搜索全部文档" />
+        <input id="doc-search" class="search-input" type="search" placeholder="搜索使用指南…" autocomplete="off" aria-label="搜索全部文档" />
         <span class="search-kbd" aria-hidden="true">/</span>
         <div id="search-results" class="search-results" role="region" aria-label="搜索结果"></div>
       </div>
-      <div class="nav-group"><div class="nav-group-title">指南</div><a class="nav-link" href="./index.html">森屿酒馆官方文档</a><a class="nav-link active" href="./quickstart.html" aria-current="page">30 秒极速上手</a><a class="nav-link" href="./prompt-inspector.html">请求透视镜与四协议直连</a><a class="nav-link" href="./channels.html">正式版与金丝雀渠道</a></div><div class="nav-group"><div class="nav-group-title">Agent 与架构</div><a class="nav-link" href="./agent-workspace.html">任务模式与 Agent 工作台</a><a class="nav-link" href="./sync-server.html">多端同步与自建 MoriSync</a><a class="nav-link" href="./architecture.html">系统架构与安全模型</a></div><div class="nav-group"><div class="nav-group-title">创作者与 API</div><a class="nav-link" href="./card-compat.html">写卡作者兼容规范</a><a class="nav-link" href="./theme-sdk.html">5 分钟制作森屿皮肤包</a><a class="nav-link" href="./widget-plugin-sdk.html">开放 API 与挂件/插件开发</a></div><div class="nav-group"><div class="nav-group-title">版本与更新</div><a class="nav-link" href="./changelog.html">版本更新日志</a></div>
+      <details id="guide-directory" open><summary>文档目录</summary><div class="nav-group"><div class="nav-group-title">开始使用</div><a class="nav-link" href="./index.html">森屿酒馆使用指南</a><a class="nav-link active" href="./quickstart.html" aria-current="page">从导卡到第一条回复</a><a class="nav-link" href="./reader.html">角色库、会话与剧情分支</a><a class="nav-link" href="./appearance.html">阅读主题与排版</a></div><div class="nav-group"><div class="nav-group-title">模型与创作</div><a class="nav-link" href="./prompt-inspector.html">模型与请求预览</a><a class="nav-link" href="./card-compat.html">互动卡、脚本与变量</a><a class="nav-link" href="./extensions.html">扩展管理与插件工作台</a></div><div class="nav-group"><div class="nav-group-title">资料与设备</div><a class="nav-link" href="./sync-server.html">备份与多端同步</a><a class="nav-link" href="./architecture.html">本机资料与服务连接</a></div><div class="nav-group"><div class="nav-group-title">版本与更新</div><a class="nav-link" href="./channels.html">下载与更新</a><a class="nav-link" href="./changelog.html">版本更新日志</a></div></details>
     </aside>
 
     <main class="article">
       <div class="article-toolbar">
-        <span class="article-sec-pill">指南</span>
+        <span class="article-sec-pill">开始使用</span>
         <div class="md-actions">
-          <button type="button" id="copy-page-md" class="md-btn">📋 复制 Markdown</button>
-          <a class="md-btn" href="./raw/quickstart.md" target="_blank" rel="noopener">查看 .md 原文 ↗</a>
+          <button type="button" id="copy-page-md" class="md-btn">复制 Markdown</button>
+          <a class="md-btn" href="./raw/quickstart.md" target="_blank" rel="noopener">查看原文</a>
         </div>
       </div>
 
-      <h1 id="30-秒极速上手与一键搬家">30 秒极速上手与一键搬家</h1>
-<p>首次打开森屿酒馆时，内置的 <strong>「⚡ 快速玩酒馆 · 极速起飞（5 步）」</strong> 引导会一步步带你完成配置。你也可以随时在「设置 → 高级与关于」重新打开新手引导。</p>
-<h2 id="1-导入角色卡">1. 导入角色卡<a class="heading-anchor" href="#1-导入角色卡" aria-label="链接到此节">#</a></h2>
-<ul><li>点击左侧栏底部 <strong>「＋ 导入卡」</strong>（手机端在底部导航 <strong>「角色库」</strong> 抽屉中）。</li><li>支持 <strong>PNG（V2 / V3 嵌入卡）</strong>、<strong>CHARX</strong>、<strong>JSON</strong> 格式，自动导入内嵌世界书与单卡正则。</li><li>多角色卡可点击「提取单人角色卡」或在顶栏 <code>⋯ → 多角色群聊</code> 中组建群聊。</li></ul>
-<h2 id="2-导入预设与单卡专属绑定">2. 导入预设与单卡专属绑定<a class="heading-anchor" href="#2-导入预设与单卡专属绑定" aria-label="链接到此节">#</a></h2>
-<ul><li>进入 <strong>「设置 → 酒馆与创作 → 提示词注入」</strong>，导入 SillyTavern 格式预设 JSON 并激活。</li><li>想让某一张 RPG 角色卡单独用一套预设、不影响其他日常卡？点击聊天顶栏 <strong><code>⋯ → 当前角色专属预设</code></strong>，切卡自动生效。</li></ul>
-<h2 id="3-配置公益站或官方-api">3. 配置公益站或官方 API<a class="heading-anchor" href="#3-配置公益站或官方-api" aria-label="链接到此节">#</a></h2>
-<p>进入 <strong>「设置 → 连接与模型 → 连接配置」</strong>：</p>
-<ol><li>选择对应的 <strong>接口方言</strong>：</li></ol>
-<ul><li>大多数公益站 / OpenAI 兼容反代：选 <strong>OpenAI Chat Completions</strong></li><li>OpenAI 新版 Responses 接口：选 <strong>OpenAI Responses</strong></li><li>Claude 原生接口（<code>api.anthropic.com</code> 或兼容网关）：选 <strong>Anthropic Messages</strong></li><li>Google Gemini 原生接口（<code>generativelanguage.googleapis.com</code>）：选 <strong>Google Gemini 原生</strong></li></ul>
-<ol><li>填入 <strong>Base URL</strong> 与 <strong>API Key</strong>（密钥在 Windows 使用 DPAPI、Android 使用 Keystore 本地加密）。</li><li>点击 <strong>「刷新模型」</strong> 选中目标模型，再点 <strong>「测试连通」</strong> 确认无误后点击保存。</li></ol>
-<h2 id="4-开启前端角色卡的-html-与-js-交互">4. 开启前端角色卡的 HTML 与 JS 交互<a class="heading-anchor" href="#4-开启前端角色卡的-html-与-js-交互" aria-label="链接到此节">#</a></h2>
-<p>部分高级角色卡自带状态栏、属性面板或交互按钮：</p>
-<ul><li>在聊天顶栏打开 <strong>「HTML」</strong> 开关（默认仅渲染最近 5 楼，长对话流畅不卡顿，老楼层可按需点击展开）。</li><li>如卡片包含互动按钮或动态状态栏，再点一次顶栏 <strong>「JS 禁用 → 授权 JS」</strong> 即可在隔离沙箱内安全运行。</li></ul>
-<h2 id="5-从-sillytavern-tauritavern（tt）-sillydroid-一键搬家">5. 从 SillyTavern / TauriTavern（TT）/ SillyDroid 一键搬家<a class="heading-anchor" href="#5-从-sillytavern-tauritavern（tt）-sillydroid-一键搬家" aria-label="链接到此节">#</a></h2>
-<p>进入 <strong>「设置 → 数据与记忆 → 综合导入 / 导出」</strong>：</p>
-<ul><li>选择原客户端的数据目录（只读扫描，绝不修改原文件）或官方备份 ZIP。</li><li>一键迁入 <strong>角色卡、聊天记录、世界书、预设、正则、快速回复、人设面具</strong> 7 大类资产。</li><li>迁入过程严格跳过 <code>secrets.json</code>，绝不读取你的旧 API 密钥。</li></ul>
+      <h1 id="从导卡到第一条回复">从导卡到第一条回复</h1>
+<blockquote><p>以下是当前开发界面的操作路径。已发布版本请先核对<a href="./changelog.html">版本记录</a>。</p></blockquote>
+<p>第一次使用只需选好角色和聊天模型。已有完整备份时，先读本页的「接续旧资料」，避免先建立两份互不相同的资料库。</p>
+<h2 id="1-选择角色">1. 选择角色<a class="heading-anchor" href="#1-选择角色" aria-label="链接到此节">#</a></h2>
+<p>从「酒馆工具箱 → 资源与文件 → 导入角色卡」选择 PNG 角色卡、CHARX 或 JSON 文件。普通图片可能不含角色资料。导入后，到「角色库」选中角色，核对顶部显示的名字。</p>
+<p>已有角色时，直接点侧栏中的名字。手机上点左上角「角色库和会话」展开侧栏。想保留原来的故事，选择「新建会话」，先别清空旧会话。</p>
+<h2 id="2-配置聊天模型">2. 配置聊天模型<a class="heading-anchor" href="#2-配置聊天模型" aria-label="链接到此节">#</a></h2>
+<ol><li>打开「设置 → 模型与生成 → 模型与回复 → 模型连接」。也可以从输入区的「切换模型」进入。</li><li>选择已有连接或点「新增连接」。按服务提供方给出的协议、地址和模型名填写。只有需要鉴权的服务才应按其要求填写密钥。</li><li>从列表选择模型，或手动填写可用模型名。点「测试连接」，核对测试的是哪条连接。</li><li>设为默认并保存。确认页面已保存，再返回会话。测试和聊天可能按服务提供方的规则计费。</li></ol>
+<p>如果列表为空或测试失败，见<a href="./prompt-inspector.html">模型与请求预览</a>。</p>
+<h2 id="3-开始故事">3. 开始故事<a class="heading-anchor" href="#3-开始故事" aria-label="链接到此节">#</a></h2>
+<p>确认顶部角色和输入区的模型，写一句开场白并发送，例如「雨停后，我推开书屋的门」。等待回复完成。下次打开侧栏的「最近会话」，可以从这个存档继续。</p>
+<p>想试试不同走向？在一条消息上打开「更多消息操作」查看分支选项。<a href="./reader.html">了解会话与分支</a>。</p>
+<h2 id="按需要导入预设">按需要导入预设<a class="heading-anchor" href="#按需要导入预设" aria-label="链接到此节">#</a></h2>
+<p>打开「设置 → 角色与创作 → 预设」，选择「导入预设」并打开酒馆预设 JSON。导入后点选才会切换。只想给一张卡使用时，在「角色档案 → 用户设定 → 单卡专属提示词预设」选择它。</p>
+<h2 id="接续旧资料">接续旧资料<a class="heading-anchor" href="#接续旧资料" aria-label="链接到此节">#</a></h2>
+<ul><li><strong>森屿整库备份</strong>。已有 <code>.mori</code> 文件时，在支持恢复的 Linux 本机服务中，打开「数据与备份 → 本机备份 → 从备份恢复」。先另存本机资料，再按提示操作。其他平台见<a href="./sync-server.html">备份与多端同步</a>。</li><li><strong>其他酒馆的备份 ZIP</strong>。在「导入导出中心」选择整库备份，扫描后核对要迁入的角色、会话和素材。桌面端也可以选择受支持的酒馆目录。</li><li><strong>Android 覆盖升级</strong>。先沿用原来的资料库。读取原公共目录需要权限时，按「前往系统授权」操作后返回。暂不授权也不会自动切到其他库。只有想把旧库复制到应用内时，才用「数据与备份 → 存储管理 → 导入旧版酒馆资料库」。导入不会合并两份资料。</li></ul>
+<p>要重新查看应用内引导，打开「设置 → 帮助与应用 → 教程」。</p>
 
       <div class="doc-meta-bar">
-        <span>最后更新于 2026-12-07 · MIT 开源文档</span>
-        <a href="https://github.com/hanliu660-gif/MoriTavern/blob/main/docs-site/content/quickstart.md" target="_blank" rel="noopener">在 GitHub 上编辑此页 ↗</a>
+        <span>最后更新于 2027-01-01 · <a href="license.txt">许可与上游声明（MITNC-1.0）</a></span>
+        <a href="https://github.com/hanliu660-gif/MoriTavern/issues" target="_blank" rel="noopener">反馈文档问题</a>
       </div>
-      <nav class="pager" aria-label="文档翻页"><a class="pager-card" href="./index.html"><small>← 上一篇</small><strong>森屿酒馆官方文档</strong></a><a class="pager-card next" href="./prompt-inspector.html"><small>下一篇 →</small><strong>请求透视镜与四协议直连</strong></a></nav>
+      <nav class="pager" aria-label="文档翻页"><a class="pager-card" href="./index.html"><small>上一篇</small><strong>森屿酒馆使用指南</strong></a><a class="pager-card next" href="./reader.html"><small>下一篇</small><strong>角色库、会话与剧情分支</strong></a></nav>
     </main>
 
     <aside class="toc" aria-label="本页目录">
       <div class="toc-title">本页目录</div>
-      <a class="toc-link lvl-2" href="#1-导入角色卡" data-toc-target="1-导入角色卡">1. 导入角色卡</a><a class="toc-link lvl-2" href="#2-导入预设与单卡专属绑定" data-toc-target="2-导入预设与单卡专属绑定">2. 导入预设与单卡专属绑定</a><a class="toc-link lvl-2" href="#3-配置公益站或官方-api" data-toc-target="3-配置公益站或官方-api">3. 配置公益站或官方 API</a><a class="toc-link lvl-2" href="#4-开启前端角色卡的-html-与-js-交互" data-toc-target="4-开启前端角色卡的-html-与-js-交互">4. 开启前端角色卡的 HTML 与 JS 交互</a><a class="toc-link lvl-2" href="#5-从-sillytavern-tauritavern（tt）-sillydroid-一键搬家" data-toc-target="5-从-sillytavern-tauritavern（tt）-sillydroid-一键搬家">5. 从 SillyTavern / TauriTavern（TT）/ SillyDroid 一键搬家</a>
+      <a class="toc-link lvl-2" href="#1-选择角色" data-toc-target="1-选择角色">1. 选择角色</a><a class="toc-link lvl-2" href="#2-配置聊天模型" data-toc-target="2-配置聊天模型">2. 配置聊天模型</a><a class="toc-link lvl-2" href="#3-开始故事" data-toc-target="3-开始故事">3. 开始故事</a><a class="toc-link lvl-2" href="#按需要导入预设" data-toc-target="按需要导入预设">按需要导入预设</a><a class="toc-link lvl-2" href="#接续旧资料" data-toc-target="接续旧资料">接续旧资料</a>
     </aside>
   </div>
 
-  <script type="text/plain" id="raw-md"># 30 秒极速上手与一键搬家
+  <footer class="site-footer"><div><a href="../index.html" class="site-brand"><svg viewBox="0 0 44 44" width="39" height="39" fill="none" aria-hidden="true">
+  <path d="M22 4C12 13 8 19 5 27l13-3L22 4Zm2 5-2 15 13 4L24 9Z" fill="currentColor"/>
+  <path d="M3 31c14-9 24 7 38-2C32 46 16 28 3 35zM32 2l1.4 4.6L38 8l-4.6 1.4L32 14l-1.4-4.6L26 8l4.6-1.4L32 2Z" fill="var(--gilt)"/>
+</svg><span>森屿酒馆</span></a>
+    <nav aria-label="页脚"><a href="../docs/quickstart.html">快速开始</a><a href="../platforms.html">所有平台</a><a href="https://github.com/hanliu660-gif/MoriTavern/issues">问题反馈</a><a href="../docs/license.txt">许可协议</a></nav>
+    <p>© 千飞夏 · MoriTavern 基于 <a href="https://github.com/Sata1949/kedai">Kedai</a> 开发，森屿原创部分采用 MITNC-1.0 许可。</p>
+  </div></footer>
+  <script type="text/plain" id="raw-md"># 从导卡到第一条回复
 
-首次打开森屿酒馆时，内置的 **「⚡ 快速玩酒馆 · 极速起飞（5 步）」** 引导会一步步带你完成配置。你也可以随时在「设置 → 高级与关于」重新打开新手引导。
+> 以下是当前开发界面的操作路径。已发布版本请先核对[版本记录](./changelog.md)。
 
-## 1. 导入角色卡
+第一次使用只需选好角色和聊天模型。已有完整备份时，先读本页的「接续旧资料」，避免先建立两份互不相同的资料库。
 
-- 点击左侧栏底部 **「＋ 导入卡」**（手机端在底部导航 **「角色库」** 抽屉中）。
-- 支持 **PNG（V2 / V3 嵌入卡）**、**CHARX**、**JSON** 格式，自动导入内嵌世界书与单卡正则。
-- 多角色卡可点击「提取单人角色卡」或在顶栏 `⋯ → 多角色群聊` 中组建群聊。
+## 1. 选择角色
 
-## 2. 导入预设与单卡专属绑定
+从「酒馆工具箱 → 资源与文件 → 导入角色卡」选择 PNG 角色卡、CHARX 或 JSON 文件。普通图片可能不含角色资料。导入后，到「角色库」选中角色，核对顶部显示的名字。
 
-- 进入 **「设置 → 酒馆与创作 → 提示词注入」**，导入 SillyTavern 格式预设 JSON 并激活。
-- 想让某一张 RPG 角色卡单独用一套预设、不影响其他日常卡？点击聊天顶栏 **`⋯ → 当前角色专属预设`**，切卡自动生效。
+已有角色时，直接点侧栏中的名字。手机上点左上角「角色库和会话」展开侧栏。想保留原来的故事，选择「新建会话」，先别清空旧会话。
 
-## 3. 配置公益站或官方 API
+## 2. 配置聊天模型
 
-进入 **「设置 → 连接与模型 → 连接配置」**：
+1. 打开「设置 → 模型与生成 → 模型与回复 → 模型连接」。也可以从输入区的「切换模型」进入。
+2. 选择已有连接或点「新增连接」。按服务提供方给出的协议、地址和模型名填写。只有需要鉴权的服务才应按其要求填写密钥。
+3. 从列表选择模型，或手动填写可用模型名。点「测试连接」，核对测试的是哪条连接。
+4. 设为默认并保存。确认页面已保存，再返回会话。测试和聊天可能按服务提供方的规则计费。
 
-1. 选择对应的 **接口方言**：
-   - 大多数公益站 / OpenAI 兼容反代：选 **OpenAI Chat Completions**
-   - OpenAI 新版 Responses 接口：选 **OpenAI Responses**
-   - Claude 原生接口（`api.anthropic.com` 或兼容网关）：选 **Anthropic Messages**
-   - Google Gemini 原生接口（`generativelanguage.googleapis.com`）：选 **Google Gemini 原生**
-2. 填入 **Base URL** 与 **API Key**（密钥在 Windows 使用 DPAPI、Android 使用 Keystore 本地加密）。
-3. 点击 **「刷新模型」** 选中目标模型，再点 **「测试连通」** 确认无误后点击保存。
+如果列表为空或测试失败，见[模型与请求预览](./prompt-inspector.md)。
 
-## 4. 开启前端角色卡的 HTML 与 JS 交互
+## 3. 开始故事
 
-部分高级角色卡自带状态栏、属性面板或交互按钮：
+确认顶部角色和输入区的模型，写一句开场白并发送，例如「雨停后，我推开书屋的门」。等待回复完成。下次打开侧栏的「最近会话」，可以从这个存档继续。
 
-- 在聊天顶栏打开 **「HTML」** 开关（默认仅渲染最近 5 楼，长对话流畅不卡顿，老楼层可按需点击展开）。
-- 如卡片包含互动按钮或动态状态栏，再点一次顶栏 **「JS 禁用 → 授权 JS」** 即可在隔离沙箱内安全运行。
+想试试不同走向？在一条消息上打开「更多消息操作」查看分支选项。[了解会话与分支](./reader.md)。
 
-## 5. 从 SillyTavern / TauriTavern（TT）/ SillyDroid 一键搬家
+## 按需要导入预设
 
-进入 **「设置 → 数据与记忆 → 综合导入 / 导出」**：
+打开「设置 → 角色与创作 → 预设」，选择「导入预设」并打开酒馆预设 JSON。导入后点选才会切换。只想给一张卡使用时，在「角色档案 → 用户设定 → 单卡专属提示词预设」选择它。
 
-- 选择原客户端的数据目录（只读扫描，绝不修改原文件）或官方备份 ZIP。
-- 一键迁入 **角色卡、聊天记录、世界书、预设、正则、快速回复、人设面具** 7 大类资产。
-- 迁入过程严格跳过 `secrets.json`，绝不读取你的旧 API 密钥。
+## 接续旧资料
+
+- **森屿整库备份**。已有 `.mori` 文件时，在支持恢复的 Linux 本机服务中，打开「数据与备份 → 本机备份 → 从备份恢复」。先另存本机资料，再按提示操作。其他平台见[备份与多端同步](./sync-server.md)。
+- **其他酒馆的备份 ZIP**。在「导入导出中心」选择整库备份，扫描后核对要迁入的角色、会话和素材。桌面端也可以选择受支持的酒馆目录。
+- **Android 覆盖升级**。先沿用原来的资料库。读取原公共目录需要权限时，按「前往系统授权」操作后返回。暂不授权也不会自动切到其他库。只有想把旧库复制到应用内时，才用「数据与备份 → 存储管理 → 导入旧版酒馆资料库」。导入不会合并两份资料。
+
+要重新查看应用内引导，打开「设置 → 帮助与应用 → 教程」。
 </script>
   <script src="../assets/site-pages.js"></script>
   <script src="../assets/site-shell.js"></script>

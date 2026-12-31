@@ -1,0 +1,14 @@
+[package]
+name = "mori-vocab"
+version = "0.5.5"
+edition = "2021"
+description = "森屿离线分词词表"
+license-file = "../../LICENSE"
+
+[dependencies]
+mori-embed = { path = "../mori-embed" }
+tiktoken-rs = "0.12"
+
+[build-dependencies]
+mori-embed = { path = "../mori-embed" }
+tiktoken-rs = "0.12"

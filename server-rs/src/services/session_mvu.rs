@@ -104,10 +104,34 @@ pub fn init_greeting_mvu(
     greeting_msg_id: i64,
     greeting_content: &str,
 ) -> bool {
+    let Some((vars, snapshot)) = prepare_greeting_mvu(
+        characters,
+        world_books,
+        session_id,
+        character_id,
+        greeting_content,
+    ) else {
+        return false;
+    };
+    if let Err(e) = sessions.save_assistant_vars(session_id, &vars) {
+        tracing::warn!(session_id, error = e, "开场白 MVU 变量树落库失败");
+    }
+    let _ = sessions.merge_message_extra(session_id, greeting_msg_id, json!({ "mvu": snapshot }));
+    true
+}
+
+/// 先准备变量和展示快照。换开场时，两者必须随开场正文一起提交。
+pub(crate) fn prepare_greeting_mvu(
+    characters: &CharacterService,
+    world_books: Option<&WorldBookService>,
+    session_id: &str,
+    character_id: &str,
+    greeting_content: &str,
+) -> Option<(AssistantVars, Value)> {
     let initvar_blocks = extract_initvar_blocks(greeting_content);
     let (_clean, patch_ops) = parse_update_variable(greeting_content);
     if initvar_blocks.is_empty() && patch_ops.is_empty() {
-        return false;
+        return None;
     }
 
     let mut vars = if !initvar_blocks.is_empty() {
@@ -131,21 +155,12 @@ pub fn init_greeting_mvu(
     }
 
     if vars.is_empty() {
-        return false;
+        return None;
     }
 
     let after_tree = vars.tree().clone();
     let delta_data = compute_delta_data(&before_tree, &after_tree);
-    if let Err(e) = sessions.save_assistant_vars(session_id, &vars) {
-        tracing::warn!(
-            session_id = session_id,
-            error = e,
-            "开场白 MVU 变量树落库失败"
-        );
-    }
-    let mvu_val = build_mvu_snapshot(None, after_tree, delta_data);
-    let _ = sessions.merge_message_extra(session_id, greeting_msg_id, json!({ "mvu": mvu_val }));
-    true
+    Some((vars, build_mvu_snapshot(None, after_tree, delta_data)))
 }
 
 /// 编辑 assistant 消息后重算 MVU 快照与会话级 `session_assistant_vars`:

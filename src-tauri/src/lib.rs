@@ -14,8 +14,20 @@ use tauri::Manager;
 #[cfg(desktop)]
 use tauri::Emitter;
 
+#[cfg(desktop)]
+mod close_guard;
+#[cfg(desktop)]
+mod desktop_instance;
+#[cfg(not(target_os = "android"))]
+mod desktop_location;
+#[cfg(desktop)]
+use close_guard::{CloseAction, ExitGuard};
+#[cfg(desktop)]
+use desktop_instance::DesktopInstance;
 mod native_bridge;
 #[cfg(desktop)]
+mod path_identity;
+#[cfg(all(desktop, test))]
 pub mod process_owner;
 
 const READY_TIMEOUT: Duration = Duration::from_secs(60);
@@ -53,30 +65,43 @@ impl FirstFrameGate {
     }
 }
 
-/// 关闭确认的二次关闭兜底标记(2026-09-16 批次 5)。
-///
-/// 为什么需要:关闭确认从「Tauri 原生对话框」改为「前端自绘弹窗」后,壳在
-/// CloseRequested 里 prevent_close 并等前端响应。若前端崩溃、页面未加载完或弹窗
-/// chunk 加载失败,确认框永远不会出现,窗口就再也关不掉——比没有确认框更糟。
-/// 这枚标记让第二次点击关闭直接退出:第一次置位(交给前端弹),已是置位态即强退。
+/// 通常由页面确认退出。页面未能收到事件，或用户等待后再点关闭时，改由系统询问。
 #[cfg(desktop)]
-#[derive(Default)]
-struct ExitGuard(std::sync::atomic::AtomicBool);
+fn request_desktop_close(app: &tauri::AppHandle) {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
-/// 登记一次关闭请求,返回「是否应当强制退出」。
-///
-/// 首次调用(false→true)返回 false:交给前端弹确认框;再次调用(已是 true)返回 true:
-/// 前端没响应,不再阻止关闭。抽成纯函数是为了可单测——窗口关不掉是用户可感的硬故障。
-#[cfg(desktop)]
-fn register_close_request(flag: &std::sync::atomic::AtomicBool) -> bool {
-    flag.swap(true, std::sync::atomic::Ordering::SeqCst)
-}
-
-/// 前端取消退出时复位兜底标记:否则「取消一次」之后,下一次单击关闭会因标记仍是
-/// 置位态而跳过确认直接退出。
-#[cfg(desktop)]
-fn reset_close_request(flag: &std::sync::atomic::AtomicBool) {
-    flag.store(false, std::sync::atomic::Ordering::SeqCst);
+    let guard = app.state::<ExitGuard>();
+    let mut action = guard.request(std::time::Instant::now());
+    if let CloseAction::AskWeb(id) = action {
+        match app.emit(CLOSE_REQUESTED_EVENT, ()) {
+            Ok(()) => return,
+            Err(error) => {
+                tracing::warn!(%error, "关闭确认未能送达，改用系统对话框");
+                action = guard.delivery_failed(id);
+            }
+        }
+    }
+    if let CloseAction::AskNative(id) = action {
+        let mut prompt = app
+            .dialog()
+            .message("酒馆还没有完成退出确认。强制退出可能丢失未保存的修改，并中断正在进行的操作。")
+            .title("要强制退出酒馆吗？")
+            .kind(MessageDialogKind::Warning)
+            .buttons(MessageDialogButtons::OkCancelCustom(
+                "强制退出".into(),
+                "继续等待".into(),
+            ));
+        if let Some(window) = app.get_webview_window("main") {
+            prompt = prompt.parent(&window);
+        }
+        let handle = app.clone();
+        // 不能在事件循环里阻塞等用户操作，也不能依赖已无响应的网页完成确认。
+        prompt.show(move |confirmed| {
+            if handle.state::<ExitGuard>().answer(id, confirmed) {
+                exit_now(&handle);
+            }
+        });
+    }
 }
 
 /// 桌面端独立数据目录(Windows `%APPDATA%` / macOS `Application Support` / Linux `XDG_DATA_HOME`),与上游隔离共存。
@@ -158,8 +183,7 @@ const RESTART_APP_EVENT: &str = "kedai://restart-app";
 #[cfg(desktop)]
 const CLOSE_REQUESTED_EVENT: &str = "kedai://close-requested";
 
-/// 前端→壳:用户在确认框点了「取消」,复位二次关闭兜底标记(仅桌面)。
-/// 没有它,取消一次之后的下一次关闭会被兜底标记直接放行。
+/// 页面取消退出或正在询问草稿时，清除本轮请求并使旧系统对话框失效。
 #[cfg(desktop)]
 const CLOSE_CANCELLED_EVENT: &str = "kedai://close-cancelled";
 
@@ -208,23 +232,6 @@ fn exit_now(app: &tauri::AppHandle) {
 /// 缺此属性时 Android 能编译通过但启动即闪退(找不到原生入口)。
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // 桌面便携版覆盖重启后清理上一次让位的 MoriTavern.old*.exe / 残留 .new.exe
-    #[cfg(all(desktop, windows))]
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            if let Ok(entries) = std::fs::read_dir(dir) {
-                for entry in entries.flatten() {
-                    let name = entry.file_name().to_string_lossy().to_lowercase();
-                    if (name.starts_with("moritavern.old") && name.ends_with(".exe"))
-                        || name == "moritavern.new.exe"
-                    {
-                        let _ = std::fs::remove_file(entry.path());
-                    }
-                }
-            }
-        }
-    }
-
     tauri::Builder::default()
         // 导出保存对话框 + 文件写入(用户自由选择导出位置)
         .plugin(tauri_plugin_dialog::init())
@@ -265,18 +272,26 @@ pub fn run() {
                     });
                 }
 
-                // 前端取消退出:复位二次关闭兜底标记,让下一次关闭仍走确认框。
+                #[cfg(target_os = "android")]
+                app.listen("kedai://import-legacy-library", |_| {
+                    use mori_server::services::native_bridge_android as bridge;
+                    if let Err(e) = bridge::request_legacy_library_import() {
+                        tracing::warn!(error = e, "打开资料导入确认失败");
+                    }
+                });
+
+                // 取消本轮关闭后，下一次关闭仍须确认。
                 #[cfg(desktop)]
                 {
                     let handle = app.handle().clone();
                     app.listen(CLOSE_CANCELLED_EVENT, move |_| {
                         if let Some(guard) = handle.try_state::<ExitGuard>() {
-                            reset_close_request(&guard.0);
+                            guard.cancel();
                         }
                     });
                 }
 
-                // 原生能力事件(外链/分享/保活):同样是「前端 emit → 原生执行」,
+                // 原生能力事件(外链/定位导出/保活):同样是「前端 emit → 原生执行」,
                 // 绕开 remote origin 下的自定义命令 ACL 限制。
                 // 载荷是 JSON 字符串(&str),解析失败仅记 warn 不 panic。
                 app.listen(
@@ -294,32 +309,26 @@ pub fn run() {
                         }
                     },
                 );
+                use tauri_plugin_fs::FsExt;
+                let exports = app.fs_scope();
                 app.listen(
                     native_bridge::REVEAL_FILE_EVENT,
-                    |event| match serde_json::from_str::<native_bridge::RevealFilePayload>(
+                    move |event| match serde_json::from_str::<native_bridge::RevealFilePayload>(
                         event.payload(),
                     ) {
                         Ok(p) => {
+                            // 仅限系统保存对话框授予过权限的文件。不能在此请求任意路径。
+                            if !exports.is_allowed(Path::new(&p.path)) {
+                                tracing::warn!("只能定位本次运行中由用户选择的导出文件");
+                                return;
+                            }
                             if let Err(e) = native_bridge::reveal_file(&p.path) {
-                                tracing::warn!(path = p.path, error = e, "打开所在目录失败");
+                                tracing::warn!(error = e, "打开所在目录失败");
                             }
                         }
                         Err(e) => {
                             tracing::warn!(error = e.to_string(), "reveal-file 载荷解析失败")
                         }
-                    },
-                );
-                app.listen(
-                    native_bridge::SHARE_FILE_EVENT,
-                    |event| match serde_json::from_str::<native_bridge::ShareFilePayload>(
-                        event.payload(),
-                    ) {
-                        Ok(p) => {
-                            if let Err(e) = native_bridge::share_file(&p.name, &p.content) {
-                                tracing::warn!(name = p.name, error = e, "分享导出失败");
-                            }
-                        }
-                        Err(e) => tracing::warn!(error = e.to_string(), "share-file 载荷解析失败"),
                     },
                 );
                 app.listen(native_bridge::KEEPALIVE_START_EVENT, |_| {
@@ -333,6 +342,7 @@ pub fn run() {
                     }
                 });
                 {
+                    #[cfg(not(target_os = "android"))]
                     let notify_handle = app.handle().clone();
                     app.listen(native_bridge::NOTIFY_REPLY_EVENT, move |event| {
                         let Ok(p) = serde_json::from_str::<native_bridge::NotifyReplyPayload>(
@@ -355,18 +365,6 @@ pub fn run() {
                         }
                     });
                 }
-                // 命令执行层的 Shizuku 授权请求(阶段 E):弹系统授权框
-                app.listen(native_bridge::SHIZUKU_REQUEST_EVENT, |_| {
-                    if let Err(e) = native_bridge::request_shizuku_permission() {
-                        tracing::warn!(error = e, "请求 Shizuku 授权失败");
-                    }
-                });
-                // 数据位置(Android):默认根在公共 Download 目录,需要「所有文件访问」权限。
-                app.listen(native_bridge::ALL_FILES_ACCESS_EVENT, |_| {
-                    if let Err(e) = native_bridge::request_all_files_access() {
-                        tracing::warn!(error = e, "请求所有文件访问权限失败");
-                    }
-                });
             }
 
             // 数据目录隔离:桌面走独立 io.moritavern.client;iOS 优先 Documents(Files App 可见);Android 走 app_data_dir()。
@@ -384,15 +382,20 @@ pub fn run() {
                 .or_else(|_| app.path().app_data_dir())
                 .or_else(|_| fallback_app_data_dir())?;
             #[cfg(all(mobile, not(target_os = "ios")))]
-            let app_data = app.path().app_data_dir().or_else(|_| fallback_app_data_dir())?;
-            let data_dir = app_data.join("data");
+            let app_data = app
+                .path()
+                .app_data_dir()
+                .or_else(|_| fallback_app_data_dir())?;
             let log_dir = app_data.join("logs");
 
             std::fs::create_dir_all(&log_dir)?;
             // 移动端(Android/iOS)无 %APPDATA% 且系统默认 temp_dir 不可写:指针与 TMPDIR 均落应用私有目录。
             #[cfg(mobile)]
             {
-                std::env::set_var("KEDAI_DATA_LOCATION_POINTER", app_data.join("data-location.json"));
+                std::env::set_var(
+                    "KEDAI_DATA_LOCATION_POINTER",
+                    app_data.join("data-location.json"),
+                );
                 let tmp_root = app
                     .path()
                     .app_cache_dir()
@@ -402,78 +405,10 @@ pub fn run() {
                 std::env::set_var("TMPDIR", &tmp_root);
             }
 
-            // 数据位置(2026-11 盘符选择):指针存在且 `<root>/data` 可用时以用户选择的根为准;
-            // 缺失/不可用则沿用旧逻辑(`%APPDATA%/data`),由前端教程第二步/强制弹窗接管。
-            // 旧版「项目 data → APPDATA」迁移只在未选择根时执行:选择根后数据已由服务端迁移。
-            let chosen_root = mori_server::data_location::read_pointer()
-                .filter(|pointer| mori_server::data_location::pointer_usable(&pointer.root))
-                .map(|pointer| pointer.root);
-            // Android 分支会写入 selected_root(默认公共根);桌面只读。
-            #[cfg(target_os = "android")]
-            let mut selected_root = chosen_root;
-            #[cfg(not(target_os = "android"))]
-            let selected_root = chosen_root;
-            // Android 默认数据根(2026-11-06):无指针时应落到公共 Download/Kedai-Data。
-            // 应用私有目录为空(全新安装/清过数据)且默认根可写 → 直接采用,不弹引导;
-            // 已有私有数据 → 交给前端强制弹窗确认迁移(不会静默丢弃旧目录)。
-            #[cfg(target_os = "android")]
-            if selected_root.is_none() {
-                if let Some(default_root) = mori_server::data_location::suggested_root() {
-                    let writable = mori_server::data_location::probe_writable(&default_root);
-                    let private_has_data = mori_server::config::dir_has_user_data(&data_dir);
-                    if writable && !private_has_data {
-                        match mori_server::data_location::ensure_root_layout(&default_root) {
-                            Err(error) => {
-                                eprintln!("[警告] 创建 Android 默认数据根失败: {error}");
-                                std::env::set_var(
-                                    "KEDAI_DATA_LOCATION_ERROR",
-                                    format!("Android 默认数据根不可用: {error}"),
-                                );
-                            }
-                            Ok(()) => {
-                                // 公共目录「能写文件」不等于 SQLite 能用:scoped storage 下
-                                // 隐藏探针可能成功、真实 kedai.db 却建不出来。用真实库路径
-                                // 探针验证,失败则回退私有目录并按 pending 引导用户。
-                                if let Err(error) = mori_server::services::data_location_service::probe_sqlite_support(
-                                    &default_root.join(mori_server::data_location::DATA_DIR_NAME),
-                                ) {
-                                    eprintln!(
-                                        "[警告] Android 默认数据根不能承载 SQLite: {error};回退应用私有目录"
-                                    );
-                                    std::env::set_var(
-                                        "KEDAI_DATA_LOCATION_ERROR",
-                                        format!("Android 默认数据根不可用于 SQLite: {error}"),
-                                    );
-                                } else {
-                                    selected_root = Some(default_root);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            if let Some(root) = selected_root {
-                std::env::set_var("KEDAI_DATA_ROOT", &root);
-                eprintln!("[信息] KEDAI_DATA_ROOT={}", root.display());
-            } else {
-                // 便携版数据迁移仅桌面存在:靠 exe 同级向上找 data/,APK 内无此目录布局
-                #[cfg(desktop)]
-                if let Some(project_data) = find_project_data_dir() {
-                    if let Err(error) = migrate_data_if_needed(&project_data, &data_dir) {
-                        write_start_error(&log_dir, &format!("旧数据迁移失败: {error}"));
-                    }
-                }
-                std::env::set_var("DATA_DIR", &data_dir);
-                // Android:私有目录只是回退,数据位置仍待用户确认(默认 Download/Kedai-Data)。
-                // 显式 DATA_DIR 在桌面/bench 表示「不要弹引导」,故用独立标记表达这一差异。
-                #[cfg(target_os = "android")]
-                std::env::set_var("KEDAI_DATA_LOCATION_PENDING", "1");
-                eprintln!("[信息] DATA_DIR={}", data_dir.display());
-            }
             std::env::set_var("LOG_DIR", &log_dir);
 
             // Android UI 迭代加速(仅 debug 构建):前端 dist 默认编译期内嵌进二进制
-            // (server-rs/api/static_files.rs 的 include_dir),每次改样式都要重编 Rust。
+            // (由 mori-assets 逐个打包)，更新内嵌样式需要重新链接。
             // 若应用私有目录下存在外置 dist,则经 KEDAI_WEB_DIST 覆盖为磁盘读取,
             // 迭代流程变成「npm build → adb push(tar 经 run-as 解包)→ 重启应用」,
             // 无需重编 Rust。
@@ -484,18 +419,14 @@ pub fn run() {
             // 私有目录 owner 恒为应用自身,读写无限制;adb 侧用 `run-as` 以应用身份写入。
             #[cfg(all(mobile, debug_assertions))]
             {
-                let dev_dist = data_dir
-                    .parent()
-                    .map(|p| p.join("kedai-dist"))
-                    .unwrap_or_else(|| data_dir.join("kedai-dist"));
+                let dev_dist = app_data.join("kedai-dist");
                 if dev_dist.join("index.html").is_file() {
                     std::env::set_var("KEDAI_WEB_DIST", &dev_dist);
                     eprintln!("[信息] 使用设备外置前端目录: {}", dev_dist.display());
                 }
             }
 
-            let config = mori_server::config::AppConfig::from_env();
-            // 关闭确认的二次关闭兜底标记 + 桌面首帧无白屏展示闸门
+            // 桌面关闭确认和首帧展示。
             #[cfg(desktop)]
             {
                 app.manage(ExitGuard::default());
@@ -509,9 +440,39 @@ pub fn run() {
             }
             let app_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
-                if let Err(error) =
-                    start_and_wait_ready(config, app_handle.clone(), log_dir.clone()).await
-                {
+                // SAF 可能长时间等待用户操作；另用阻塞线程，在选库前不启动后端。
+                let started = async {
+                    let chooser = app_handle.clone();
+                    let Some(library) = tauri::async_runtime::spawn_blocking(move || {
+                        // Lock before a second process can select or copy a library.
+                        #[cfg(desktop)]
+                        chooser.manage(DesktopInstance::acquire(&app_data)?);
+                        configure_library(&app_data, &chooser)
+                    })
+                    .await
+                    .map_err(|e| format!("读取资料库失败：{e}"))??
+                    else {
+                        // 桌面用户关闭选择框，保留两边原状，不启动后端或建空库。
+                        #[cfg(desktop)]
+                        app_handle.exit(0);
+                        return Ok(());
+                    };
+                    start_and_wait_ready(library.config, app_handle.clone(), log_dir.clone())
+                        .await?;
+                    // 导入副本即使通过静态检查，仍可能在打开库、建索引或显示窗口时失败。
+                    // 在此之前保留旧的活动库和导入预约，下次启动仍能选择原库。
+                    #[cfg(target_os = "android")]
+                    mori_server::services::native_bridge_android::activate_library(&library.id)?;
+                    Ok::<(), String>(())
+                }
+                .await;
+                if let Err(error) = started {
+                    // Only the process holding the profile lock may replace the startup log.
+                    #[cfg(desktop)]
+                    if app_handle.try_state::<DesktopInstance>().is_some() {
+                        write_start_error(&log_dir, &error);
+                    }
+                    #[cfg(not(desktop))]
                     write_start_error(&log_dir, &error);
                     eprintln!("[错误] {error}");
                     // Android 绝不能走 AppHandle::exit:它最终调用 std::process::exit,
@@ -526,6 +487,15 @@ pub fn run() {
                             hard_exit(1);
                         }
                     }
+                    #[cfg(desktop)]
+                    {
+                        use tauri_plugin_dialog::DialogExt;
+                        app_handle
+                            .dialog()
+                            .message(&error)
+                            .title("MoriTavern 启动失败")
+                            .blocking_show();
+                    }
                     #[cfg(not(target_os = "android"))]
                     app_handle.exit(1);
                 }
@@ -534,20 +504,12 @@ pub fn run() {
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("构建 Kedai 应用失败")
+        .expect("构建森屿应用失败")
         .run(|app_handle, event| {
             // Android 使用原生退出桥，无需 app_handle。
             #[cfg(mobile)]
             let _ = &app_handle;
-            // 关闭确认(实跑问题 8):拦截窗口关闭,下发事件让前端弹「确定退出」确认框;
-            // 用户确认后前端发 EXIT_APP_EVENT,才真正退出。
-            //
-            // 为什么不用原生 window.dialog()(2026-09-16 批次 5 改动):它是 Windows
-            // MessageBox,外观不受前端 CSS 影响,做不出至上主义样式;改为前端自绘弹窗。
-            //
-            // 平台差异:Android 没有 WindowEvent::CloseRequested(Activity 不会被「关闭」),
-            // 退出由系统返回键/最近任务驱动(返回键无处可退时前端弹同一个确认框),
-            // 故整段确认流程仅桌面编译。
+            // Android 的退出由系统返回键处理，只有桌面壳需要拦截窗口关闭。
             #[cfg(desktop)]
             if let tauri::RunEvent::WindowEvent {
                 event: tauri::WindowEvent::CloseRequested { api, .. },
@@ -555,21 +517,7 @@ pub fn run() {
             } = event
             {
                 api.prevent_close();
-                // 二次关闭兜底:前端不响应(页面未加载完/弹窗 chunk 加载失败/脚本异常)
-                // 时仍要能关掉窗口,否则比没有确认框更糟。
-                let force = app_handle
-                    .try_state::<ExitGuard>()
-                    .map(|guard| register_close_request(&guard.0))
-                    .unwrap_or(false);
-                if force {
-                    tracing::warn!("前端未响应关闭确认,第二次关闭直接退出");
-                    exit_now(app_handle);
-                } else if let Err(e) = app_handle.emit(CLOSE_REQUESTED_EVENT, ()) {
-                    // 事件下发失败(无 webview 等)意味着确认框不可能出现:
-                    // 用户点了关闭就必须关得掉,直接退出比挂住强。
-                    tracing::warn!(error = e.to_string(), "关闭确认事件下发失败,直接退出");
-                    exit_now(app_handle);
-                }
+                request_desktop_close(app_handle);
             }
 
             // Android:任何 Tauri 退出请求都在这里收口,直接走 `_exit`,不给
@@ -577,7 +525,7 @@ pub fn run() {
             // 这是最后一道安全网:即使某个第三方插件调用 AppHandle::exit,也不会崩。
             #[cfg(target_os = "android")]
             if let tauri::RunEvent::ExitRequested { code, api, .. } = event {
-                tracing::info!(code = ?code, "Kedai Android 进程退出请求");
+                tracing::info!(code = ?code, "森屿 Android 进程退出请求");
                 api.prevent_exit();
                 if code == Some(tauri::RESTART_EXIT_CODE) {
                     if let Err(e) = native_bridge::restart_app() {
@@ -590,12 +538,12 @@ pub fn run() {
             // 其它移动端(iOS):保留观测点。
             #[cfg(all(mobile, not(target_os = "android")))]
             if let tauri::RunEvent::ExitRequested { .. } = event {
-                tracing::info!("Kedai 进程退出请求");
+                tracing::info!("森屿进程退出请求");
             }
         });
 }
 
-/// 端口当前是否可绑定(用于确认旧实例已真正释放端口/端口是否被占用)。
+/// 端口当前是否可绑定(用于确认端口是否被占用)。
 /// 直接试绑一次:成功即空闲;失败说明仍被占用。
 async fn port_bindable(config: &mori_server::config::AppConfig) -> bool {
     match tokio::net::TcpListener::bind((config.host.as_str(), config.port)).await {
@@ -613,46 +561,22 @@ async fn start_and_wait_ready(
     log_dir: PathBuf,
 ) -> Result<(), String> {
     // 移动端(Android/iOS):Android 默认端口 3002 避开上游 3001;端口冲突时统一回退系统分配空闲端口。
+    let mut config = config;
     #[cfg(mobile)]
-    let config = {
-        let mut config = config;
+    {
         #[cfg(target_os = "android")]
         if std::env::var_os("PORT").is_none() && config.port == 3001 {
             config.port = 3002;
         }
-        if !port_bindable(&config).await && !health_ok(&config).await {
-            let listener = tokio::net::TcpListener::bind((config.host.as_str(), 0))
-                .await
-                .map_err(|e| format!("无法分配空闲端口: {e}"))?;
-            let port = listener
-                .local_addr()
-                .map_err(|e| format!("读取空闲端口失败: {e}"))?
-                .port();
-            drop(listener);
-            tracing::warn!(from = config.port, to = port, "端口被占用,改用空闲端口");
-            eprintln!("[警告] 端口 {} 被占用,改用 {}", config.port, port);
-            config.port = port;
-        }
-        config
-    };
-    let service_url = service_url(&config);
-
-    // 只有同安装目录、同数据目录的 TCP 实例可以接管；退出不再扫描其他进程。
-    #[cfg(windows)]
-    if !port_bindable(&config).await {
-        let process = verified_other_instance(&config).await?;
-        process
-            .terminate()
-            .map_err(|error| format!("结束已核验的旧实例失败：{error}"))?;
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(6);
-        while !port_bindable(&config).await {
-            if tokio::time::Instant::now() >= deadline {
-                return Err(format!("旧实例已结束，但端口 {} 未释放", config.port));
-            }
-            tokio::time::sleep(Duration::from_millis(250)).await;
+        if !port_bindable(&config).await {
+            // Keep the dynamically assigned listener open from allocation to serving.
+            tracing::warn!(from = config.port, "端口已被占用，自动分配本地端口");
+            config.port = 0;
         }
     }
-    #[cfg(all(desktop, not(windows)))]
+
+    // A running reader may be writing a backup or holding an unsaved draft.
+    #[cfg(desktop)]
     if !port_bindable(&config).await {
         return Err(format!(
             "端口 {} 已被占用，请先关闭旧实例后启动",
@@ -660,6 +584,7 @@ async fn start_and_wait_ready(
         ));
     }
 
+    let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
     let (server_error_tx, mut server_error_rx) = tokio::sync::oneshot::channel();
     let server_config = config.clone();
     mori_server::register_assets(mori_server::EmbeddedAssets {
@@ -669,7 +594,8 @@ async fn start_and_wait_ready(
         build_time: mori_assets::build_time,
     });
     tauri::async_runtime::spawn(async move {
-        if let Err(error) = mori_server::run_server(server_config).await {
+        if let Err(error) = mori_server::run_server_with_ready(server_config, Some(ready_tx)).await
+        {
             let _ = server_error_tx.send(error);
         }
     });
@@ -680,26 +606,49 @@ async fn start_and_wait_ready(
         .build()
         .ok();
     let deadline = tokio::time::Instant::now() + READY_TIMEOUT;
-    while tokio::time::Instant::now() < deadline {
-        if let Ok(error) = server_error_rx.try_recv() {
-            // 双启动时只复用完整路径和数据目录都已核验的实例。
-            #[cfg(windows)]
-            if verified_other_instance(&config).await.is_ok() {
-                show_main_window(&app, &service_url).await?;
-                clear_start_error(&log_dir);
-                return Ok(());
+    let (bound_port, actual_dir) = match tokio::time::timeout_at(deadline, ready_rx).await {
+        Ok(Ok(opened)) => opened,
+        Ok(Err(_)) => {
+            let error = server_error_rx
+                .await
+                .unwrap_or_else(|_| "服务提前退出".into());
+            return Err(format!("森屿服务启动失败：{error}"));
+        }
+        Err(_) => return Err("启动超时。请检查资料库位置和磁盘空间后重试。".into()),
+    };
+    if actual_dir != config.data_dir {
+        #[cfg(not(desktop))]
+        return Err("资料库位置与选定位置不符，已停止启动。".into());
+        #[cfg(desktop)]
+        {
+            // On a successful restore, the initialized server can move to a newly
+            // committed root. Trust only that exact location in this profile.
+            if !confirmed_location(&config, &actual_dir) {
+                return Err("恢复后的资料库与已保存的位置不符，请核对资料目录。".into());
             }
-            return Err(format!("Kedai 后端启动失败: {error}"));
+            config.data_dir = actual_dir;
+        }
+    }
+    config.port = bound_port;
+    let service_url = service_url(&config);
+    while tokio::time::Instant::now() < deadline {
+        match server_error_rx.try_recv() {
+            Ok(error) => return Err(format!("森屿服务启动失败：{error}")),
+            Err(tokio::sync::oneshot::error::TryRecvError::Closed) => {
+                return Err("森屿服务在窗口打开前退出。".into());
+            }
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty) => {}
         }
         if health_ok_with_client(health_client.as_ref(), &config).await {
-            #[cfg(windows)]
-            if !process_owner::listener_owned_by(service_endpoint(&config)?, std::process::id())
-                .map_err(|error| format!("核对当前实例监听进程失败：{error}"))?
-            {
-                tokio::time::sleep(READY_INTERVAL).await;
-                continue;
-            }
             show_main_window(&app, &service_url).await?;
+            // 只在本进程已提供健康服务、窗口成功显示且真实首帧已到达时清理。
+            #[cfg(all(desktop, windows))]
+            if app
+                .try_state::<FirstFrameGate>()
+                .is_some_and(|gate| gate.ready.load(std::sync::atomic::Ordering::Acquire))
+            {
+                cleanup_confirmed_update();
+            }
             // 启动成功:清掉历史失败留下的陈旧错误日志,避免误导排查
             clear_start_error(&log_dir);
             return Ok(());
@@ -708,7 +657,7 @@ async fn start_and_wait_ready(
     }
 
     Err(format!(
-        "Kedai 后端在 {} 秒内未就绪: {service_url}",
+        "森屿服务在 {} 秒内未就绪: {service_url}",
         READY_TIMEOUT.as_secs()
     ))
 }
@@ -734,7 +683,7 @@ async fn show_main_window(app: &tauri::AppHandle, service_url: &str) -> Result<(
     Ok(())
 }
 
-/// 删除陈旧的启动错误日志(仅在启动成功/复用成功后调用;失败路径由 write_start_error 重写)。
+/// 删除陈旧的启动错误日志(仅在启动成功后调用;失败路径由 write_start_error 重写)。
 fn clear_start_error(log_dir: &Path) {
     let _ = std::fs::remove_file(log_dir.join("tauri-start-error.log"));
 }
@@ -742,7 +691,7 @@ fn clear_start_error(log_dir: &Path) {
 fn service_url(config: &mori_server::config::AppConfig) -> String {
     let host = match config.host.as_str() {
         "0.0.0.0" => "127.0.0.1",
-        "::" => "[::1]",
+        "::" | "::1" => "[::1]",
         host => host,
     };
     format!("http://{host}:{}/", config.port)
@@ -769,106 +718,229 @@ async fn health_ok_with_client(
         }
     };
     match client.get(url).send().await {
-        Ok(response) if response.status().is_success() => matches!(
-            response.json::<serde_json::Value>().await,
-            Ok(body) if body.get("ok").and_then(|value| value.as_bool()).unwrap_or(false)
-        ),
+        Ok(response) if response.status().is_success() => {
+            let Ok(body) = response.json::<serde_json::Value>().await else {
+                return false;
+            };
+            #[cfg(target_os = "android")]
+            {
+                android_library_ready(&body, &config.data_dir)
+            }
+            #[cfg(desktop)]
+            {
+                verify_instance_data_dir(&body, &config.data_dir).is_ok()
+            }
+            #[cfg(all(mobile, not(target_os = "android")))]
+            {
+                body.get("ok").and_then(serde_json::Value::as_bool) == Some(true)
+            }
+        }
         _ => false,
     }
 }
 
-#[cfg(mobile)]
-async fn health_ok(config: &mori_server::config::AppConfig) -> bool {
-    health_ok_with_client(None, config).await
+#[cfg(any(target_os = "android", test))]
+fn android_library_ready(body: &serde_json::Value, expected: &Path) -> bool {
+    body["ok"].as_bool() == Some(true)
+        && body["dependencies"]["db"].as_str() == Some("ok")
+        && body["data_dir"].as_str().map(Path::new) == Some(expected)
 }
 
-/// 将健康请求指向的地址解析成一个 TCP 端点，进程核验与 HTTP 必须看同一地址。
-#[cfg(windows)]
-fn service_endpoint(
-    config: &mori_server::config::AppConfig,
-) -> Result<std::net::SocketAddr, String> {
-    use std::net::ToSocketAddrs;
-    let host = match config.host.as_str() {
-        "0.0.0.0" => "127.0.0.1",
-        "::" => "::1",
-        host => host,
-    };
-    (host, config.port)
-        .to_socket_addrs()
-        .map_err(|error| format!("解析服务地址失败：{error}"))?
-        .next()
-        .ok_or_else(|| "服务地址没有对应的 TCP 端点".to_string())
-}
-
-/// 打开并持有候选进程，再核对健康响应的数据目录及监听归属；只有全部一致才返回可接管句柄。
-#[cfg(windows)]
-async fn verified_other_instance(
-    config: &mori_server::config::AppConfig,
-) -> Result<process_owner::VerifiedProcess, String> {
-    let endpoint = service_endpoint(config)?;
-    let owners = process_owner::listening_pids(endpoint)
-        .map_err(|error| format!("读取端口监听进程失败：{error}"))?;
-    let [pid] = owners.as_slice() else {
-        return Err(format!(
-            "端口 {} 的监听归属不唯一或已变化，请先关闭占用者",
-            config.port
-        ));
-    };
-    if *pid == std::process::id() {
-        return Err("当前实例已持有服务端口，不接管自身".into());
+#[cfg(desktop)]
+fn confirmed_location(config: &mori_server::config::AppConfig, actual: &Path) -> bool {
+    use mori_server::data_location;
+    if !config.data_location_managed || !actual.is_absolute() {
+        return false;
     }
-    let executable =
-        std::env::current_exe().map_err(|error| format!("读取当前程序路径失败：{error}"))?;
-    let process =
-        process_owner::VerifiedProcess::open(*pid, &process_owner::trusted_images(&executable))
-            .map_err(|error| format!("端口 {} 的进程身份核验失败：{error}", config.port))?;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_millis(1200))
-        .build()
-        .map_err(|error| format!("创建实例核验请求失败：{error}"))?;
-    let response = client
-        .get(format!("http://{endpoint}/api/health"))
-        .send()
-        .await
-        .map_err(|error| format!("读取旧实例健康信息失败：{error}"))?;
-    if !response.status().is_success() {
-        return Err(format!(
-            "旧实例健康检查返回 {}，未执行接管",
-            response.status()
-        ));
-    }
-    let body: serde_json::Value = response
-        .json()
-        .await
-        .map_err(|error| format!("旧实例健康信息格式错误：{error}"))?;
-    verify_instance_data_dir(&body, &config.data_dir)?;
-    if !process_owner::listener_owned_by(endpoint, process.pid)
-        .map_err(|error| format!("再次核对监听归属失败：{error}"))?
+    let Some(file) = config.data_location_pointer.as_deref() else {
+        return false;
+    };
+    if !file.is_absolute()
+        || file.is_symlink()
+        || file.file_name().is_none_or(|p| p != "data-location.json")
     {
-        return Err("实例核验期间端口归属已变化，未执行接管".into());
+        return false;
     }
-    Ok(process)
+    let Some(saved) = data_location::read_pointer_from(file) else {
+        return false;
+    };
+    saved.root.is_absolute()
+        && data_location::derived_paths(&saved.root).data_dir == actual
+        && actual.join("kedai.db").is_file()
 }
 
 /// 健康字段必须完整，且指向当前准备启动的同一数据目录。
-#[cfg(windows)]
+#[cfg(desktop)]
 fn verify_instance_data_dir(body: &serde_json::Value, expected: &Path) -> Result<(), String> {
     let directory = body
         .get("data_dir")
         .and_then(serde_json::Value::as_str)
         .filter(|_| body.get("ok").and_then(serde_json::Value::as_bool) == Some(true))
-        .ok_or_else(|| "旧实例缺少有效健康状态或数据目录，未执行接管".to_string())?;
-    if !process_owner::same_path(Path::new(directory), expected)
-        .map_err(|error| format!("核对旧实例数据目录失败：{error}"))?
+        .filter(|_| body["dependencies"]["db"].as_str() == Some("ok"))
+        .ok_or_else(|| "资料库尚未就绪，或服务没有返回有效的资料目录。".to_string())?;
+    if !path_identity::same_path(Path::new(directory), expected)
+        .map_err(|error| format!("核对资料目录失败：{error}"))?
     {
-        return Err("运行中实例使用另一数据目录，请先关闭该实例或更换端口；未执行接管".into());
+        return Err("服务正在使用另一数据目录，请先关闭该实例或更换端口。".into());
     }
     Ok(())
 }
 
+#[cfg(any(windows, test))]
+fn is_update_backup(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    name == "moritavern.old.exe"
+        || name
+            .strip_prefix("moritavern.old.")
+            .and_then(|suffix| suffix.strip_suffix(".exe"))
+            .is_some_and(|stamp| !stamp.is_empty() && stamp.bytes().all(|b| b.is_ascii_digit()))
+}
+
+#[cfg(all(desktop, windows))]
+fn cleanup_confirmed_update() {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let Some(dir) = exe.parent() else { return };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if is_update_backup(&entry.file_name().to_string_lossy())
+            && entry.path() != exe
+            && entry.file_type().is_ok_and(|ty| ty.is_file())
+        {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+#[cfg(target_os = "android")]
+mod android_storage;
+
+#[cfg(target_os = "android")]
+fn android_data_dir(app_data: &Path) -> Result<(String, PathBuf), String> {
+    use mori_server::services::{
+        data_location_service as location, native_bridge_android as bridge,
+    };
+    let base = app_data.to_str().ok_or("无法读取应用内资料目录。")?;
+    loop {
+        let choice = bridge::await_library(base)?;
+        // Java 仅能返回预定义的来源，不接收网页或 Intent 传来的任意路径。
+        if matches!(choice.as_str(), "shared-default" | "shared-saved") {
+            let pointer = app_data.join("data-location.json");
+            let root = if choice == "shared-saved" {
+                mori_server::data_location::read_pointer_from(&pointer)
+                    .ok_or("原资料库的位置记录不可用，未切换资料库。")?
+                    .root
+            } else {
+                PathBuf::from("/storage/emulated/0/Download/MoriTavern-Data")
+            };
+            android_storage::check_existing_root(&root)?;
+            return Ok((choice, root));
+        }
+        let (id, path) = if let Some(id) = choice.strip_prefix("verify:") {
+            match location::prepare_android_copy(app_data, id) {
+                Ok(path) => (id, path),
+                // Kotlin 再次显示资料选择器并清理本次未启用的临时副本。
+                Err(_) => continue,
+            }
+        } else {
+            (
+                choice.as_str(),
+                location::android_library_path(app_data, &choice)?,
+            )
+        };
+        return Ok((id.to_owned(), path));
+    }
+}
+
+struct PreparedLibrary {
+    config: mori_server::config::AppConfig,
+    #[cfg(target_os = "android")]
+    id: String,
+}
+
+fn configure_library(
+    app_data: &Path,
+    app: &tauri::AppHandle,
+) -> Result<Option<PreparedLibrary>, String> {
+    #[cfg(not(desktop))]
+    let _ = app;
+    #[cfg(target_os = "android")]
+    let (id, expected_data, expected_root) = {
+        let (id, path) = android_data_dir(app_data)?;
+        if matches!(id.as_str(), "shared-default" | "shared-saved") {
+            std::env::remove_var("DATA_DIR");
+            std::env::set_var("KEDAI_DATA_ROOT", &path);
+            let data = mori_server::data_location::derived_paths(&path).data_dir;
+            (id, data, Some(path))
+        } else {
+            std::env::remove_var("KEDAI_DATA_ROOT");
+            std::env::set_var("DATA_DIR", &path);
+            (id, path, None)
+        }
+    };
+
+    #[cfg(not(target_os = "android"))]
+    let managed_by_shell = {
+        use desktop_location::{clear_inherited_location, publish_location};
+        use mori_server::data_location;
+        clear_inherited_location(app_data);
+        let selected = data_location::pointer_path().filter(|p| p.try_exists().unwrap_or(true));
+        if let Some(file) = selected {
+            let pointer = data_location::read_pointer_from(&file)
+                .ok_or("无法读取已保存的资料库位置。请先恢复位置文件后重启。")?;
+            if !pointer.root.is_absolute()
+                || !data_location::pointer_usable(&pointer.root)
+                || !pointer.root.join("data/kedai.db").is_file()
+            {
+                return Err(
+                    "原资料库不可用。请检查原磁盘或目录后重启，应用没有新建空资料库。".into(),
+                );
+            }
+            publish_location("KEDAI_DATA_ROOT", &pointer.root, app_data);
+            true
+        } else if !["KEDAI_DATA_ROOT", "DATA_DIR"]
+            .iter()
+            .any(|key| std::env::var(key).is_ok_and(|v| !v.trim().is_empty()))
+        {
+            let data_dir = app_data.join("data");
+            #[cfg(desktop)]
+            if let Some(project_data) = find_project_data_dir() {
+                if !choose_portable_library(&project_data, &data_dir, || {
+                    ask_portable_import(app, &project_data)
+                })? {
+                    return Ok(None);
+                }
+            }
+            publish_location("DATA_DIR", &data_dir, app_data);
+            true
+        } else {
+            false
+        }
+    };
+    let config = mori_server::config::AppConfig::from_env();
+    // 壳设置的路径会在下次启动时重新解析位置记录。独立服务的外部固定路径不具备这一性质。
+    #[cfg(not(target_os = "android"))]
+    let config = mori_server::config::AppConfig {
+        data_location_managed: managed_by_shell,
+        ..config
+    };
+    #[cfg(target_os = "android")]
+    if config.data_dir != expected_data || config.data_root != expected_root {
+        return Err("资料库位置不匹配，已停止启动以保护原资料。".into());
+    }
+    Ok(Some(PreparedLibrary {
+        config,
+        #[cfg(target_os = "android")]
+        id,
+    }))
+}
+
 /// 以下便携版数据迁移一组函数仅桌面存在:
 /// 依赖 exe 同级向上查找 data/ 与 web/ 的发行目录布局,APK 内无此结构。
-/// Android 的数据目录由系统分配,首次安装即为空,无需迁移。
+/// Android 只从系统选择器读取用户明确指定的旧资料目录。
 #[cfg(desktop)]
 fn find_project_data_dir() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
@@ -876,6 +948,7 @@ fn find_project_data_dir() -> Option<PathBuf> {
     for _ in 0..6 {
         let data = current.join("data");
         if data.is_dir()
+            && has_migratable_data(&data)
             && (current.join("web").is_dir()
                 || current.join("MoriTavern.exe").is_file()
                 || current.join("Kedai.exe").is_file())
@@ -889,6 +962,57 @@ fn find_project_data_dir() -> Option<PathBuf> {
     None
 }
 
+#[cfg(desktop)]
+fn ask_portable_import(app: &tauri::AppHandle, source: &Path) -> PortableChoice {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogResult};
+    const COPY: &str = "复制现有资料";
+    const EMPTY: &str = "使用独立空库";
+    let result = app.dialog().message(format!(
+        "在便携版目录发现了旧资料。\n{}\n\n复制会保留原件，角色脚本需要重新授权。选择独立空库会从头开始。取消将退出应用。",
+        source.display()
+    )).title("选择 MoriTavern 资料库")
+      .buttons(MessageDialogButtons::YesNoCancelCustom(COPY.into(), EMPTY.into(), "取消".into()))
+      .blocking_show_with_result();
+    match result {
+        MessageDialogResult::Yes => PortableChoice::Copy,
+        MessageDialogResult::No => PortableChoice::Empty,
+        MessageDialogResult::Custom(s) if s == COPY => PortableChoice::Copy,
+        MessageDialogResult::Custom(s) if s == EMPTY => PortableChoice::Empty,
+        _ => PortableChoice::Cancel,
+    }
+}
+
+#[cfg(desktop)]
+enum PortableChoice {
+    Copy,
+    Empty,
+    Cancel,
+}
+
+#[cfg(desktop)]
+fn choose_portable_library(
+    source: &Path,
+    target: &Path,
+    ask: impl FnOnce() -> PortableChoice,
+) -> Result<bool, String> {
+    if source == target || !target_is_pristine(target) || !has_migratable_data(source) {
+        return Ok(true);
+    }
+    match ask() {
+        PortableChoice::Cancel => Ok(false),
+        PortableChoice::Empty if target_is_pristine(target) => Ok(true),
+        PortableChoice::Empty => Err("资料目录已发生变化，请重新启动。".into()),
+        PortableChoice::Copy => {
+            migrate_data_if_needed(source, target)
+                .map_err(|error| format!("旧资料迁移失败：{error}"))?;
+            if !target.join(".migration-v1").is_file() {
+                return Err("未能复制旧资料，请确认来源和目标后重启。".into());
+            }
+            Ok(true)
+        }
+    }
+}
+
 /// 仅当目标没有任何用户数据时执行复制。源目录始终保留,迁移可重复调用且不会覆盖目标。
 #[cfg(desktop)]
 fn migrate_data_if_needed(source: &Path, target: &Path) -> Result<usize, String> {
@@ -896,63 +1020,119 @@ fn migrate_data_if_needed(source: &Path, target: &Path) -> Result<usize, String>
         return Ok(0);
     }
 
-    std::fs::create_dir_all(target).map_err(|e| format!("创建数据目录失败: {e}"))?;
-    let copied = copy_tree(source, target).map_err(|e| format!("复制数据失败: {e}"))?;
-    let source_db = source.join("kedai.db");
-    if source_db.is_file() {
-        mori_server::migration::snapshot_database(&source_db, &target.join("kedai.db"))?;
+    let parent = target.parent().ok_or("无法确定资料目录")?;
+    std::fs::create_dir_all(parent).map_err(|e| format!("创建资料目录失败：{e}"))?;
+    let source_path = source.canonicalize().map_err(|_| "无法读取原资料目录")?;
+    if parent
+        .canonicalize()
+        .map_err(|_| "无法确认目标目录")?
+        .starts_with(&source_path)
+    {
+        return Err("目标位置不能在原资料目录内。".into());
     }
-    rewrite_avatar_paths(target, source)?;
-
-    let marker = format!(
-        "source={}\nmigrated_at={}\nfiles={}\n",
-        source.display(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|value| value.as_secs())
-            .unwrap_or(0),
-        copied
-    );
-    std::fs::write(target.join(".migration-v1"), marker)
-        .map_err(|e| format!("写入迁移标记失败: {e}"))?;
-    Ok(copied)
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    let staging = parent.join(format!(
+        ".mori-portable-{}-{}",
+        std::process::id(),
+        stamp.as_nanos()
+    ));
+    std::fs::create_dir(&staging).map_err(|e| format!("无法建立资料暂存目录：{e}"))?;
+    let result = (|| {
+        let copied = copy_tree(source, &staging, true).map_err(|e| format!("复制资料失败：{e}"))?;
+        let source_db = source.join("kedai.db");
+        if source_db.try_exists().map_err(|_| "无法检查原数据库")? {
+            if !source_db.symlink_metadata().is_ok_and(|m| m.is_file()) {
+                return Err("原资料数据库无效。".into());
+            }
+            mori_server::migration::snapshot_database(&source_db, &staging.join("kedai.db"))?;
+            mori_server::services::data_location_service::prepare_imported_library_copy(
+                &staging, target,
+            )?;
+        }
+        let marker = format!("migrated_at={}\nfiles={}\n", stamp.as_secs(), copied);
+        std::fs::write(staging.join(".migration-v1"), marker)
+            .map_err(|e| format!("写入迁移标记失败：{e}"))?;
+        if !target_is_pristine(target) {
+            return Err("目标位置已发生变化，停止迁移。".into());
+        }
+        // 首启时目标可能有空目录或系统默认文件。仅在新库就绪后让出位置。
+        let placeholder = staging.with_extension("previous");
+        let existed = target.try_exists().map_err(|_| "无法确认目标位置")?;
+        if existed {
+            std::fs::rename(target, &placeholder).map_err(|e| format!("准备切换资料失败：{e}"))?;
+        }
+        if let Err(e) = std::fs::rename(&staging, target) {
+            if existed && std::fs::rename(&placeholder, target).is_err() {
+                return Err("未能恢复原有空目录，旧版资料仍保留在原位置。".into());
+            }
+            return Err(format!("切换资料失败：{e}"));
+        }
+        if existed {
+            let _ = std::fs::remove_dir(&placeholder);
+        }
+        Ok(copied)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_dir_all(&staging);
+    }
+    result
 }
 
 #[cfg(desktop)]
 fn has_migratable_data(path: &Path) -> bool {
     path.join("kedai.db").is_file()
         || path.join("settings.json").is_file()
-        || path.join("characters").is_dir()
-        || path.join("avatars").is_dir()
+        || ["characters", "avatars"].iter().any(|name| {
+            std::fs::read_dir(path.join(name)).is_ok_and(|mut entries| entries.next().is_some())
+        })
 }
 
 #[cfg(desktop)]
 fn target_is_pristine(path: &Path) -> bool {
-    if !path.exists() {
-        return true;
+    match path.symlink_metadata() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+        Ok(m) if m.is_dir() => std::fs::read_dir(path).is_ok_and(|mut entries| {
+            entries.all(|e| {
+                e.is_ok_and(|e| {
+                    e.file_name() == "builtin-system.json"
+                        && e.file_type().is_ok_and(|ty| ty.is_file())
+                })
+            })
+        }),
+        _ => false,
     }
-    let entries = match std::fs::read_dir(path) {
-        Ok(entries) => entries,
-        Err(_) => return false,
-    };
-    for entry in entries.flatten() {
-        if entry.file_name() == "builtin-system.json" {
-            continue;
-        }
-        return false;
-    }
-    true
 }
 
 #[cfg(desktop)]
-fn copy_tree(source: &Path, target: &Path) -> std::io::Result<usize> {
+fn copy_tree(source: &Path, target: &Path, data_root: bool) -> std::io::Result<usize> {
     std::fs::create_dir_all(target)?;
     let mut copied = 0;
     for entry in std::fs::read_dir(source)? {
         let entry = entry?;
         let name = entry.file_name();
         let name_text = name.to_string_lossy();
-        if name_text == "kedai.db"
+        let ty = entry.file_type()?;
+        if ty.is_symlink() || (!ty.is_dir() && !ty.is_file()) {
+            continue;
+        }
+        if (data_root
+            && [
+                "web-patches",
+                ".mori-restore",
+                ".mori-restore-new",
+                mori_server::config::LIBRARY_SCOPE_FILE,
+                "mori-extensions-v1",
+                "plugins",
+                "agent_flows.json",
+                "task_executors.json",
+                "tool_permissions.json",
+            ]
+            .iter()
+            .any(|item| name_text.eq_ignore_ascii_case(item)))
+            || name_text == ".migrated-to.json"
+            || name_text == "kedai.db"
             || name_text.ends_with("-wal")
             || name_text.ends_with("-shm")
             || name_text.ends_with(".log")
@@ -962,43 +1142,14 @@ fn copy_tree(source: &Path, target: &Path) -> std::io::Result<usize> {
             continue;
         }
         let destination = target.join(name);
-        if entry.path().is_dir() {
-            copied += copy_tree(&entry.path(), &destination)?;
+        if ty.is_dir() {
+            copied += copy_tree(&entry.path(), &destination, false)?;
         } else {
             std::fs::copy(entry.path(), destination)?;
             copied += 1;
         }
     }
     Ok(copied)
-}
-
-#[cfg(desktop)]
-fn rewrite_avatar_paths(target: &Path, old_data_dir: &Path) -> Result<(), String> {
-    let database = target.join("kedai.db");
-    if !database.is_file() {
-        return Ok(());
-    }
-    let connection = rusqlite::Connection::open(&database)
-        .map_err(|e| format!("打开迁移后的数据库失败: {e}"))?;
-    let has_characters = connection
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='characters')",
-            [],
-            |row| row.get::<_, bool>(0),
-        )
-        .map_err(|e| format!("检查角色表失败: {e}"))?;
-    if !has_characters {
-        return Ok(());
-    }
-    let old_prefix = old_data_dir.to_string_lossy();
-    let new_prefix = target.to_string_lossy();
-    connection
-        .execute(
-            "UPDATE characters SET avatar_path = replace(avatar_path, ?1, ?2) WHERE avatar_path LIKE ?3",
-            rusqlite::params![old_prefix.as_ref(), new_prefix.as_ref(), format!("{}%", old_prefix)],
-        )
-        .map_err(|e| format!("修正头像路径失败: {e}"))?;
-    Ok(())
 }
 
 fn write_start_error(log_dir: &Path, message: &str) {

@@ -1,0 +1,11 @@
+/* 阅读文档和外层分区都加载此表。导航时保留外框和按钮位置，只替换标题与正文。 */
+@media (prefers-reduced-motion:no-preference) {
+  .step-next :is(.panelHead h2,.drawerBody,.sectionHead h2,.sectionBody) {
+    animation:reader-next .23s cubic-bezier(.2,.8,.24,1);
+  }
+  .step-prev :is(.panelHead h2,.drawerBody,.sectionHead h2,.sectionBody) {
+    animation:reader-prev .23s cubic-bezier(.2,.8,.24,1);
+  }
+  @keyframes reader-next { from { opacity:.25; transform:translateX(28px) } }
+  @keyframes reader-prev { from { opacity:.25; transform:translateX(-28px) } }
+}

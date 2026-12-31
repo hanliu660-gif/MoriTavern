@@ -55,3 +55,22 @@ describe('GreetingPickerModal 无障碍', () => {
     wrapper.unmount();
   });
 });
+
+it('重置只有一条消息的会话也要先点名确认，取消后保留原开场', async () => {
+  const { useAppStore } = await import('../store');
+  const initial = mountPicker();
+  initial.wrapper.unmount();
+  const store = useAppStore();
+  store.currentSessionId = 's';
+  store.sessions = [{ id: 's', title: '月台' } as typeof store.sessions[number]];
+  store.messages = [{ id: 1 } as typeof store.messages[number]];
+  store.switchGreeting = vi.fn();
+  const dialog = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  const wrapper = mount(GreetingPickerModal, { props: { mode: 'switch' } });
+  await wrapper.get('.sv-greet-row').trigger('click');
+  expect(dialog).toHaveBeenCalledWith(expect.stringMatching(/月台.*1 条消息/));
+  expect(store.switchGreeting).not.toHaveBeenCalled();
+  expect(wrapper.emitted('close')).toBeUndefined();
+  dialog.mockRestore();
+  wrapper.unmount();
+});

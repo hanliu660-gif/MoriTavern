@@ -7,7 +7,7 @@
 // - 占位高度:渲染过的用实测缓存,未渲染过的按角色估算;会话切换时整体重置。
 // DOM 结构语义不变:占位 div 与真实消息平级,不引入包裹层(style.css 无相关层级选择器)。
 
-import { computed, onBeforeUnmount, onMounted, reactive, watch, nextTick } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, shallowReactive, toRaw, watch, nextTick } from 'vue';
 import type { Ref } from 'vue';
 
 /** 虚拟滚动可调参数 */
@@ -53,44 +53,41 @@ export const ESTIMATED_HEIGHT_FALLBACK = 96;
 export function createVirtualListState(options: VirtualListOptions = {}) {
   const threshold = options.threshold ?? 80;
   const tailKeep = options.tailKeep ?? 30;
-  const rowWindow = Math.max(0, options.rowWindow ?? 8);
+  const rowWindow = Math.max(0, Math.floor(options.rowWindow ?? 8));
 
   /** 当前处于「真实挂载」集合内的消息 id(IO 上报进入缓冲区的非尾部消息) */
   const visible = reactive(new Set<RowId>());
   /** 已渲染消息的实测高度缓存(离开缓冲区时记录,占位等高) */
   const heights = reactive(new Map<RowId, number>());
-  /** 可见集下标的 min/max(条数窗口的 O(1) 快路径;边界移除时重算) */
-  let visibleMin = Number.POSITIVE_INFINITY;
-  let visibleMax = Number.NEGATIVE_INFINITY;
-
-  /**
-   * 当前列表的 id → 下标映射(条数窗口判定用)。
-   * 由宿主每次渲染前经 `syncOrder` 同步;未同步时条数窗口退化为不生效(安全降级)。
-   */
+  // 每个下标被多少个可见行的邻域覆盖。按键订阅，滚动时只失效涉及的行，
+  // 相邻窗口重叠时单行离开也不会误卸载另一窗口仍需保留的行。
+  const neighbors = reactive(new Map<number, number>());
   let order = new Map<RowId, number>();
 
-  /**
-   * 同步当前列表顺序。宿主在每次取列表快照时调用(按数组引用记忆化,避免逐行重建)。
-   * 下标会随消息增删而变,故必须与列表同源更新,不能只在挂载时算一次。
-   */
+  function updateNeighbors(id: RowId, delta: 1 | -1): void {
+    const index = order.get(id);
+    if (index === undefined || !rowWindow) return;
+    const counts = toRaw(neighbors);
+    const end = Math.min(order.size - 1, index + rowWindow);
+    for (let i = Math.max(0, index - rowWindow); i <= end; i++) {
+      const count = (counts.get(i) ?? 0) + delta;
+      if (count > 0) neighbors.set(i, count);
+      else neighbors.delete(i);
+    }
+  }
+
+  /** 列表增删或换序时重建下标与邻域，同时丢弃不在当前会话中的行缓存。 */
   function syncOrder(ids: readonly RowId[]): void {
     const next = new Map<RowId, number>();
     for (let i = 0; i < ids.length; i++) next.set(ids[i], i);
-    order = next;
-    // 下标整体位移后,可见集的 min/max 也必须按新顺序重算(一次 O(visible))。
-    recomputeVisibleBounds();
-  }
-
-  /** 按当前 order 重算可见集下标边界;无可用下标时保持空边界。 */
-  function recomputeVisibleBounds(): void {
-    visibleMin = Number.POSITIVE_INFINITY;
-    visibleMax = Number.NEGATIVE_INFINITY;
-    for (const vid of visible) {
-      const vi = order.get(vid);
-      if (vi === undefined) continue;
-      if (vi < visibleMin) visibleMin = vi;
-      if (vi > visibleMax) visibleMax = vi;
+    for (const id of order.keys()) {
+      if (next.has(id)) continue;
+      visible.delete(id);
+      heights.delete(id);
     }
+    order = next;
+    neighbors.clear();
+    for (const id of toRaw(visible)) updateNeighbors(id, 1);
   }
 
   /** 是否启用虚拟化(未超阈值全部真实挂载) */
@@ -106,49 +103,20 @@ export function createVirtualListState(options: VirtualListOptions = {}) {
     if (!isEnabled(count)) return true;
     if (id === pinnedId) return true;
     if (index >= count - tailKeep) return true;
-    if (visible.has(id)) return true;
-    return isWithinRowWindow(index);
-  }
-
-  /**
-   * 条数窗口:任一已在缓冲区内的行与本行相距不超过 rowWindow 时,本行也挂载。
-   *
-   * 快路径用可见集的 [min, max] 区间做**充分条件**判定:可见集足够稠密时,
-   * 区间内任一下标必与某个可见行相距不超过 rowWindow,直接返回 true。
-   * `span <= rowWindow + visible.size` 是充分条件(不必要):它保证相邻可见行的
-   * 最大间隔不超过 `rowWindow + 2`,对 `rowWindow >= 1` 必有半距 <= rowWindow。
-   * 区间过宽(稀疏多段,如跳转后残留两簇)才回退逐项,避免跨空档误挂载。
-   * 旧实现每次都对整个可见集逐项遍历。
-   */
-  function isWithinRowWindow(index: number): boolean {
-    if (rowWindow <= 0 || visible.size === 0 || !Number.isFinite(visibleMin)) return false;
-    if (index < visibleMin - rowWindow || index > visibleMax + rowWindow) return false;
-    if (visibleMax - visibleMin <= rowWindow + visible.size) return true;
-    for (const vid of visible) {
-      const vi = order.get(vid);
-      if (vi !== undefined && Math.abs(vi - index) <= rowWindow) return true;
-    }
-    return false;
+    return visible.has(id) || neighbors.has(index);
   }
 
   /** IO 上报:进入视口缓冲区 → 真实挂载 */
   function markVisible(id: RowId): void {
+    if (visible.has(id)) return;
     visible.add(id);
-    const vi = order.get(id);
-    if (vi !== undefined) {
-      if (vi < visibleMin) visibleMin = vi;
-      if (vi > visibleMax) visibleMax = vi;
-    }
+    updateNeighbors(id, 1);
   }
 
   /** IO 上报:离开视口缓冲区 → 记录实测高度并降级为占位 */
   function markHidden(id: RowId, measuredHeight: number): void {
     if (measuredHeight > 0) heights.set(id, measuredHeight);
-    const vi = order.get(id);
-    visible.delete(id);
-    if (vi !== undefined && (vi === visibleMin || vi === visibleMax)) {
-      recomputeVisibleBounds();
-    }
+    if (visible.delete(id)) updateNeighbors(id, -1);
   }
 
   /** 占位高度:优先实测缓存,否则按角色估算 */
@@ -161,10 +129,11 @@ export function createVirtualListState(options: VirtualListOptions = {}) {
     visible.clear();
     heights.clear();
     order = new Map();
-    recomputeVisibleBounds();
+    neighbors.clear();
   }
 
-  return { threshold, tailKeep, rowWindow, visible, heights, isEnabled, isActive, markVisible, markHidden, placeholderHeight, reset, syncOrder };
+  const position = (id: RowId) => order.get(id);
+  return { threshold, tailKeep, rowWindow, position, visible, heights, isEnabled, isActive, markVisible, markHidden, placeholderHeight, reset, syncOrder };
 }
 
 export type VirtualListState = ReturnType<typeof createVirtualListState>;
@@ -199,25 +168,18 @@ export function useVirtualMessages(opts: UseVirtualMessagesOptions) {
   const state = createVirtualListState(opts);
   const overscanPx = opts.overscanPx ?? 1200;
 
-  const enabled = computed(() => state.isEnabled(opts.messages.value.length));
+  const enabled = computed(() => typeof IntersectionObserver !== 'undefined' && state.isEnabled(opts.messages.value.length));
 
-  // 条数窗口需要 id → 下标映射,而下标随消息增删变化。按 (长度, 首id, 尾id) 签名记忆化:
-  // 此前仅比对数组引用(orderOwner === opts.messages.value),store 原地 push 新消息时引用不变,
-  // 导致 order 永不更新、新行条数窗口与边界重算失效。
-  let orderSig = '';
-  function syncOrderIfNeeded(): void {
-    const arr = opts.messages.value;
-    const len = arr.length;
-    const sig = len === 0 ? '0' : `${len}:${String(arr[0].id)}:${String(arr[len - 1].id)}`;
-    if (orderSig === sig) return;
-    orderSig = sig;
-    state.syncOrder(arr.map((m) => m.id));
-  }
-
-  /** 该行是否真实挂载(模板每行调用;依赖 reactive visible 集合,精准重渲染) */
+  // 消息 id 在行生命周期内不变，换 id 时替换整行。共享原数组的浅代理只订阅
+  // 数组本身的增删、替换和换序，避免为数万条未挂载的历史创建深代理与逐条依赖。
+  const orderedIds = computed(() => {
+    if (!enabled.value) return [];
+    const source = opts.messages.value;
+    const rows = source.length > 1024 ? shallowReactive(toRaw(source)) : source;
+    return rows.map(m => m.id);
+  });
   function isActive(id: RowId, index: number): boolean {
-    syncOrderIfNeeded();
-    return state.isActive(id, index, opts.messages.value.length, opts.pinnedId.value);
+    return !enabled.value || state.isActive(id, index, opts.messages.value.length, opts.pinnedId.value);
   }
 
   /** 占位 div 内联样式:等高 + 与 .sv-msg 相同的下间距(28px),不新增全局样式 */
@@ -229,118 +191,144 @@ export function useVirtualMessages(opts: UseVirtualMessagesOptions) {
   let observer: IntersectionObserver | null = null;
   /** 已观察的行元素(按消息 id) */
   const observed = new Map<RowId, HTMLElement>();
-  /**
-   * DOM 上的字符串键 → 原始 RowId 反查表。
-   *
-   * `dataset` 只能存字符串,而 id 可能是 `number`(聊天消息)也可能是 `string`(轨迹的
-   * 合成键)。**不能**直接 `Number(dataset.kdVmId)` —— 字符串 id 会被解成 `NaN` 而被
-   * 静默跳过,虚拟化于是「看起来在跑但一行都不挂载」。故 bindRow 时登记本表,
-   * IO 回调只经它反查。
-   */
-  const idByToken = new Map<string, RowId>();
+  // 按元素身份反查原始键，替换下来的旧占位即使同 id 也不能影响新行。
+  const idByElement = new WeakMap<Element, RowId>();
 
-  /** RowId → dataset 字符串键(纯数字与字符串都稳定;加前缀避免 `1` 与 `'1'` 撞键) */
-  function tokenOf(id: RowId): string {
-    return typeof id === 'number' ? `n:${id}` : `s:${id}`;
-  }
-
-  function handleEntries(entries: IntersectionObserverEntry[]): void {
-    const scroller = opts.scrollArea.value;
-    const pinnedBottom = scroller
-      ? scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= 80
-      : false;
-    // 在占位↔真实切换前，选当前视口最靠上的一条可见行作锚点，记录其相对视口顶的偏移。
-    // 切换后仅按锚点实际位移相对补偿：视口下方展开时 shift=0，根治向下滑突然加速/蹿跳。
-    let anchorId: RowId | null = null;
-    let anchorTopBefore = 0;
-    if (scroller && !pinnedBottom && scroller.scrollTop > 0) {
-      const scrollerTop = scroller.getBoundingClientRect().top;
-      let bestTop = Number.POSITIVE_INFINITY;
-      for (const [rid, el] of observed) {
-        if (!el.isConnected) continue;
-        const rect = el.getBoundingClientRect();
-        if (rect.bottom > scrollerTop && rect.top < bestTop) {
-          bestTop = rect.top;
-          anchorId = rid;
-          anchorTopBefore = rect.top;
-        }
+  // 消息按列表顺序自上而下排列。二分第一条底边越过视口顶部的行，保留部分可见行。
+  // 不使用观察器缓存的旧坐标：图片加载和内容更新可能已改变实际高度。
+  function findAnchor(scroller: HTMLElement) {
+    if (scroller.scrollTop <= 0 || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= 80) return;
+    const top = scroller.getBoundingClientRect().top;
+    // 合并成整段占位后可能间隔数万行。只在稀疏时对已挂载的行按当前顺序排序。
+    const ids = observed.size * 4 < orderedIds.value.length
+      ? [...observed.keys()].sort((a, b) => (state.position(a) ?? -1) - (state.position(b) ?? -1))
+      : orderedIds.value;
+    let lo = 0;
+    let hi = ids.length;
+    let anchor: { id: RowId; offset: number } | undefined;
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      // 组件替换期间可能短暂缺行，跳过空位，保留左半段的候选。
+      let i = mid;
+      let row: HTMLElement | undefined;
+      while (i < hi) {
+        const candidate = observed.get(ids[i]);
+        if (candidate?.isConnected) { row = candidate; break; }
+        i++;
+      }
+      if (!row) {
+        hi = mid;
+        continue;
+      }
+      const rect = row.getBoundingClientRect();
+      if (rect.bottom > top) {
+        anchor = { id: ids[i], offset: rect.top - top };
+        hi = mid;
+      } else {
+        lo = i + 1;
       }
     }
+    return anchor;
+  }
+
+  function handleEntries(entries: IntersectionObserverEntry[], source: IntersectionObserver): void {
     let changed = false;
     for (const entry of entries) {
       const el = entry.target as HTMLElement;
-      const id = idByToken.get(el.dataset.kdVmId ?? '');
-      if (id === undefined) continue;
+      const id = idByElement.get(el);
+      if (id === undefined || state.visible.has(id) === entry.isIntersecting) continue;
       if (entry.isIntersecting) {
-        if (!state.visible.has(id)) {
-          state.markVisible(id);
-          changed = true;
-        }
-      } else if (state.visible.has(id)) {
-        // 离开缓冲区:此时真实元素仍挂载,记录实测高度供占位等高
+        state.markVisible(id);
+      } else {
+        // 离开缓冲区时仍是真实行，按此刻已加载的内容实测。
         state.markHidden(id, el.offsetHeight || Math.round(entry.boundingClientRect.height));
-        changed = true;
       }
+      changed = true;
     }
-    // 占位↔真实切换后:仅当视口锚点实际移位（上方高度变化且浏览器未自锚）时补偿，避免下方行展开触发跳动
-    if (changed) {
-      void nextTick(() => {
-        if (scroller && !pinnedBottom && anchorId !== null) {
-          const liveAnchor = observed.get(anchorId);
-          if (liveAnchor && liveAnchor.isConnected) {
-            const shift = liveAnchor.getBoundingClientRect().top - anchorTopBefore;
-            if (Math.abs(shift) >= 1) {
-              scroller.scrollTop = Math.max(0, scroller.scrollTop + shift);
-            }
-          }
+    // Vue 在下一轮刷新 DOM。重复通知不读布局，有变化才在替换前记录相对视口的位置。
+    if (!changed) return;
+    const scroller = opts.scrollArea.value;
+    const anchor = scroller && findAnchor(scroller);
+    void nextTick(() => {
+      if (observer !== source) return;
+      if (scroller && anchor) {
+        const live = observed.get(anchor.id);
+        if (live?.isConnected) {
+          const shift = live.getBoundingClientRect().top - scroller.getBoundingClientRect().top - anchor.offset;
+          if (Math.abs(shift) >= 1) scroller.scrollTop = Math.max(0, scroller.scrollTop + shift);
         }
-        opts.onRowsChanged?.();
-      });
-    }
+      }
+      opts.onRowsChanged?.();
+    });
   }
 
   /** 模板行 ref 回调:登记/注销行元素并纳入观察(占位与真实行共用) */
   function bindRow(id: RowId, target: RowRefTarget): void {
     const prev = observed.get(id);
+    const el = resolveRowEl(target);
+    if (prev === el) return;
     if (prev) {
       observer?.unobserve(prev);
       observed.delete(id);
+      idByElement.delete(prev);
     }
-    const el = resolveRowEl(target);
     if (!el) return;
-    const token = tokenOf(id);
-    el.dataset.kdVmId = token;
-    idByToken.set(token, id);
+    // 资源帧等外部消费者依赖此前缀，数字键与字符串键不能混用。
+    el.dataset.kdVmId = typeof id === 'number' ? `n:${id}` : `s:${id}`;
+    idByElement.set(el, id);
     observed.set(id, el);
     observer?.observe(el);
   }
 
-  onMounted(() => {
-    if (typeof IntersectionObserver === 'undefined') return;
-    observer = new IntersectionObserver(handleEntries, {
+  /** 只取实际挂载的行及原始顺序。短列表没有下标缓存，调用方沿用原顺序遍历。 */
+  function mountedRows() {
+    if (!enabled.value) return;
+    const rows: Array<{ id: RowId; index: number; element: HTMLElement }> = [];
+    for (const [id, element] of observed) {
+      const index = state.position(id);
+      if (index !== undefined && isActive(id, index)) rows.push({ id, index, element });
+    }
+    return rows.sort((a, b) => a.index - b.index);
+  }
+
+  function connect() {
+    observer?.disconnect();
+    observer = null;
+    if (!enabled.value || typeof IntersectionObserver === 'undefined') return;
+    const current = new IntersectionObserver(entries => {
+      if (observer === current) handleEntries(entries, current);
+    }, {
       root: opts.scrollArea.value ?? null,
       rootMargin: `${overscanPx}px 0px`,
     });
-    // 挂载前已登记的行(ref 回调先于 onMounted)统一补观察
-    for (const el of observed.values()) observer.observe(el);
-  });
+    observer = current;
+    for (const el of observed.values()) current.observe(el);
+  }
 
+  onMounted(connect);
+  // 同一批 id 切换会话时也应重新上报可见行并重建下标。短会话只保留行引用。
+  watch(
+    [orderedIds, opts.scrollArea, () => opts.resetKey?.value],
+    ([ids, area, key], [previous, prevArea, prevKey]) => {
+      const reset = previous && (area !== prevArea || key !== prevKey || enabled.value !== state.isEnabled(previous.length));
+      if (reset) state.reset();
+      state.syncOrder(ids);
+      if (reset) connect();
+    },
+    { immediate: true },
+  );
   onBeforeUnmount(() => {
     observer?.disconnect();
     observer = null;
     observed.clear();
-    idByToken.clear();
   });
-
-  // 会话切换:重置可见集与高度缓存(旧 id 的实测高度对新会话无意义)
-  if (opts.resetKey) {
-    watch(opts.resetKey, () => state.reset());
-  }
 
   return {
     enabled,
+    orderedIds,
     isActive,
     placeholderStyle,
+    mountedRows,
     bindRow,
     /** 内部状态(测试与调试可见) */
     state,

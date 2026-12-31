@@ -7,6 +7,29 @@
 // 可见范围与拆分前完全一致,未放宽。
 use super::*;
 
+impl AgentEngine {
+    /// 记忆召回用的查询向量(Phase 3):embedding 未启用/未配置/调用失败一律返回 None,
+    /// 调用方据此降级为纯 Jaccard 召回——向量化是增强而非必需路径,绝不阻断对话。
+    pub(super) async fn recall_query_vector(&self, req: &AgentRunRequest) -> Option<Vec<f32>> {
+        let settings = self.settings_snapshot();
+        if !settings.embedding_enabled || req.user_input.trim().is_empty() {
+            return None;
+        }
+        let svc = crate::services::embedding_service::EmbeddingService::new();
+        match svc.embed_one(&settings, &req.user_input).await {
+            Ok(v) if !v.is_empty() => Some(v),
+            Ok(_) => None,
+            Err(e) => {
+                tracing::warn!(
+                    error = e.to_string(),
+                    "记忆召回查询向量生成失败,降级为纯 Jaccard"
+                );
+                None
+            }
+        }
+    }
+}
+
 /// 构造 SSE Step 事件(自定义流程步骤附带 index/total 进度;其余模式不携带)
 pub(super) fn step_evt(
     step: &str,

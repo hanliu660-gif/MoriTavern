@@ -23,7 +23,9 @@ const visibleSlots = computed(() =>
   props.slots.filter((s) => (s.swipe_index ?? 0) === props.swipeIndex && s.items.length > 0),
 );
 
-const activeJobs = computed<ActiveImageJob[]>(() => imgStore.jobsForMessage(props.messageId));
+const activeJobs = computed<ActiveImageJob[]>(() =>
+  imgStore.jobsForMessage(props.messageId).filter(job => job.sessionId === props.sessionId),
+);
 
 function activeItemOf(slot: GeneratedImageSlot) {
   const idx = Math.min(Math.max(0, slot.active_index ?? 0), slot.items.length - 1);
@@ -106,8 +108,10 @@ async function removeCurrent(slot: GeneratedImageSlot): Promise<void> {
   );
 }
 
-function phaseLabel(phase: ActiveImageJob['phase']): string {
-  switch (phase) {
+function phaseLabel(job: ActiveImageJob): string {
+  if (job.cancelState === 'pending') return '正在请求取消…';
+  if (job.cancelState === 'unknown') return '未确认取消';
+  switch (job.phase) {
     case 'directing':
       return '析词构图中…';
     case 'saving':
@@ -215,12 +219,13 @@ function showCaption(): boolean {
         <div class="kd-skel-shimmer" aria-hidden="true"></div>
         <div class="kd-skel-hud">
           <span class="kd-skel-dot" aria-hidden="true"></span>
-          <span class="kd-skel-text">{{ phaseLabel(job.phase) }}</span>
+          <span class="kd-skel-text">{{ phaseLabel(job) }}</span>
           <button
             type="button"
             class="kd-skel-cancel"
+            :disabled="job.cancelState === 'pending'"
             @click="imgStore.cancelJob(job.jobId)"
-          >取消</button>
+          >{{ job.cancelState === 'unknown' ? '重试取消' : '取消' }}</button>
         </div>
       </div>
     </div>
@@ -459,72 +464,12 @@ function showCaption(): boolean {
   border-color: var(--sv-red);
 }
 
-/* ===== 六大主题世界专属画框美学（html[data-palette] 保证高于 scoped 单类权重） ===== */
-/* 1. 纸质书页：精装手工铜版插页（衬线斜体图注 + 细双线镶框） */
-:global(html[data-palette="book"] .kd-illust-frame) {
-  padding: var(--space-2);
-  border: var(--bw-thin) solid var(--sv-line-strong);
-  border-radius: 2px;
-  background: var(--sv-surface-elevated);
-  box-shadow: var(--shadow-card);
+/* 与当前主题共用细边，保留图片本身的裁切和比例。 */
+.kd-illust-frame {
+  border-color: var(--scene-selected-line);
+  border-radius: var(--scene-curve);
 }
-:global(html[data-palette="book"] .kd-illust-stage) {
-  border: var(--bw-thin) solid var(--sv-line);
-}
-:global(html[data-palette="book"] .kd-illust-cap) {
-  justify-content: center;
-  border-top: 0;
-  padding: var(--space-2) var(--space-1) var(--space-1);
-  font-family: var(--font-reading-body);
-  font-style: italic;
-}
-
-/* 2. 至上构成：0px 美术馆锐利展板 + 左上编号标 + 朱红细顶线 */
-:global(html[data-palette="proun"] .kd-illust-frame) {
-  border-radius: 0;
-  border: var(--bw-thin) solid var(--sv-ink);
-  border-top: 3px solid var(--sv-red);
-}
-:global(html[data-palette="proun"] .kd-illust-index) {
-  display: inline-block;
-}
-:global(html[data-palette="proun"] .kd-illust-bar) {
-  border-radius: 0;
-}
-
-/* 3. 教堂彩窗：暗金细双线镶框 + 柔和内晕影 */
-:global(html[data-palette="cathedral"] .kd-illust-frame) {
-  padding: var(--space-1);
-  border: var(--bw-thin) solid var(--sv-line-strong);
-  box-shadow: inset 0 0 0 1px var(--sv-line);
-}
-:global(html[data-palette="cathedral"] .kd-illust-cap) {
-  font-family: var(--font-reading-title);
-  letter-spacing: 0.03em;
-}
-
-/* 4. 软陶拟态：零硬边、柔光凸起实体相框 */
-:global(html[data-palette="clay"] .kd-illust-frame) {
-  border: 0;
-  padding: var(--space-1-5);
-  box-shadow: var(--shadow-card);
-}
-:global(html[data-palette="clay"] .kd-illust-stage) {
-  border-radius: calc(var(--radius) - 2px);
-}
-:global(html[data-palette="clay"] .kd-illust-cap) {
-  border-top: 0;
-}
-
-/* 5. 极简纯境：无多余装饰，画面纯粹隐入纯纸 / OLED 纯黑 */
-:global(html[data-palette="zen"] .kd-illust-frame) {
-  border-color: transparent;
-  background: transparent;
-}
-:global(html[data-palette="zen"] .kd-illust-cap) {
-  border-top: 0;
-  padding-inline: 0;
-}
+.kd-illust-cap { border-top-color: var(--sv-line); }
 
 /* 降动效档位 */
 :global(html[data-motion="reduced"] .kd-illust-frame),

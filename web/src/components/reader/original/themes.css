@@ -1,0 +1,809 @@
+/* Shared controls. Each theme owns its palette and finish below. */
+.compactTheme{display:none}
+@container stage (min-width:691px) and (max-width:925px){.compactTheme{display:inline-flex}}
+@container stage (min-width:926px){.fold .compactTheme{display:inline-flex}}
+body{
+ --plate:var(--plate-dusk);
+ --settle:cubic-bezier(.2,.8,.24,1);
+ --release:160ms;
+ --press-shade:inset 0 2px 4px var(--shade);
+ --book:"Noto Serif CJK SC","Source Han Serif SC","Songti SC","STSong","SimSun",serif;
+ --logoLight:var(--accent);
+ --dim:#aaa9c2;
+ --shade:#07091b77;
+ --rim:color-mix(in srgb,var(--accent) 34%,transparent);
+ --horizon:linear-gradient(90deg,transparent,var(--rim),transparent);
+}
+body.light{--dim:#68617a;--shade:#20183b50}
+::selection{background:var(--btn);color:var(--btnInk)}
+input,textarea{caret-color:var(--accent)}
+time,output{font-variant-numeric:tabular-nums}
+#stream:focus-visible{outline:2px solid var(--focus);outline-offset:-3px}
+#chat,.subPills,.quick,.composeBottom,.hleft,.text{min-width:0}
+.subPills,.composer{flex:none}
+.who .names small{max-width:20vw}
+button{
+ transition:background-color .15s,color .15s,border-color .15s,box-shadow var(--release) var(--settle),filter .16s,opacity .15s
+}
+button:enabled:active{transition-duration:60ms}
+/* Swap contrast pairs together instead of tweening every button through grey. */
+.applying-palette button{transition:none}
+:is(.ib,.row,.sideSet,.modelBtn,.linky):enabled:active{background-color:var(--soft);color:var(--accent)}
+.brand strong,.caption h1{font-family:var(--book);font-weight:700}
+.brand strong{font-size:19px;letter-spacing:.055em}
+.emblem{filter:drop-shadow(0 2px 4px #0002)}
+.tag,.newBtn,.toolBtn{border:1px solid var(--rim)}
+.toolBtn:hover,.newBtn:hover,.selected:hover{color:var(--accent);background-color:var(--soft);border-color:var(--focus)}
+.face{box-shadow:0 0 0 1px var(--stroke),0 3px 8px #05061723}
+article .face,.selected .face,.who .face,.bio .face{box-shadow:0 0 0 2px var(--bg),0 0 0 3px var(--rim),0 4px 12px #03071526}
+article.mine .face{--rim:color-mix(in srgb,var(--teal) 48%,transparent)}
+.actions .ib:focus-visible,.quick button:focus-visible{outline-offset:-2px}
+.actions .icon{width:16px;height:16px}
+.speaker time,.sess time,.counter{font-size:12px}
+.speaker b{font-weight:650}
+.mine .speaker small{color:color-mix(in srgb,var(--teal) 72%,var(--fg));background-color:color-mix(in srgb,var(--teal) 9%,transparent)}
+article{--voice:var(--accent);--axis:25px;--start:61px}
+article.mine{--voice:var(--teal)}
+.line{font-weight:500;color:color-mix(in srgb,var(--voice) 76%,var(--fg))}
+:is(article+article,:where(.readerBlock+.readerBlock)>article:first-child){position:relative}
+:is(article+article,:where(.readerBlock+.readerBlock)>article:first-child):before,:is(article+article,:where(.readerBlock+.readerBlock)>article:first-child):after{content:"";position:absolute;pointer-events:none}
+:is(article+article,:where(.readerBlock+.readerBlock)>article:first-child):before{inset:0 0 auto var(--start);height:1px;background:linear-gradient(90deg,var(--rim),var(--line) 18%,var(--line) 78%,transparent)}
+:is(article+article,:where(.readerBlock+.readerBlock)>article:first-child):after{left:var(--axis);top:0;transform:translate(-50%,-50%)}
+#stream{scroll-padding-block:16px;overflow-anchor:none}
+#stream.scrolled:not(:focus-within){mask-image:linear-gradient(transparent,#000 14px)}
+.actions .ib{touch-action:manipulation}
+.actions .ib:is(:hover,:focus-visible,:active){color:var(--voice);background-color:color-mix(in srgb,var(--voice) 12%,transparent)}
+@media(hover:hover) and (pointer:fine){
+ @container stage (min-width:691px){
+  article:not(:hover,:focus-within) .actions .ib{color:color-mix(in srgb,var(--dim) 76%,transparent)}
+  article:is(:hover,:focus-within) .actions .ib:not(:hover,:focus-visible){color:var(--muted)}
+ }
+}
+#editText{font-size:max(16px,var(--fs));color:var(--ink);scroll-margin-block:12px}
+#editText:focus-visible,.range input:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+
+.quickBtn:hover,.pill:hover,.addQuick:hover{border-color:var(--focus);color:var(--accent)}
+#draft::placeholder{color:var(--muted);opacity:1}
+.modelBtn{font-variant-numeric:tabular-nums}
+.send:disabled{cursor:default;filter:saturate(.48);opacity:.87}
+.inputBox{position:relative;transition:border-color .16s,box-shadow .2s var(--settle)}
+.inputBox:focus-within{border-color:var(--focus);outline:2px solid var(--focus);outline-offset:2px}
+.draftArt{
+ position:absolute;top:7px;right:16px;width:100%;height:41px;pointer-events:none;
+ transform-origin:right center;scale:var(--fit,1);
+ opacity:clamp(0,(var(--fit,1) - .25) / 1.5,.5)
+}
+#draft:placeholder-shown + .draftArt{opacity:1}
+.draftArt:before{transform-origin:78% 64%}
+#draft:focus + .draftArt:before{opacity:.87}
+:is(header,.panelHead,.sideTop){position:relative;isolation:isolate}
+:is([data-skin=dusk],[data-skin=glass]) :where(header,.panelHead,.sideTop):before{
+ content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;
+ background:var(--reflection);mask:var(--texture) center var(--offset,42%)/var(--swatch)
+}
+:is([data-skin=dusk],[data-skin=glass]) :is(.panelHead,.sideTop):before{opacity:.62;--offset:73%}
+:is(.send,.primary):focus-visible{outline-offset:3px}
+.subhead{font-size:13px}
+footer [data-do="open:theme"]{color:var(--accent);background:var(--soft)}
+.panelHead h2{font-family:var(--book);font-weight:700;letter-spacing:.04em}
+.panelHead{background:linear-gradient(105deg,var(--soft),transparent)}
+.toggle.on:before{background:var(--btnInk)}
+.tabs button.on{box-shadow:inset 0 0 0 1px var(--rim)}
+.sideScroll,.page-side .drawerBody{position:relative;isolation:isolate}
+.sideScroll:after{
+ content:"";position:absolute;z-index:-1;bottom:0;left:0;right:0;height:clamp(0px,calc(100% - 488px),228px);
+ pointer-events:none;background:var(--plate) 78% 60% /cover;opacity:.56;
+ mask-image:linear-gradient(transparent,#0008 44%,#000e 65%,#000b 77%,#0003 93%,transparent)
+}
+.light .sideScroll:after{opacity:.34}
+.page-side .sideScroll:after{display:none}
+/* 插画淡回侧栏底色，再从底色引入设置区的材质。遮罩只作用于背景，保留按钮和焦点环。 */
+.sideScroll + footer{position:relative;isolation:isolate;border-top-color:transparent}
+:is([data-skin=wood],[data-skin=sage]) .sideScroll + footer:before{
+ content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;
+ mask-image:linear-gradient(transparent,#0002 8px,#000d 36px,#000 48px)
+}
+
+/* Crop around the principal subject, including very wide reading columns. */
+.cover{container:banner / size;box-shadow:0 5px 17px #03031419}
+.scene{background:var(--plate) 73% 48%/cover no-repeat}
+.scene.station{--plate:var(--plate-station)}
+.scene.voyage{--plate:var(--plate-voyage)}
+@container banner (min-aspect-ratio: 7/1){.scene{background-size:100% 124%}}
+.cover:after,.thumb:after{background:linear-gradient(90deg,#070923db,#19103294 25%,#1d113142 39%,transparent 60%),linear-gradient(0deg,#0c0e2938,transparent 35%);box-shadow:inset 0 0 0 1px #fef7ff30}
+.caption{max-width:48%;text-shadow:0 1px 4px #110b25a8}
+.caption small,.caption span{color:#fff5dc;letter-spacing:.085em}
+.caption small:after{content:"";width:52px;height:1px;background:linear-gradient(90deg,#ffe4a8ac,transparent)}
+.caption span{color:#fff8f0}
+.caption h1{letter-spacing:.12em;font-size:clamp(25px,2.4vw,36px)}
+.themePicker{display:grid;gap:9px;margin:0 0 16px;grid-template-columns:minmax(0,1fr)}
+.themeChoice{display:flex;text-align:left;gap:14px;align-items:center;border:1px solid var(--line);border-radius:14px;padding:8px 13px 8px 8px;background:var(--over);color:var(--ink)}
+.themeChoice.active{background:var(--soft);border-color:var(--focus);color:var(--accent)}
+.themeChoice:hover{border-color:var(--rim)}
+.themeChoice.active:hover{border-color:var(--focus)}
+.themeChoice .names b{font-size:15px}
+.themeChoice .names small{white-space:normal;font-size:12px;color:var(--muted)}
+.themeChoice .icon{color:var(--dim)}
+.themeChoice.active .icon{color:var(--accent);stroke-width:2.75}
+.themeImg{width:100px;height:61px;flex:none;border-radius:8px;background:var(--sample) 76% 55%/cover;box-shadow:inset 0 0 0 1px #ffffff32}
+.themeImg.dusk{--sample:var(--plate-dusk)}
+.themeImg.glass{--sample:var(--plate-glass);background-position-x:69%}
+.themeImg.wood{--sample:var(--plate-wood)}
+.themeImg.sage{--sample:var(--plate-sage);background-position-x:79%}
+
+/* 暮海 — the chapter's moonlit harbour continues behind the conversation. */
+body[data-skin=dusk]{
+ --bg:#131526;--side:#1b1d32;--card:#202338;--panel:#1c1e32;--accent:#d4c3ff;--btn:#bea9ff;
+ --muted:#c9c9e4;--dim:#bebed9;--ink:#e0e2f1;--soft:#ae91ff25;--line:#c7c2ff20;--logoLight:#c1a8ff;
+ --sky:#60569955;--gold:#ffda9f;--star-rim:#ccbcff75;--dust-opacity:.74;
+ --texture:var(--plate-stardust);--swatch:420px auto;
+ --reflection:linear-gradient(100deg,#cec1ff38,#ffdfa435 48%,#cabdff2e);
+ --enamel:linear-gradient(114deg,#1e2041 4%,#393464 38%,#252949 69%,#1c203a);
+ --sheen:#cfb6ff29;--inlay:#ffdca878;--coast:var(--plate-coast-night);--moon:#ffdba9;--tide:.71;
+ --aura:#aaa2fe32;--nebula:#7251bc4f;--cloud:#8979ea3d;--mist:#22243fe6;
+ --bezel:#ffe1a8;--facet:#ffffff43;--gem:#9969ef;--idle:#a199bf;--idle-ink:#27223c;
+ --press-shade:inset 0 2px 5px #26145754,inset 0 -1px 0 var(--rim)
+}
+body.light[data-skin=dusk]{
+ --bg:#f6f6fc;--side:#efedf9;--card:#fff;--panel:#fcfbff;--accent:#553695;--teal:#155e5b;
+ --btn:#5730a4;--muted:#4e4769;--dim:#534b6b;--ink:#38344e;--soft:#8e6ced21;--line:#64579a27;--logoLight:#7654b8;
+ --sky:#bcb1fb40;--gold:#965916;--star-rim:#6544b478;--dust-opacity:.86;
+ --reflection:linear-gradient(100deg,#6440b645,#a7531252 48%,#6a3fbe38);
+ --enamel:linear-gradient(114deg,#ebe8fc,#dcd6f5 38%,#eeebfc 69%,#d9ddf6);
+ --sheen:#fffcffb8;--inlay:#ad722d91;--coast:var(--plate-coast-day);--moon:#fffdf7;--tide:1;
+ --aura:#fffef5d9;--nebula:#bda3f954;--cloud:#93acf841;--mist:#fcfbffea;
+ --bezel:#d49b55;--facet:#ffffff24;--gem:#46287e;--idle:#d2cce6;--idle-ink:#544873
+}
+/* 冷启时纸纹属于阅读区外层，避免和正文一起被四角遮罩截断。始终只绘制一份。 */
+#stage[data-opening-paper] > #app{position:relative;isolation:isolate}
+[data-skin=dusk] #chat{position:relative;isolation:isolate}
+[data-skin=dusk] :where(#stage:not([data-opening-paper])) #chat,
+[data-skin=dusk] :where(#stage[data-opening-paper]) #app{
+ background:radial-gradient(ellipse 92% 61% at 76% -12%,var(--sky),transparent),
+            radial-gradient(ellipse 38% 85% at 104% 50%,var(--soft),transparent)
+}
+[data-skin=dusk] .composer:after,[data-skin=dusk] .composer:before{
+ content:"";position:absolute;pointer-events:none;z-index:-1
+}
+[data-skin=dusk] :where(#stage:not([data-opening-paper])) #chat:after,
+[data-skin=dusk] :where(#stage[data-opening-paper]) #app:after{
+ content:"";position:absolute;pointer-events:none;
+ inset:0 0 24%;z-index:-2;mask:var(--texture) 0 0/590px auto;
+ background:linear-gradient(90deg,var(--accent),transparent 22%,transparent 58%,var(--gold));
+ opacity:.31
+}
+/* Keep the waterline 38px above the shortcuts even when a draft grows.
+   Both layers paint behind the scrollport. Crop the panorama at the moon on phones. */
+[data-skin=dusk] .composer{
+ --east:91%;background:transparent;box-shadow:none;z-index:auto
+}
+[data-skin=dusk] .composer:before{
+ inset:-290px 0 auto;height:424px;
+ background:var(--coast) var(--east) top/max(100%,760px) 100% no-repeat;
+ mask-image:linear-gradient(transparent,#000 40%,#000 72%,transparent),
+            linear-gradient(90deg,#000b,#0006 18%,#0006 50%,#000b 74%,#000 91%);
+ mask-composite:intersect;opacity:var(--tide)
+}
+[data-skin=dusk] .composer:after{
+ top:-79px;left:var(--east);transform:translate(-50%,-50%);
+ width:min(17%,102px);aspect-ratio:1;
+ background:var(--moon);opacity:.16;
+ mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cg fill='none' stroke='black' stroke-width='.8'%3E%3Ccircle cx='50' cy='50' r='30' opacity='.6'/%3E%3Ccircle cx='50' cy='50' r='36' opacity='.36' stroke-dasharray='1 3'/%3E%3C/g%3E%3Cpath d='M52 25.1a25 25 0 1 0 22.9 27A20.2 20.2 0 1 1 52 25.1zM59 32l1.6 7.4L66 41l-5.4 1.6L59 50l-1.6-7.4L52 41l5.4-1.6zM25 25l1 4 4 1-4 1-1 4-1-4-4-1 4-1z'/%3E%3C/svg%3E") center/contain no-repeat
+}
+.light[data-skin=dusk] .composer:after{opacity:.96}
+[data-skin=dusk] :is(aside,.page-side){background:linear-gradient(157deg,var(--sky),transparent 42%),var(--side)}
+[data-skin=dusk] :is(header,.sideTop,.panelHead){
+ background:linear-gradient(171deg,var(--sheen),transparent 45%),
+            radial-gradient(ellipse 43% 135% at 65% 134%,var(--nebula),transparent),var(--enamel);
+ box-shadow:inset 0 1px 0 var(--sheen),inset 0 -2px 4px #100e3514
+}
+[data-skin=dusk] :is(header,.sideTop,.panelHead):after{
+ content:"";position:absolute;inset:auto 0 0;height:1px;pointer-events:none;
+ background:linear-gradient(100deg,transparent 3%,var(--star-rim) 28%,var(--inlay) 36%,var(--star-rim) 46%,transparent 77%) 65% 0/158% 100%
+}
+[data-skin=dusk] :where(header,.sideTop,.panelHead):before{
+ --edge-lights:linear-gradient(var(--accent),transparent 16% 84%,var(--gold));
+ background:var(--edge-lights),var(--reflection)
+}
+/* Stronger star dust belongs between the title and the toolbar. */
+@container stage (min-width:1081px){
+ [data-skin=dusk] header:before{
+  background:linear-gradient(90deg,transparent,var(--gold) 45%,var(--accent) 74%,transparent)
+              right 433px center / max(0px,100% - 539px - 20vw) 100% no-repeat,var(--edge-lights),var(--reflection)
+ }
+}
+[data-skin=dusk] .brand svg{color:var(--gold)}
+[data-skin=dusk] :is(.selected,.newBtn,.toolBtn){
+ background-image:linear-gradient(110deg,var(--soft),transparent 62%),radial-gradient(ellipse at right top,var(--sky),transparent 62%);
+ box-shadow:inset 0 1px 0 var(--line)
+}
+[data-skin=dusk] .selected{box-shadow:inset 0 0 0 1px var(--rim),inset 0 1px 1px var(--soft)}
+[data-skin=dusk] :is(.person,.sess).selected{
+ position:relative;
+ background-image:radial-gradient(ellipse 34% 122% at 13% 5%,var(--aura),transparent),
+                  radial-gradient(ellipse 36% 110% at 77% 35%,var(--cloud),transparent),
+                  linear-gradient(115deg,var(--soft),transparent);
+ box-shadow:inset 0 0 0 1px var(--rim),inset 0 1px 1px var(--sheen)
+}
+[data-skin=dusk] .selected.person .names b{color:var(--fg)}
+[data-skin=dusk] .person.selected .face{--rim:var(--inlay)}
+[data-skin=dusk] .person.selected:before{
+ content:"";position:absolute;pointer-events:none;right:36px;top:10%;height:80%;
+ width:min(37%,100% - 157px);background:var(--gold);opacity:.88;
+ mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 50'%3E%3Cpath fill='none' stroke='black' opacity='.58' stroke-width='.9' d='M3 36 22 22 46 29 69 13 89 20 97 6M46 29 55 44'/%3E%3Cpath d='M22 16l1.2 4.8L28 22l-4.8 1.2L22 29l-1.2-5.8L16 22l4.8-1.2zM69 4l1.6 7.4L77 13l-6.4 1.6L69 23l-1.6-8.4L61 13l6.4-1.6z'/%3E%3Ccircle cx='46' cy='29' r='2'/%3E%3Ccircle cx='89' cy='20' r='1.5'/%3E%3Ccircle cx='55' cy='44' r='1'/%3E%3Ccircle cx='38' cy='7' r='1'/%3E%3C/svg%3E") center/contain no-repeat
+}
+[data-skin=dusk] .sess.selected>.icon{color:var(--gold)}
+[data-skin=dusk] .person.selected .names{position:relative}
+
+/* The first 206px are reserved for the hint. Only diffuse colour remains while typing. */
+[data-skin=dusk] .inputBox{
+ background:radial-gradient(ellipse 32% 88% at 79% -12%,var(--nebula),transparent),
+            radial-gradient(ellipse 35% 82% at 99% 0%,var(--cloud),transparent),
+            radial-gradient(ellipse 30% 124% at 5% 117%,var(--soft),transparent),var(--mist);
+ border-color:var(--star-rim);
+ box-shadow:inset 0 1px 0 var(--sheen),inset 0 -2px 4px #170f3709,0 6px 22px #07041913
+}
+[data-skin=dusk] .inputBox:focus-within{
+ border-color:var(--focus);box-shadow:inset 0 1px 0 var(--star-rim),inset 0 -2px 4px #170f3700,0 5px 19px var(--soft)
+}
+.duskOrbit{display:none}
+[data-skin=dusk] .draftArt{top:1px;right:10px;height:43px}
+[data-skin=dusk] .duskOrbit,[data-skin=dusk] .draftArt:before,[data-skin=dusk] .draftArt:after{
+ content:"";position:absolute;inset:0 0 auto auto;width:min(38%,225px,100% - 216px);height:100%
+}
+[data-skin=dusk] .draftArt:after{
+ width:min(48%,385px,100% - 216px);
+ background:linear-gradient(100deg,transparent,var(--accent) 37%,var(--gold) 66%,var(--accent));
+ mask:var(--texture) right 15%/410px auto,var(--plate-nebula) center/100% 100% no-repeat;
+ opacity:var(--dust-opacity)
+}
+[data-skin=dusk] .draftArt:before{
+ background:linear-gradient(104deg,var(--accent),var(--gold) 20%,var(--accent) 34% 66%,var(--gold) 86%,var(--accent)) 100% 50%/300% 100%;
+ mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 225 46'%3E%3Cg fill='none' stroke='black'%3E%3Cpath opacity='.68' stroke-width='.8' d='M3 38Q72 41 142 22T223 9'/%3E%3Cpath opacity='.47' stroke-width='.7' d='M46 15Q100 47 218 28M78 44Q153 37 196 7'/%3E%3C/g%3E%3Ccircle cx='116' cy='15' r='1.3'/%3E%3Ccircle cx='178' cy='31' r='2.2'/%3E%3Ccircle cx='211' cy='20' r='1'/%3E%3C/svg%3E") right center/contain no-repeat
+}
+[data-skin=dusk] .duskOrbit{display:block;overflow:visible;color:var(--accent);fill:currentColor}
+[data-skin=dusk] .duskOrbit .guide{fill:color-mix(in srgb,var(--gold) 65%,currentColor)}
+[data-skin=dusk] .duskOrbit .spark{opacity:.76}
+[data-skin=dusk] #draft:focus + .draftArt .duskOrbit{color:var(--gold)}
+[data-skin=dusk] #draft:focus + .draftArt .duskOrbit .spark{opacity:1}
+
+/* The gold setting stays inside the hit target through every state. */
+[data-skin=dusk] .send:disabled{
+ --action-off:var(--idle);--action-off-ink:var(--idle-ink)
+}
+[data-skin=dusk] .latest{background-color:var(--mist)}
+[data-skin=dusk] .divider{background:var(--horizon)}
+[data-skin=dusk] :is(article+article,:where(.readerBlock+.readerBlock)>article:first-child):after{
+ width:11px;height:11px;background:var(--gold);opacity:.72;
+ clip-path:polygon(50% 0,61% 38%,100% 50%,61% 62%,50% 100%,39% 62%,0 50%,39% 38%)
+}
+[data-skin=dusk] .line{color:color-mix(in srgb,var(--voice) 50%,var(--fg))}
+
+/* 深海液态玻璃 — curved water lines beneath translucent, polished controls. */
+body[data-skin=glass]{
+ --bg:#0a192d;--side:#07213888;--card:#213b57aa;--panel:#0d2b42f5;--field:#081b32ab;
+ --line:#b4e3ff21;--stroke:#b0dcff41;--fg:#effaff;--muted:#c7e0ed;--dim:#c5e4f6;--ink:#e3f5ff;
+ --accent:#89e3ff;--soft:#62ccff22;--focus:#78deff;--over:#ceecff11;--btn:#8ae2ff;--btnInk:#032e47;
+ --teal:#8df3da;
+ --bloom:radial-gradient(ellipse at 0 0,#0f6679,transparent 43%),radial-gradient(ellipse at 98% 105%,#2a4183,transparent 52%),linear-gradient(162deg,#0d344b,#07182e 56%);
+ --plate:var(--plate-glass);--lens:#b1eeff1a;--shine:#e0ffff55;--lip:#04112764;--water:#48e5ff42;
+ --arc:#61effe57;--reflex:#a9f9ff7a;--release:220ms;--texture:var(--plate-ripples);
+ --swatch:635px 212px;
+ --reflection:linear-gradient(102deg,transparent 6%,#89f5ff8c 36%,#a0f8ff66 55%,transparent 93%);
+ --press-shade:inset 0 2px 4px var(--lip),inset 0 -1px 1px var(--shine);--edge:#d1ffff;
+ --well-color:#09274787;--prism:#e5ffff63;--pool:#09354eaa
+}
+body.light[data-skin=glass]{
+ --bg:#e3f1fe;--side:#eafaff73;--card:#ffffffb5;--panel:#f0fafff5;--field:#ffffffc9;
+ --line:#12477b21;--stroke:#3f789942;--fg:#142f4c;--muted:#2f536e;--dim:#335670;--ink:#123453;
+ --accent:#074d72;--soft:#4d9bd722;--focus:#12678d;--over:#3f8dbc10;--btn:#0c6387;--btnInk:white;
+ --teal:#105c52;
+ --bloom:radial-gradient(ellipse at 0 2%,#82dae3,transparent 44%),radial-gradient(ellipse at 100% 95%,#a0c1ee,transparent 48%),linear-gradient(158deg,#cceafa,#eef9ff 62%);
+ --lens:#f8ffff70;--shine:#ffffffee;--lip:#3a8cb52a;--water:#76daff85;--arc:#53bed250;
+ --reflex:#ffffffd9;
+ --reflection:linear-gradient(105deg,transparent 7%,#ffffffed 36%,#ffffffd6 53%,transparent 94%);
+ --edge:#027ea8;--well-color:#f7ffffac;--prism:#defaff2b;--pool:#b7e6f7bf
+}
+[data-skin=glass] #stage:where(:not([data-opening-paper])),
+[data-skin=glass] :where(#stage[data-opening-paper]) #app{background:var(--bloom)}
+[data-skin=glass] #app{position:relative;isolation:isolate;overflow:clip}
+[data-skin=glass] #app:before,[data-skin=glass] #app:after{
+ content:"";position:absolute;pointer-events:none;z-index:-1;width:56%;height:54%;border-radius:40% 60% 35% 65%/48% 55% 45% 52%;
+ border:1px solid var(--arc);background:radial-gradient(ellipse at 15% 53%,transparent 51%,var(--arc) 62%,transparent 63%),linear-gradient(45deg,transparent 57%,var(--arc) 82%,var(--reflex));
+ box-shadow:inset 4px 2px 2px var(--reflex),inset -4px -12px 20px var(--water),0 6px 55px var(--water)
+}
+[data-skin=glass] #app:before{left:-32%;top:-14%;transform:rotate(-32deg)}
+[data-skin=glass] #app:after{right:-29%;bottom:-33%;transform:rotate(-39deg)}
+[data-skin=glass]:not(.light) #app:before{opacity:.68}
+/* With the sidebar tucked away the upper arc passes behind the conversation. */
+@container stage (max-width:925px){
+ [data-skin=glass]:not(.light) #app:before{opacity:.34}
+ [data-skin=glass]:not(.light) #app:after{opacity:.56}
+ [data-skin=glass]:not(.light) .subPills .pill{background-color:#08284466}
+}
+[data-skin=glass] :is(.composer,.subPills){background:transparent;box-shadow:none}
+[data-skin=glass] :is(header,.panelHead,.sideTop){
+ background:linear-gradient(115deg,var(--lens),transparent 47%,var(--lens)),color-mix(in srgb,var(--bg) 30%,transparent);
+ box-shadow:inset 0 1px 0 var(--shine),inset 0 -1px 0 var(--arc)
+}
+[data-skin=glass] .who small{color:color-mix(in srgb,var(--dim) 50%,var(--fg))}
+/* Keep the brightest caustics in the open space between the name and the tools. */
+@container stage (min-width:691px){
+ [data-skin=glass] header:before{
+  background-position:162px 0;background-size:max(120px,100% - 566px) 100%;background-repeat:no-repeat
+ }
+}
+[data-skin=glass] :is(.drawer,aside){backdrop-filter:blur(18px);box-shadow:inset 1px 0 0 var(--shine)}
+[data-skin=glass] .sideScroll:after{opacity:.45}
+[data-skin=glass] :is(.inputBox,.newBtn,.pill,.quickBtn,.toolBtn,.tile,.selected,.searchBtn,.themeChoice,:where(.tabs) .on){
+ border:1px solid var(--stroke);
+ background-image:linear-gradient(157deg,var(--lens),transparent 46%,var(--over) 94%,var(--shine) 105%);
+ box-shadow:inset 0 1px 0 var(--shine),inset 1px 1px 3px var(--lens),inset 0 -2px 3px var(--lip),0 3px 7px #031a3720;
+ border-radius:16px
+}
+[data-skin=glass] :is(.pill,.quickBtn,.toolBtn,.newBtn,.send,.searchBtn,.addQuick){border-radius:100px}
+[data-skin=glass] :is(.quickBtn:not(:first-child),.addQuick){background-color:var(--well-color)}
+[data-skin=glass] :is(.newBtn,.selected,.toolBtn,.themeChoice.active){background-color:var(--lens);border-color:var(--arc);color:var(--fg)}
+[data-skin=glass] .inputBox{
+ border-radius:25px;background-color:var(--well-color);backdrop-filter:blur(16px);
+ background-image:linear-gradient(151deg,var(--lens),transparent 41%,var(--over)),radial-gradient(ellipse at right bottom,var(--water),transparent 52%);
+ box-shadow:inset 1px 1.5px 1px var(--shine),inset -1px -2px 3px var(--lip),inset 0 -5px 10px var(--lens),0 6px 19px #07234a21
+}
+[data-skin=glass] .inputBox:after{
+ content:"";position:absolute;pointer-events:none;top:-1px;left:9%;width:42%;height:2px;
+ background:linear-gradient(90deg,transparent,var(--shine),var(--edge),transparent);
+ border-radius:50%;opacity:.5
+}
+[data-skin=glass] .inputBox:focus-within:after{opacity:1}
+[data-skin=glass] :is(.person,.sess).selected{
+ background-color:var(--pool);
+ background-image:linear-gradient(124deg,var(--lens),transparent 36%,var(--arc) 130%),linear-gradient(174deg,var(--lens),transparent 40%);
+ border-color:var(--reflex)
+}
+[data-skin=glass] .cover{border-radius:26px}
+[data-skin=glass] .cover:after{box-shadow:inset 0 1px 1px #eaffffc9,inset 0 0 0 4px #ddffff15,inset 0 -3px 3px #acf8ff60}
+[data-skin=glass] :is(.quickBtn,.newBtn,.pill,.toolBtn,.tile,.themeChoice,.selected):hover{border-color:var(--focus)}
+[data-skin=glass] .face{box-shadow:0 0 0 2px var(--lens),0 0 0 3px var(--shine),0 4px 11px #021c3b33}
+[data-skin=glass] :is(article+article,:where(.readerBlock+.readerBlock)>article:first-child):before{background:var(--horizon);box-shadow:0 1px 0 var(--lens);mask-image:linear-gradient(90deg,#000 80%,transparent)}
+[data-skin=glass] :is(article+article,:where(.readerBlock+.readerBlock)>article:first-child):after{
+ width:8px;height:8px;border-radius:50%;background:var(--lens);
+ box-shadow:inset 1px 1px 1px var(--shine),inset -1px -1px 2px var(--water),0 1px 2px var(--lip)
+}
+[data-skin=glass] .latest{border-radius:32px;background-color:var(--well-color);box-shadow:inset 0 1px 0 var(--shine)}
+
+/* 森屿木屋 — edge stitching, a brass clasp and the grain of the desk. */
+body[data-skin=wood]{
+ --bg:#211915;--side:#291c17;--card:#392720;--panel:#2b201b;--field:#1c1411;--line:#ffce891c;
+ --stroke:#d5ab724d;--fg:#fff0d3;--muted:#d1bca3;--dim:#c9aa8d;--ink:#f0dfc7;--accent:#ffd08a;
+ --soft:#e9ab5221;--focus:#e3ad64;--over:#f5c8920d;--btn:#e0ac66;--btnInk:#362009;--teal:#abcdaf;
+ --gold:#e6b373;--pink:#e4aaa2;--plate:var(--plate-wood);--release:130ms;
+ --press-shade:inset 0 2px 4px #210a0870,inset 0 -1px 0 var(--shine);--shine:#ffdb903b;
+ --stitch:#d9b77b70;--surface:#2a1e19;--leather:#111f1b;--sideInk:#ffebcd;--sideDim:#e7dbbc;
+ --sideTimber:#21140f;--sideSelected:#223329;--sideHover:#2c4134;
+ --sideGold:#ffda8f;--paperNoise:.08;
+ --binding:linear-gradient(90deg,#3a1b0c,#c48949 18%,#ffd686 44%,#995b24 70%,#4b1e08)
+}
+body.light[data-skin=wood]{
+ --bg:#f7ecd6;--side:#ecdbbf;--card:#ffefd2;--panel:#f5e8d2;--field:#fff9ee;--line:#7a422326;
+ --stroke:#84521c44;--fg:#3a2117;--muted:#70523f;--dim:#735438;--ink:#442e21;--accent:#914519;
+ --soft:#a159201c;--focus:#965322;--over:#915e2610;--btn:#92481d;--btnInk:#fff3d8;--teal:#386342;
+ --gold:#945022;--pink:#9a4041;--shine:#fff6d589;--stitch:#91562086;--surface:#f5e4c6;
+ --leather:#284839;--sideInk:#fff4da;--sideDim:#f4e9d0;--sideGold:#ffdd94;--paperNoise:.11;
+ --sideTimber:#472719;--sideSelected:#394834;--sideHover:#3e4c37
+}
+[data-skin=wood] :is(aside,.page-side){
+ --logoLight:var(--sideGold);--ink:var(--sideInk);--fg:var(--sideInk);--muted:var(--sideDim);--dim:var(--sideDim);
+ --accent:var(--sideGold);--stroke:#e8bd7660;--focus:#f9cf86;--line:#f6c48332;--soft:#f1c57520;--rim:#f3c37d66;--over:#ffecb712;
+ background:linear-gradient(96deg,#10080345,transparent 7%,#9aca8e08 43%,transparent 92%,#11080263),
+            var(--plate-pebble) 30% 4%/200px 200px,var(--leather);
+ background-blend-mode:normal,soft-light,normal;
+ box-shadow:inset 0 0 0 3px #170b0854;
+ outline:1px dashed #e0b97876;outline-offset:-7px;
+ border-right:4px solid transparent;border-image:var(--binding) 1 stretch
+}
+[data-skin=wood] aside{position:relative}
+[data-skin=wood] .sideScroll:after{opacity:.45;bottom:7px;left:8px;right:8px}
+[data-skin=wood] :is(.sideTop,header,.panelHead,.newBtn),
+[data-skin=wood] .sideScroll + footer:before{
+ background:linear-gradient(#ffedb017,#270f090d 58%,#2b10075e),var(--plate-walnut) center 36%/610px auto,var(--timber);
+ background-blend-mode:normal,soft-light,normal;
+ box-shadow:inset 0 2px 1px var(--shine),inset 0 -3px 2px #2b0b0366,0 2px 7px #16080629
+}
+[data-skin=wood] :is(.sideTop,footer,header,.panelHead,.newBtn){
+ --timber:#472719;--shine:#fbdb942e;--dim:#e6c5a1;--muted:#f1daba;--accent:#ffd28a;--ink:#fff0d3;--fg:#fff2db;--soft:#ffce8826;--stroke:#edc68957;--focus:#ffcc80;--over:#ffe3b81c;--rim:#f4d29b80;color:var(--fg)
+}
+[data-skin=wood] :is(aside,.page-side) :is(.sideTop,footer,.panelHead,.newBtn){--timber:var(--sideTimber)}
+[data-skin=wood] :is(button,.inputBox,.cover,.face,.paper,.themeChoice,.themeImg,.tabs,.tiny){border-radius:6px}
+[data-skin=wood] :is(.brand,h2,.speaker b,.names b,.prose,.subhead,.quickBtn,.pill,.toolBtn){font-family:var(--book)}
+[data-skin=wood] .face{border:1px solid #f7cb83;box-shadow:0 0 0 1px #5e331c,0 0 0 2px #c29559,0 3px 5px #1c050425}
+[data-skin=wood] :is(.person,.sess).selected{outline:1px dashed var(--stitch);outline-offset:-4px;background-color:#f7c46920}
+[data-skin=wood] :is(.page-side,aside) .selected{
+ --stitch:#ffcf8896;--accent:#ffe0a2;--muted:#fff0d3;
+ background:linear-gradient(122deg,#f0d2970d,#14251720 64%,#16090031),var(--plate-pebble) 0 20%/205px,var(--sideSelected);
+ background-blend-mode:normal,soft-light,normal;box-shadow:inset 0 1px 1px #ffe5ad66,inset 0 -2px 2px #170b0854,0 2px 3px #090b0a40
+}
+[data-skin=wood] :is(.page-side,aside) .selected:hover{background-color:var(--sideHover)}
+[data-skin=wood] .sideScroll + footer:before{background-position:center,center 86%}
+[data-skin=wood] .newBtn{background-position:center,22% 14%;border-color:#f2c0789e;color:var(--accent)}
+
+[data-skin=wood] .themeChoice.active,[data-skin=glass] .themeChoice.active{border-color:var(--focus)}
+[data-skin=wood] .caption small{color:#ffe6bc}
+[data-skin=wood] #chat{position:relative;isolation:isolate}
+[data-skin=wood] :where(#stage:not([data-opening-paper])) #chat,
+[data-skin=wood] :where(#stage[data-opening-paper]) #app{background:radial-gradient(ellipse at 56% 31%,var(--surface),transparent 70%),var(--bg)}
+[data-skin=wood] #stream{background:linear-gradient(90deg,#50260414,transparent 4%,transparent 96%,#50260414);position:relative;isolation:isolate}
+[data-skin=wood] :where(#stage:not([data-opening-paper])) #chat:before,
+[data-skin=wood] :where(#stage[data-opening-paper]) #app:before{content:"";position:absolute;inset:0;pointer-events:none;background:var(--plate-fibre);opacity:var(--paperNoise);z-index:-1}
+[data-skin=wood] .cover:after{background:linear-gradient(90deg,#1e0d09ed,#29110c99 27%,transparent 63%);box-shadow:inset 0 0 0 2px #45240e,inset 0 0 0 3px #e0a352aa,inset 0 0 0 7px #28100363}
+[data-skin=wood] .cover:before{content:"";position:absolute;z-index:1;inset:0;pointer-events:none;background:radial-gradient(circle at 11px 11px,#ffdc98 1px,#b57636 2.3px,#341508 3px,transparent 3.5px) 0 0 /calc(100% - 22px) calc(100% - 22px)}
+[data-skin=wood] .inputBox{outline:1px dashed var(--stitch);outline-offset:-6px;box-shadow:inset 0 1px 2px var(--shine),0 3px 11px #29100320;border-color:var(--stroke);background-image:linear-gradient(136deg,var(--soft),transparent 64%),var(--plate-fibre);background-blend-mode:normal,soft-light}
+[data-skin=wood] .inputBox:focus-within{
+ outline-color:var(--focus);border-color:var(--focus);
+ box-shadow:inset 0 2px 6px #46210a29,0 1px 1px 1px var(--focus)
+}
+[data-skin=wood] :is(.pill,.toolBtn,.quickBtn,.tile,.themeChoice){border:1px solid var(--stroke);box-shadow:inset 0 1px 0 var(--shine),inset 0 -2px 1px #3309051e,0 2px 3px #1b090514}
+[data-skin=wood] .composer{background:transparent;box-shadow:none}
+[data-skin=wood] :is(article+article,:where(.readerBlock+.readerBlock)>article:first-child):before{background:none;border-top:1px dashed var(--stroke);mask-image:linear-gradient(90deg,#000 80%,transparent)}
+[data-skin=wood] :is(article+article,:where(.readerBlock+.readerBlock)>article:first-child):after{
+ width:7px;height:7px;border-radius:50%;background:radial-gradient(circle at 35% 28%,#ffdf94,#be8542 49%,#79431e 90%);box-shadow:0 1px 2px #2711024d
+}
+[data-skin=wood] #editText{font-family:var(--book)}
+[data-skin=wood] :is(.person,.sess).selected:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+[data-skin=wood] .quickBtn:not(:first-child){color:var(--ink)}
+.light[data-skin=wood] :is(.quickBtn:first-child,.latest){color:#803d14}
+
+/* 鼠尾草陶瓷 — matte glazes, raised keys and recessed writing wells. */
+body[data-skin=sage]{
+ --bg:#1b2c28;--side:#20362f;--card:#294339;--panel:#21352f;--field:#11211b;--line:#d5ffdb16;
+ --stroke:#cbf8cf2a;--fg:#f1f7eb;--muted:#d2e8da;--dim:#c4ddce;--ink:#dce8d9;--accent:#baecc0;
+ --soft:#a1dcac1e;--focus:#99c99d;--over:#d7f5c510;--btn:#b4dcaa;--btnInk:#183323;--teal:#e4c68b;
+ --sage-hi:#90bea628;--sage-lo:#041811b3;--plate:var(--plate-sage);--release:190ms;
+ --press-shade:var(--pressed);--slip:linear-gradient(152deg,var(--glaze),transparent 58%);
+ --glaze:#b3fab01a;--well:#172c24;--lip:#e9ffdc30;--seal:#a5cf92;--grain:soft-light;
+ --raised:inset 1px 1px 1px var(--lip),inset -1px -2px 2px var(--sage-lo),-2px -2px 5px var(--sage-hi),3px 4px 7px var(--sage-lo);
+ --pressed:inset 2px 3px 6px var(--sage-lo),inset -1px -2px 3px var(--sage-hi),0 1px 1px var(--lip)
+}
+body.light[data-skin=sage]{
+ --bg:#e8eee3;--side:#dae4d6;--card:#eff4eb;--panel:#eff4eb;--field:#fbfcf7;--line:#2b47311c;
+ --stroke:#506f4738;--fg:#203625;--muted:#3a513d;--dim:#3a543e;--ink:#324637;--accent:#265c38;
+ --soft:#65926b21;--focus:#46734e;--over:#315d390f;--btn:#294f35;--btnInk:#f6fff3;--teal:#864720;
+ --sage-hi:#ffffffd0;--sage-lo:#566d5247;--glaze:#ffffff78;--well:#d6e3d2;--lip:#ffffffe0;
+ --seal:#397347;--grain:overlay
+}
+/* 沿用控件的陶粒。日夜用各自的釉色，冷启动和正文只铺一层。 */
+[data-skin=sage] #chat{position:relative;isolation:isolate}
+[data-skin=sage] :where(#stage:not([data-opening-paper])) #chat,
+[data-skin=sage] :where(#stage[data-opening-paper]) #app{
+ background:radial-gradient(ellipse at 23% 16%,var(--card),transparent 68%),var(--bg)
+}
+[data-skin=sage] :where(#stage:not([data-opening-paper])) #chat:before,
+[data-skin=sage] :where(#stage[data-opening-paper]) #app:before{
+ content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;
+ background:var(--plate-stoneware) 0 0/256px;opacity:var(--ceramic-grain,.06)
+}
+.light[data-skin=sage]{--ceramic-grain:.10}
+[data-skin=sage] :is(.tile,.quickBtn,.newBtn,.pill,.searchBtn,.addQuick,.toolBtn,.themeChoice,.latest,:where(.tabs) .on){
+ border:none;border-radius:15px;box-shadow:var(--raised);
+ background:var(--slip),var(--plate-stoneware) center/228px,var(--card);
+ background-blend-mode:normal,var(--grain),normal
+}
+[data-skin=sage] :is(.quickBtn,.addQuick,.searchBtn,.pill,.send){border-radius:80px}
+[data-skin=sage] :is(.inputBox,.tabs,.selected,.themeChoice.active){
+ background-color:var(--well);box-shadow:var(--pressed);border:0
+}
+[data-skin=sage] :is(.selected,.themeChoice.active){
+ background-image:linear-gradient(146deg,#2e402418,transparent 60%),var(--plate-stoneware);
+ background-blend-mode:normal,var(--grain);background-size:auto,235px
+}
+[data-skin=sage] .inputBox{
+ border-radius:22px;
+ background-image:linear-gradient(158deg,#4054360d,transparent 64%,var(--sage-hi)),var(--plate-stoneware);
+ background-size:auto,220px;background-blend-mode:normal,soft-light
+}
+[data-skin=sage] .inputBox:focus-within{
+ box-shadow:inset 2px 4px 8px var(--sage-lo),inset -2px -3px 4px var(--sage-hi),0 1px 1px var(--lip)
+}
+[data-skin=sage] .face{border-radius:43% 57% 45% 55% / 52% 43% 57% 48%;box-shadow:0 0 0 2px var(--card),0 0 0 3px var(--seal),2px 4px 8px var(--sage-lo)}
+[data-skin=sage] .selected{border-radius:18px}
+[data-skin=sage] .cover{border-radius:38px 13px 38px 13px;box-shadow:var(--raised)}
+[data-skin=sage] .cover:after{background:linear-gradient(90deg,#0d231de6,#12281f96 30%,transparent 63%);box-shadow:inset 2px 2px 4px #10221899,inset -1px -2px 2px var(--lip)}
+[data-skin=sage] :is(.quick,.tiles){gap:10px}
+[data-skin=sage] .quick{padding:4px 5px 9px}
+[data-skin=sage] :is(.sideTop,header,.panelHead),
+[data-skin=sage] .sideScroll + footer:before{
+ background:linear-gradient(155deg,color-mix(in srgb,var(--sage-hi) 56%,transparent),transparent 36%,#38573809),var(--plate-stoneware) center/256px,var(--side);
+ background-blend-mode:normal,var(--grain),normal;
+ box-shadow:inset 0 1px 1px var(--lip),inset 0 -2px 3px color-mix(in srgb,var(--sage-lo) 52%,transparent)
+}
+[data-skin=sage] .sideScroll:after{opacity:.46}
+[data-skin=sage] .newBtn{color:var(--accent)}
+[data-skin=sage] .divider{box-shadow:0 1px 0 var(--lip);background:var(--sage-lo)}
+[data-skin=sage] :is(article+article,:where(.readerBlock+.readerBlock)>article:first-child):before{background:var(--line);box-shadow:0 1px 0 var(--lip);mask-image:linear-gradient(90deg,#000,transparent)}
+[data-skin=sage] :is(article+article,:where(.readerBlock+.readerBlock)>article:first-child):after{
+ width:11px;height:7px;transform:translate(-50%,-50%) rotate(-24deg);border-radius:90% 10% 90% 10%;
+ background:var(--seal);box-shadow:inset 1px 1px 2px var(--sage-lo),0 1px 0 var(--lip);opacity:.78
+}
+[data-skin=sage] .latest{border-radius:30px}
+@media(max-height:800px){
+ .caption h1{margin:3px 0 5px}
+ [data-skin=sage] .page-tools .tiles{row-gap:6px}
+}
+@container stage (min-width:691px){
+ #chat{container:reader / inline-size}
+ #stream .column,.composer .column{width:min(var(--mw),calc(100cqw - clamp(48px,7vw,128px)))}
+ .page-tools .tile{padding-inline:7px;gap:6px}
+ .page-tools .tile span{font-size:12.5px}
+}
+@container stage (min-width:691px) and (max-width:1080px){
+ #stream .column,.composer .column{width:calc(100cqw - 48px)}
+}
+@container stage (max-width:690px){
+ .drawer:not(.page-side){padding-inline:0}
+ .subPills{gap:6px;padding-bottom:6px}
+ .subPills .themeShortcut{margin-left:auto;color:var(--accent)}
+ .subPills .themeShortcut+.tag{margin-left:0}
+ .subPills .pill{flex:none}
+ .who .names small{max-width:27vw}
+ .cover:after,[data-skin=wood] .cover:after,[data-skin=sage] .cover:after{
+  background:linear-gradient(90deg,#100c20db,#1210218c 38%,transparent 72%)
+ }
+ .caption h1{font-size:23px;letter-spacing:.075em}
+ #stream{scrollbar-width:none}
+ header{height:calc(60px + var(--safe-top))}
+ #stream .column{padding-top:10px}
+ .cover{height:clamp(94px,12.3vh,115px)}
+ article{padding-block:12px}
+ .prose{line-height:1.81}
+ .line{letter-spacing:0}
+ .quick,[data-skin=sage] .quick{padding-bottom:7px}
+ .composer{padding-top:4px}
+ .quick button{touch-action:manipulation}
+ .subPills .themeShortcut{width:38px}
+ .panelHead .ib,.hright .ib{width:40px}
+ .quickBtn,.addQuick{min-height:36px}
+ .page-theme .range input{height:36px}
+ .caption small:after{width:28px}
+ .themeImg{width:78px;height:49px}
+ .themePicker{gap:7px}
+ .themeChoice{padding:7px 10px;gap:11px}
+ .page-theme .drawerBody{padding-top:10px}
+ .page-theme h3{margin-top:10px}
+ .page-theme .boxHead h3{margin:0}
+ .page-theme .boxHead{margin-bottom:6px}
+ article{--axis:17.5px;--start:44px}
+ [data-skin=dusk] .composer:after{top:-63px}
+ [data-skin=dusk] .subPills{background:linear-gradient(110deg,var(--soft),transparent),var(--bg)}
+ [data-skin=dusk] .draftArt{height:36px}
+ [data-skin=glass] .cover,[data-skin=glass] .inputBox{border-radius:18px}
+ [data-skin=glass] header:before{
+  --swatch:440px 156px;--reflection:linear-gradient(100deg,#99f7ff0a 31%,#96f5ff64 52%,#adf4ff08 66%)
+ }
+ .light[data-skin=glass] header:before{--reflection:linear-gradient(100deg,#fff1 31%,#ffffffd9 54%,#fff2 70%)}
+ [data-skin=wood] .subPills{background-color:var(--side);padding-top:2px}
+ [data-skin=wood] .caption{left:7%}
+ [data-skin=wood] .inputBox{padding:11px 11px 9px}
+ [data-skin=sage] .cover{border-radius:25px 10px 25px 10px}
+ [data-skin=sage] .quick{gap:6px}
+ [data-skin=sage] .tiles{gap:8px}
+ .composer{padding-bottom:calc(9px + var(--safe-bottom))}
+ .panelHead .ib,.themeShortcut,.hright .ib,header .mobile.ib{height:40px}
+ .topPills .pill,.toolBtn{min-height:38px}
+ .send{min-height:38px}
+ .actions .icon{width:15px;height:15px}
+ .drawer .tabs button{min-height:40px}
+}
+/* Keep shortcut labels in place as the jump control appears and disappears. */
+@container stage (max-width:460px){
+ .shortcuts.canJump .quickBtn svg{display:none}
+}
+@container stage (max-width:380px){
+ .shortcuts{gap:6px}
+ .subPills .themeShortcut+.tag{display:none}
+ .subPills{padding-inline:12px}
+ .subPills .pill{font-size:11.5px;gap:4px;padding-inline:7px}
+ .speaker{gap:5px}
+ .themeChoice{gap:9px}
+ .themeImg{width:66px}
+ .themeChoice .names small{font-size:11px}
+ .caption h1{font-size:20px}
+ .modelBtn{max-width:55%;white-space:nowrap;gap:3px}
+ .modelBtn .icon:last-child{display:none}
+}
+@container stage (max-width:330px){
+ [data-skin=sage] .quick{padding-inline:3px}
+ .actions .ib{width:33px}
+ .subPills .pill{padding-inline:5px}
+ .themeChoice{padding-inline:6px}
+ .send{padding-inline:10px}
+}
+@media(max-height:819px){
+ @container stage (min-width:370px) and (max-width:430px){
+  .column{width:calc(100% - 26px)}
+  .cover{height:96px}
+  .speaker{margin-bottom:3px}
+  .prose{line-height:1.77}
+  article{padding-block:11px}
+  .quick,[data-skin=sage] .quick{padding-block:3px 6px}
+ }
+}
+@media(max-height:520px){
+ header,.sideTop{height:calc(52px + var(--safe-top))}
+ .composer{padding:0 0 calc(4px + var(--safe-bottom))}
+ .quick,[data-skin=sage] .quick{padding-block:3px 5px}
+ .inputBox,[data-skin=wood] .inputBox{padding-block:7px}
+ .composeBottom{margin-top:2px}
+ #draft{max-height:56px}
+ @container stage (max-width:690px){
+  .subPills{padding-bottom:2px}
+ }
+}
+/* The material motifs keep their own pivots inside the right-aligned layer. */
+[data-skin=wood] .draftArt:before,[data-skin=sage] .draftArt:before,[data-skin=glass] .draftArt:before{
+ content:"";position:absolute;right:0;top:0;width:min(28%,132px);height:100%;background:var(--accent);opacity:.53;
+ mask:var(--watermark) center right/contain no-repeat
+}
+[data-skin=wood] .draftArt:before{
+ --watermark:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 138 42'%3E%3Cg fill='none' stroke='black' stroke-width='1.25'%3E%3Cpath d='M1 34q37 0 56-4t-6 6q21-1 48-15M78 31Q81 7 134 3q-2 4-13 10l6-1-14 8-8 1 5 2-31 8L125 7M89 24l4-9m-1 9 14-6'/%3E%3C/g%3E%3Cpath d='M110 10l17-4-22 11zM96 26l20-10-6 4h-4zM47 20l1.3 4 4 1-4 1-1.3 4-1-4-4-1 4-1z'/%3E%3C/svg%3E")
+}
+[data-skin=sage] .draftArt:before{
+ --watermark:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 124 42'%3E%3Cpath fill='none' stroke='black' stroke-width='1.4' d='M4 35q38 3 107-27M63 29l20-20M85 19l18 7'/%3E%3Cpath d='M18 35Q28 19 42 30 29 39 18 35M46 30Q37 12 28 19 31 27 46 30M48 33Q67 44 78 33 68 27 48 33M69 22Q51 22 51 7 63 5 69 22M73 18Q74 2 91 4 84 18 73 18M86 19Q102 11 116 29 98 34 86 19M99 13Q103 1 123 4 116 14 99 13Z'/%3E%3C/svg%3E");
+ opacity:.38
+}
+[data-skin=glass] .draftArt:before{
+ --watermark:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 42'%3E%3Cg stroke='black' fill='none' stroke-width='1.1'%3E%3Ccircle cx='80' cy='20' r='12'/%3E%3Ccircle cx='105' cy='11' r='6'/%3E%3Ccircle cx='114' cy='31' r='4'/%3E%3Cpath d='M1 32Q19 9 49 27T103 26M18 32Q34 24 55 34T97 34M72 18q1-5 7-6M102 11q0-2 3-3'/%3E%3C/g%3E%3C/svg%3E")
+}
+
+/* Use the height of the rim to show pressure. Never move the hit target. */
+@media(hover:hover) and (pointer:fine){
+ [data-skin=sage] :is(.tile,.themeChoice):enabled:hover:not(.active){
+  box-shadow:inset 1px 1px 1px var(--lip),inset -1px -2px 2px var(--sage-lo),-2px -2px 6px var(--sage-hi),3px 5px 8px var(--sage-lo)
+ }
+ .themeChoice:hover .themeImg{filter:brightness(1.08)}
+}
+body[data-skin] button:is(.tile,.themeChoice,.latest):enabled:active{
+ box-shadow:var(--press-shade);filter:none;transition-duration:55ms
+}
+[data-skin=sage] :is(.tile,.themeChoice):enabled:active{background-color:var(--well)}
+
+@media(prefers-reduced-motion:no-preference){
+ .face,.cover,.cover:after{transition:border-radius .2s var(--settle),box-shadow .18s}
+ .themeImg{transition:filter .18s}
+ .themeChoice.changed .icon{animation:selectTheme .21s var(--settle)}
+ .scene.blend:before{
+  content:"";display:block;height:100%;background:var(--previous) 73% 48% / cover no-repeat;
+  opacity:0;animation:changeScene .27s ease-out
+ }
+ @container banner (min-aspect-ratio:7/1){.scene.blend:before{background-size:100% 124%}}
+ @keyframes changeScene{from{opacity:1}}
+ @keyframes selectTheme{from{transform:scale(.68);opacity:.4}}
+ .latest:not([hidden]){animation:showJump .16s var(--settle)}
+ @keyframes showJump{from{opacity:.2;transform:translateY(3px)}}
+
+ /* A glint along the enamel lip follows interaction, never loops while reading. */
+ [data-skin=dusk] :is(header,.sideTop,.panelHead):after{transition:background-position .8s var(--settle)}
+ [data-skin=dusk] :is(header,.sideTop,.panelHead):is(:hover,:focus-within):after{background-position:10% 0}
+ .draftArt{transition:opacity .16s,scale .22s var(--settle)}
+ .draftArt.retreat{transition:none}
+ .draftArt:before{transition:opacity .18s,transform .38s var(--settle)}
+ [data-skin=wood] .draftArt:before{transform-origin:56% 78%}
+ [data-skin=sage] .draftArt:before{transform-origin:16% 78%}
+ [data-skin=dusk] .draftArt:before{transition:background-position .5s var(--settle),opacity .18s}
+ [data-skin=dusk] #draft:focus + .draftArt:before{background-position:0 50%}
+ /* This pivot follows the engraved arc from (142,22) to (105,31). */
+ [data-skin=dusk] .duskOrbit .guide{
+  transform-origin:0 -500px;transition:transform .24s var(--settle),color .18s
+ }
+ [data-skin=dusk] #draft:focus + .draftArt .duskOrbit .guide{
+  transform:rotate(4deg);transition-duration:.44s,.18s
+ }
+ [data-skin=dusk] .duskOrbit .spark{
+  transform-box:fill-box;transform-origin:center;
+  transition:transform .16s var(--settle),opacity .14s,color .14s
+ }
+ [data-skin=dusk] #draft:focus + .draftArt .duskOrbit .spark{
+  transform:scale(1.15);transition-duration:.30s,.12s,.15s;transition-delay:var(--lag,0s);
+  transition-timing-function:linear(0,1.5 15%,2.4 32%,2.55 40%,2.4 49%,1.24 80%,1),ease-out,ease-out
+ }
+ [data-skin=glass] .inputBox:after{transition:transform .46s var(--settle),opacity .22s}
+ [data-skin=glass] .inputBox:focus-within:after{transform:translateX(93%)}
+ [data-skin=glass] #draft:focus + .draftArt:before{transform:translateY(-4px)}
+ [data-skin=wood] #draft:focus + .draftArt:before{transform:rotate(-6deg)}
+ [data-skin=sage] #draft:focus + .draftArt:before{transform:rotate(-4deg)}
+ .send:disabled .icon{transform:translate(-1px,1px) rotate(10deg)}
+ :is(.send,.primary,.newBtn,.quickBtn,.toolBtn,.pill,.tile) :is(.icon,span){transition:transform var(--release) var(--settle)}
+ button:is(.send,.primary,.newBtn,.quickBtn,.toolBtn,.pill,.tile):enabled:active :is(.icon,span){
+  transform:translateY(1px);transition-duration:55ms
+ }
+}
+/* 仅在发出时保留主题图标反馈，不在编辑过程中给按钮描边。 */
+.send{position:relative}
+[data-skin=dusk] .send{--signal:var(--bezel)}
+[data-skin=glass] .send{--signal:var(--reflex)}
+[data-skin=wood] .send{--signal:#ffdb8b}
+[data-skin=sage] .send{--signal:color-mix(in srgb,var(--glaze),#e1ffdb 52%)}
+.send:before,.send:after{
+ content:"";position:absolute;pointer-events:none;opacity:0;border-radius:inherit
+}
+@media(prefers-reduced-motion:no-preference){
+ /* The ornament returns quietly without repeating its focus gesture. */
+ .sent .draftArt{
+  animation:letterReturn .22s .10s ease-out backwards
+ }
+ @keyframes letterReturn{from{opacity:0}}
+ .inputBox:has(#draft:focus) .send:disabled .icon{transform:translateY(.5px) rotate(4deg)}
+ [data-skin=glass] .writing .send:after{
+  background:radial-gradient(ellipse at 50% 100%,var(--reflex),transparent 68%);
+  mask:none;animation:glassReady .32s ease-out
+ }
+ @keyframes glassReady{
+  from{opacity:.75;transform:scaleY(.35);transform-origin:bottom}
+  to{opacity:0;transform:scaleY(1);transform-origin:bottom}
+ }
+ .writing .send:enabled .icon{transform:translateY(-1px) rotate(-5deg)}
+ .sent .send:before{inset:0;animation:sendRim .4s ease-out}
+ @keyframes sendRim{
+  0%,24%{opacity:1;box-shadow:0 2px 8px color-mix(in srgb,var(--signal) 42%,transparent)}
+ }
+ .sent .send .icon{
+  transition:none;animation:sendPlane .42s var(--settle);
+  --flight:translate(10px,-10px) rotate(-9deg)
+ }
+ @keyframes sendPlane{
+  from{transform:translateY(1px)}
+  43%{transform:var(--flight);opacity:0}
+  44%{transform:translate(-4px,4px);opacity:0}
+ }
+ /* The trail and ripple start under the plane, away from the label. */
+ [data-skin=dusk] .sent .send:after,[data-skin=glass] .sent .send:after{
+  inset:calc(50% - 13px) auto auto calc(50% - 30px);width:26px;height:26px;mask:none
+ }
+ [data-skin=dusk] .sent .send:after{
+  background:radial-gradient(circle at 28% 65%,var(--signal) 1px,transparent 1.6px),
+             radial-gradient(circle at 45% 83%,var(--signal) 1.2px,transparent 1.8px),
+             linear-gradient(135deg,transparent 47%,var(--signal) 50%,transparent 53%);
+  animation:starWake .32s ease-out
+ }
+ @keyframes starWake{
+  0%{transform:scale(.3)}
+  30%{opacity:1}
+  100%{transform:translate(9px,-9px) scale(.85)}
+ }
+ [data-skin=glass] .sent .send .icon{--flight:translate(6px,-9px)}
+ [data-skin=glass] .sent .send:after{
+  border:1px solid var(--shine);border-radius:50%;background:none;
+  box-shadow:inset 0 1px 2px var(--water);animation:sendRipple .4s ease-out
+ }
+ @keyframes sendRipple{
+  from{transform:scale(.28);opacity:.95}
+  to{transform:scale(1.45);opacity:0}
+ }
+ [data-skin=wood] .sent .send:before{animation:brassPress .23s ease-out}
+ @keyframes brassPress{
+  from{opacity:1;box-shadow:inset 0 3px 3px #572f1480,inset 0 -1px 0 var(--signal)}
+ }
+ [data-skin=wood] .sent .send .icon,[data-skin=wood] .sent .send span{animation:clasp .2s ease-out}
+ @keyframes clasp{0%,25%{transform:translateY(1.5px)}}
+ [data-skin=wood] .sent .send:after{animation:catchLight .23s ease-out}
+ [data-skin=sage] .sent .send .icon{animation:ceramicLift .36s var(--settle)}
+ @keyframes ceramicLift{
+  0%{transform:translateY(1px) scale(.92)}
+  50%{transform:translate(-1px,-1px) rotate(5deg)}
+ }
+ [data-skin=sage] .sent .send:after{animation:catchLight .39s ease-in-out reverse}
+}
+@media(prefers-reduced-motion:reduce){
+ .draftArt:before,[data-skin=glass] .inputBox:after{transition:opacity .13s}
+ [data-skin=dusk] .duskOrbit :is(.guide,.spark){transition:color .13s,opacity .13s}
+ .toggle:before,#toasts{transition:none}
+ #toasts{transform:translateX(-50%)}
+}
+@media(prefers-reduced-transparency:reduce){
+ [data-skin=glass] :is(#stage,aside,.drawer,.inputBox,header,.sideTop,.panelHead,.latest),
+ [data-skin=glass] :where(#stage[data-opening-paper]) #app{background:var(--bg);backdrop-filter:none}
+ [data-skin=glass] :is(.selected,.quickBtn,.toolBtn,.newBtn,.pill,.themeChoice){
+  background:color-mix(in srgb,var(--bg) 90%,var(--fg))
+ }
+ [data-skin=glass] :is(.themeChoice.active,.selected){border-color:var(--focus)}
+ [data-skin=glass] #app:before,[data-skin=glass] #app:after,
+ [data-skin=glass] :is(header,.sideTop,.panelHead):before,[data-skin=glass] .inputBox:after{display:none}
+}

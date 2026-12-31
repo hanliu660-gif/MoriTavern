@@ -1,0 +1,21 @@
+{
+  "apiVersion": 1,
+  "author": "森屿",
+  "version": "1.0.0",
+  "minHostVersion": "0.5.5",
+  "entry": "main.js",
+  "settings": {},
+  "id": "mori.paper",
+  "name": "纸间微光",
+  "description": "日间用浅色纸页，夜间换成深松石色。用两张本地图案学习设置字体、按钮与纸纹。",
+  "types": [
+    "theme"
+  ],
+  "permissions": [
+    "theme"
+  ],
+  "assets": [
+    "assets/grain.png",
+    "assets/sprig.png"
+  ]
+}

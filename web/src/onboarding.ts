@@ -1,35 +1,23 @@
-// 首启引导(新手教程 v4 · 双模式统一精简版)的机制层:偏好/完成标记存储 + 双模式各一套步骤表。
-// 单独成根级模块(L1,零依赖):
-//   ① 判定与存储逻辑能在纯 node 环境单测(注入 StorageLike);
-//   ② `SettingsSectionKey` 的单一来源放这里(L2/L3 共享,避免反向依赖)。
-// 本文件不含面向用户的文案(文案单一来源在 `utils/tutorialCopy.ts`)。
+// 新手教程与设置导航共享的键和完成状态。
 
 /** 首启引导完成标记键:无此键 = 第一次使用(损坏值按未走过处理,只会多弹一次) */
 export const ONBOARDING_KEY = 'kedai.onboarding.v1';
-/** 启动默认模式锁定键（缺省 = 记住上次；升至 v2 以自动退役旧版首启引导留下的强锁） */
-export const DEFAULT_APP_MODE_KEY = 'kedai.default-app-mode.v2';
-
-/** 顶层运行模式(与 task store 的 appMode 同域) */
-export type AppMode = 'roleplay' | 'task';
 
 /**
- * 设置分区键(单一来源,与 SettingsHub 的 domains 导航表一致,由 `tools/check-tutorial.mjs` 校验)。
+ * 设置分区键(单一来源,与阅读器的 settingsRoutes 对齐,由 `tools/check-tutorial.mjs` 校验)。
  */
 export type SettingsSectionKey =
-  | 'api' | 'connections' | 'routeGuard' | 'mcp' | 'embedding'
+  | 'api' | 'connections' | 'quickReplies' | 'tutorial' | 'embedding'
   | 'prompt' | 'userPersona' | 'imageGen' | 'tts'
-  | 'agent' | 'flow' | 'exec' | 'coding' | 'literary' | 'vision'
-  | 'data' | 'sync'
+  | 'extensions'
+  | 'data' | 'sync' | 'transfer' | 'storage'
   | 'ui'
   | 'updates' | 'about'
   /** 已退役分区键(2026-11-07 并入 api,保留联合以兼容旧深链接重定向) */
   | 'model';
 
-/** 教程范围:preferred = 走所选模式的统一教程;none = 跳过 */
-export type TutorialScope = 'preferred' | 'none';
-
-/** 独立面板型跳转落点(与 SettingsHub action key 对齐) */
-export type TutorialPanelKey = 'importBundle' | 'assets' | 'memory' | 'groupChat' | 'phoneSim' | 'scripts';
+/** 独立面板型跳转落点(由阅读器移交给 App 的独立弹窗) */
+export type TutorialPanelKey = 'importBundle' | 'memory' | 'groupChat' | 'phoneSim' | 'scripts';
 
 /** 一个跳转落点:分区 or 独立面板 */
 export type SettingsNavRequest =
@@ -41,156 +29,77 @@ export type SettingsNavRequest =
  */
 export const PANEL_STORE_FLAG: Record<
   TutorialPanelKey,
-  'importBundleOpen' | 'assetsOpen' | 'memoryOpen' | 'groupChatOpen' | 'phoneSimOpen' | 'scriptsOpen'
+  'importBundleOpen' | 'memoryOpen' | 'groupChatOpen' | 'phoneSimOpen' | 'scriptsOpen'
 > = {
   importBundle: 'importBundleOpen',
-  assets: 'assetsOpen',
   memory: 'memoryOpen',
   groupChat: 'groupChatOpen',
   phoneSim: 'phoneSimOpen',
   scripts: 'scriptsOpen',
 };
 
-/**
- * 双模式统一精简教程步骤 id（共 8 步，角色扮演 5 步 / 任务工作台 4 步，Android 各 +1 步）:
- *   r-* 角色扮演专属（导卡搬家 / 预设正则交互卡 / 记忆与玩法）;
- *   t-* 任务模式专属（下达目标与工作台 / 自定义流程与授权）;
- *   s-* 双模式共用的核心基座（连接模型与副 API / 多端同步 / Android 执行器等级）。
- */
-export type TutorialStepId =
-  | 'r-card' | 'r-preset' | 'r-memory'
-  | 't-start' | 't-flow'
-  | 's-api' | 's-sync' | 's-android-exec';
+export type TutorialStepId = 'r-card' | 's-api' | 'r-preset' | 'r-memory' | 's-sync';
 
-/** 存储接口(注入式;浏览器传 localStorage,单测传内存实现) */
 export interface StorageLike {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
   removeItem?(key: string): void;
 }
 
-/** 首启引导的落盘状态 */
 export interface OnboardingState {
   version: 1;
   done: true;
-  preferredMode: AppMode;
-  tutorials: AppMode[];
   completedAt: string;
 }
 
-function isAppMode(v: unknown): v is AppMode {
-  return v === 'roleplay' || v === 'task';
-}
-
-function mergeBranches(a: readonly AppMode[], b: readonly AppMode[]): AppMode[] {
-  const out: AppMode[] = [];
-  for (const v of [...a, ...b]) {
-    if (!out.includes(v)) out.push(v);
-  }
-  return out;
-}
-
 export function readOnboarding(storage: StorageLike): OnboardingState | null {
-  let raw: string | null;
   try {
-    raw = storage.getItem(ONBOARDING_KEY);
+    const stored: unknown = JSON.parse(storage.getItem(ONBOARDING_KEY) ?? 'null');
+    if (!stored || typeof stored !== 'object') return null;
+    const state = stored as Partial<OnboardingState>;
+    if (state.done !== true) return null;
+    return {
+      version: 1,
+      done: true,
+      completedAt: typeof state.completedAt === 'string' ? state.completedAt : '',
+    };
   } catch {
     return null;
   }
-  if (!raw) return null;
-  let parsed: unknown;
+}
+
+// 供浏览器用户主动回看，刷新普通入口时仍尊重之前的完成状态。
+export function consumeTutorialLink(href: string, replace: (path: string) => void): boolean {
+  const url = new URL(href);
+  if (url.searchParams.get('tutorial') !== '1') return false;
+  url.searchParams.delete('tutorial');
   try {
-    parsed = JSON.parse(raw);
+    replace(url.pathname + url.search + url.hash);
   } catch {
-    return null;
+    // 隐私窗口可能限制地址改写，不影响用户此次查看。
   }
-  if (!parsed || typeof parsed !== 'object') return null;
-  const o = parsed as Partial<OnboardingState>;
-  if (o.done !== true) return null;
-  return {
-    version: 1,
-    done: true,
-    preferredMode: isAppMode(o.preferredMode) ? o.preferredMode : 'roleplay',
-    tutorials: Array.isArray(o.tutorials) ? mergeBranches([], o.tutorials.filter(isAppMode)) : [],
-    completedAt: typeof o.completedAt === 'string' ? o.completedAt : '',
-  };
+  return true;
 }
 
 export function shouldShowOnboarding(storage: StorageLike): boolean {
   return readOnboarding(storage) === null;
 }
 
-export function writeOnboarding(
-  storage: StorageLike,
-  patch: { preferredMode: AppMode; tutorials: readonly AppMode[]; completedAt?: string },
-): void {
-  const prev = readOnboarding(storage);
+export function writeOnboarding(storage: StorageLike, options: { completedAt?: string } = {}): void {
   const state: OnboardingState = {
     version: 1,
     done: true,
-    preferredMode: patch.preferredMode,
-    tutorials: mergeBranches(prev?.tutorials ?? [], patch.tutorials),
-    completedAt: patch.completedAt ?? new Date().toISOString(),
+    completedAt: options.completedAt ?? new Date().toISOString(),
   };
   try {
     storage.setItem(ONBOARDING_KEY, JSON.stringify(state));
   } catch {
-    /* 忽略 */
+    // 隐私浏览模式可能禁用本地存储，仍允许用户继续。
   }
 }
 
-export function readDefaultAppMode(storage: StorageLike): AppMode | null {
-  try {
-    const v = storage.getItem(DEFAULT_APP_MODE_KEY);
-    return isAppMode(v) ? v : null;
-  } catch {
-    return null;
-  }
+export function buildTutorialPlan(): TutorialStepId[] {
+  return ['r-card', 's-api'];
 }
 
-export function writeDefaultAppMode(storage: StorageLike, mode: AppMode | null): void {
-  try {
-    if (mode === null) {
-      if (typeof storage.removeItem === 'function') storage.removeItem(DEFAULT_APP_MODE_KEY);
-      else storage.setItem(DEFAULT_APP_MODE_KEY, '');
-    } else {
-      storage.setItem(DEFAULT_APP_MODE_KEY, mode);
-    }
-  } catch {
-    /* 忽略 */
-  }
-}
-
-export function resolveLaunchMode(preference: AppMode | null, stickyRaw: string | null): AppMode {
-  if (preference === 'roleplay' || preference === 'task') return preference;
-  return stickyRaw === 'task' ? 'task' : 'roleplay';
-}
-
-/** 角色扮演统一教程（桌面 5 步 / Android 6 步） */
-function roleplaySteps(isAndroid: boolean): TutorialStepId[] {
-  const steps: TutorialStepId[] = ['r-card', 's-api', 'r-preset', 'r-memory', 's-sync'];
-  if (isAndroid) steps.push('s-android-exec');
-  return steps;
-}
-
-/** 任务工作台统一教程（桌面 4 步 / Android 5 步） */
-function taskSteps(isAndroid: boolean): TutorialStepId[] {
-  const steps: TutorialStepId[] = ['t-start', 's-api', 't-flow', 's-sync'];
-  if (isAndroid) steps.push('s-android-exec');
-  return steps;
-}
-
-export function buildTutorialPlan(opts: {
-  preference: AppMode;
-  scope?: TutorialScope;
-  isAndroid: boolean;
-}): TutorialStepId[] {
-  if (opts.scope === 'none') return [];
-  return opts.preference === 'task'
-    ? taskSteps(opts.isAndroid)
-    : roleplaySteps(opts.isAndroid);
-}
-
-export function planBranches(scope: TutorialScope, preference: AppMode): AppMode[] {
-  return scope === 'none' ? [] : [preference];
-}
+export const OPTIONAL_TUTORIAL = ['r-preset', 'r-memory', 's-sync'] as const satisfies readonly TutorialStepId[];

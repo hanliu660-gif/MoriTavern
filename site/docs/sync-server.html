@@ -1,212 +1,145 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-palette="mori">
+<html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="color-scheme" content="light dark" />
   <script>
-    (function () {
-      try {
-        var r = document.documentElement;
-        var p = localStorage.getItem('mori_site_palette');
-        if (p && ['mori','synth','clay','aqua','glass'].indexOf(p) !== -1) r.setAttribute('data-palette', p);
-        var s = localStorage.getItem('mori_site_color_scheme');
-        if (s !== 'dark' && s !== 'light') {
-          var leg = localStorage.getItem('mori_site_dark');
-          if (leg === '1') s = 'dark';
-          else if (leg === '0') s = 'light';
-        }
-        var m = document.querySelector('meta[name="color-scheme"]');
-        if (m) m.content = s || 'light dark';
-        var dark = s === 'dark' || (!s && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
-        if (dark) r.setAttribute('data-theme', 'dark');
-        else r.removeAttribute('data-theme');
-      } catch (_) {}
-    })();
+    try {
+      const scheme = localStorage.getItem('mori_site_color_scheme');
+      if (scheme === 'dark' || (scheme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches)) document.documentElement.dataset.theme = 'dark';
+    } catch {}
   </script>
-  <title>多端同步与自建 MoriSync — MoriTavern 官方文档</title>
-  <meta name="description" content="使用局域网配对码直连、WebDAV 端到端加密或 1 分钟 Docker 自建零知识 MoriSync 服务端，在 Windows 与 Android 之间安全同步角色卡、聊天记录与世界书。" />
-  <link rel="icon" href="../favicon.ico" />
+  <title>备份与多端同步 · 森屿酒馆使用指南</title>
+  <meta name="description" content="分清整库备份、资料导入和跨设备同步，核对不同平台支持的恢复方式。" />
+  <link rel="icon" href="../assets/sail.svg" />
   <link rel="stylesheet" href="../assets/site-common.css" />
   <link rel="stylesheet" href="../assets/docs-page.css" data-page-css="docs" />
 </head>
 <body data-mori-page="docs">
   <header class="site-header">
     <div class="site-header-inner">
-      <a class="site-brand" href="../index.html">
-        <img src="../logo.png" alt="MoriTavern 图标" width="32" height="32" />
-        <span class="site-brand-name">
-          <span>MoriTavern<span class="site-brand-extra"> · 森屿酒馆</span></span>
-          <span id="nav-ver" class="ver-pill">v0.5.3</span>
-        </span>
-      </a>
-
-      <nav class="site-nav" aria-label="主导航">
-        <button type="button" class="site-menu-btn" popovertarget="site-menu" popovertargetaction="toggle" aria-controls="site-menu">
-          <span aria-hidden="true">☰</span>
-          <span>菜单</span>
-        </button>
-        <ul id="site-menu" class="site-menu" popover="auto">
-          <li><a href="../index.html">首页</a></li>
-          <li><a href="../downloads.html">下载</a></li>
-          <li><a href="./index.html">文档</a></li>
-          <li><a href="./agent-workspace.html">Agent</a></li>
-          <li><a href="./sync-server.html" aria-current="page">多端同步</a></li>
-          <li><a href="./widget-plugin-sdk.html">API</a></li>
-          <li><a href="./changelog.html">更新日志</a></li>
-          <li class="menu-mobile-only"><a href="https://github.com/hanliu660-gif/MoriTavern" target="_blank" rel="noopener">GitHub ↗</a></li>
-        </ul>
+      <a class="site-brand" href="../index.html"><svg viewBox="0 0 44 44" width="39" height="39" fill="none" aria-hidden="true">
+  <path d="M22 4C12 13 8 19 5 27l13-3L22 4Zm2 5-2 15 13 4L24 9Z" fill="currentColor"/>
+  <path d="M3 31c14-9 24 7 38-2C32 46 16 28 3 35zM32 2l1.4 4.6L38 8l-4.6 1.4L32 14l-1.4-4.6L26 8l4.6-1.4L32 2Z" fill="var(--gilt)"/>
+</svg><span>森屿酒馆</span></a>
+      <nav class="site-links" id="site-menu" aria-label="主导航">
+        <a href="../index.html">首页</a>
+        <a href="../downloads.html">下载中心</a>
+        <a href="../docs/index.html" aria-current="page">使用指南</a>
+        <a href="../docs/changelog.html">更新日志</a>
+        <a class="nav-small" href="../platforms.html">所有平台</a>
       </nav>
-
       <div class="site-tools">
-        <div class="palette-dots" role="group" aria-label="切换站点皮肤">
-          <button type="button" class="palette-dot active" data-set-palette="mori" title="森屿木屋" aria-label="森屿木屋皮肤" style="background:#c69638"></button>
-          <button type="button" class="palette-dot" data-set-palette="synth" title="实体合成器" aria-label="实体合成器皮肤" style="background:#ef5a08"></button>
-          <button type="button" class="palette-dot" data-set-palette="clay" title="重浮雕陶瓷" aria-label="重浮雕陶瓷皮肤" style="background:#24614b"></button>
-          <button type="button" class="palette-dot" data-set-palette="aqua" title="晨露晶透" aria-label="晨露晶透皮肤" style="background:#33b07f"></button>
-          <button type="button" class="palette-dot" data-set-palette="glass" title="深海液态玻璃" aria-label="深海液态玻璃皮肤" style="background:#38bdf8"></button>
-        </div>
-        <button type="button" class="t-pill" data-theme-toggle aria-pressed="false">🌙 黑夜</button>
-        <a class="t-pill nav-gh-desktop" href="https://github.com/hanliu660-gif/MoriTavern" target="_blank" rel="noopener">GitHub ↗</a>
+        <button class="scheme" type="button" data-theme-toggle aria-label="切换明暗主题"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.7 13.4A9 9 0 0 1 10.6 3.3a9 9 0 1 0 10.1 10.1Z"/><path d="M17.5 3v5M15 5.5h5"/></svg><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg></button>
+        <a class="git-link" href="https://github.com/hanliu660-gif/MoriTavern" aria-label="GitHub 项目" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .9a11.3 11.3 0 0 0-3.6 22c.6.1.8-.2.8-.5v-2.2c-3.2.7-3.9-1.3-3.9-1.3-.5-1.3-1.2-1.6-1.2-1.6-1-.7.1-.7.1-.7 1.1 0 1.7 1.2 1.7 1.2 1 1.8 2.8 1.3 3.4 1 .1-.7.4-1.2.7-1.5-2.5-.3-5.2-1.3-5.2-5.6 0-1.2.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2a11 11 0 0 1 5.8 0c2.2-1.5 3.2-1.2 3.2-1.2.6 1.6.2 2.8.1 3.1.7.8 1.2 1.9 1.2 3.1 0 4.3-2.7 5.3-5.2 5.6.4.4.8 1.1.8 2.2v2.9c0 .3.2.6.8.5A11.3 11.3 0 0 0 12 .9Z"/></svg><span>GitHub</span></a>
+        <button type="button" class="menu-toggle" aria-controls="site-menu" aria-expanded="false" aria-label="打开导航"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
       </div>
     </div>
   </header>
-
   <div class="docs-layout">
     <aside class="sidebar" aria-label="文档导航">
       <div class="search-box">
-        <input id="doc-search" class="search-input" type="search" placeholder="搜索文档与 API…" autocomplete="off" aria-label="搜索全部文档" />
+        <input id="doc-search" class="search-input" type="search" placeholder="搜索使用指南…" autocomplete="off" aria-label="搜索全部文档" />
         <span class="search-kbd" aria-hidden="true">/</span>
         <div id="search-results" class="search-results" role="region" aria-label="搜索结果"></div>
       </div>
-      <div class="nav-group"><div class="nav-group-title">指南</div><a class="nav-link" href="./index.html">森屿酒馆官方文档</a><a class="nav-link" href="./quickstart.html">30 秒极速上手</a><a class="nav-link" href="./prompt-inspector.html">请求透视镜与四协议直连</a><a class="nav-link" href="./channels.html">正式版与金丝雀渠道</a></div><div class="nav-group"><div class="nav-group-title">Agent 与架构</div><a class="nav-link" href="./agent-workspace.html">任务模式与 Agent 工作台</a><a class="nav-link active" href="./sync-server.html" aria-current="page">多端同步与自建 MoriSync</a><a class="nav-link" href="./architecture.html">系统架构与安全模型</a></div><div class="nav-group"><div class="nav-group-title">创作者与 API</div><a class="nav-link" href="./card-compat.html">写卡作者兼容规范</a><a class="nav-link" href="./theme-sdk.html">5 分钟制作森屿皮肤包</a><a class="nav-link" href="./widget-plugin-sdk.html">开放 API 与挂件/插件开发</a></div><div class="nav-group"><div class="nav-group-title">版本与更新</div><a class="nav-link" href="./changelog.html">版本更新日志</a></div>
+      <details id="guide-directory" open><summary>文档目录</summary><div class="nav-group"><div class="nav-group-title">开始使用</div><a class="nav-link" href="./index.html">森屿酒馆使用指南</a><a class="nav-link" href="./quickstart.html">从导卡到第一条回复</a><a class="nav-link" href="./reader.html">角色库、会话与剧情分支</a><a class="nav-link" href="./appearance.html">阅读主题与排版</a></div><div class="nav-group"><div class="nav-group-title">模型与创作</div><a class="nav-link" href="./prompt-inspector.html">模型与请求预览</a><a class="nav-link" href="./card-compat.html">互动卡、脚本与变量</a><a class="nav-link" href="./extensions.html">扩展管理与插件工作台</a></div><div class="nav-group"><div class="nav-group-title">资料与设备</div><a class="nav-link active" href="./sync-server.html" aria-current="page">备份与多端同步</a><a class="nav-link" href="./architecture.html">本机资料与服务连接</a></div><div class="nav-group"><div class="nav-group-title">版本与更新</div><a class="nav-link" href="./channels.html">下载与更新</a><a class="nav-link" href="./changelog.html">版本更新日志</a></div></details>
     </aside>
 
     <main class="article">
       <div class="article-toolbar">
-        <span class="article-sec-pill">Agent 与架构</span>
+        <span class="article-sec-pill">资料与设备</span>
         <div class="md-actions">
-          <button type="button" id="copy-page-md" class="md-btn">📋 复制 Markdown</button>
-          <a class="md-btn" href="./raw/sync-server.md" target="_blank" rel="noopener">查看 .md 原文 ↗</a>
+          <button type="button" id="copy-page-md" class="md-btn">复制 Markdown</button>
+          <a class="md-btn" href="./raw/sync-server.md" target="_blank" rel="noopener">查看原文</a>
         </div>
       </div>
 
-      <h1 id="多端同步与自建-morisync-服务端">多端同步与自建 MoriSync 服务端</h1>
-<p>森屿酒馆提供 <strong>3 种纯本地优先、绝不强制云账号</strong> 的跨设备同步方式，所有方式均永久排除本机 API Key 与敏感配置（<code>settings.json</code>），你可以按自己的环境自由选择。</p>
-<h2 id="一、三种同步方式对比">一、三种同步方式对比<a class="heading-anchor" href="#一、三种同步方式对比" aria-label="链接到此节">#</a></h2>
-<div class="table-wrap" tabindex="0" role="region" aria-label="文档数据表格"><table><thead><tr><th>同步方式</th><th>是否需要服务器</th><th>加密与安全</th><th>适用场景</th></tr></thead><tbody><tr><td><strong>同 Wi-Fi 局域网直连</strong></td><td>不需要</td><td>配对码一次性校验，局域网点对点直传</td><td>电脑与手机在家中同一路由器下高速同步</td></tr><tr><td><strong>WebDAV 端到端加密</strong></td><td>复用坚果云 / Alist / NAS</td><td>客户端本地加密为 <code>MORIENC1</code> 密文后再上传</td><td>已有现成网盘或 NAS，希望随时公网漫游</td></tr><tr><td><strong>自建 MoriSync Server</strong></td><td>轻量 VPS / NAS / 树莓派</td><td>零知识 E2EE，服务端强制拒收明文</td><td>最快最省心，支持亲友邀请码与配额管控</td></tr></tbody></table></div>
-<blockquote><p><strong>双向增量合并 vs 单向镜像对齐</strong>：默认采用安全的「双向增量合并（只增不删）」；高级模式下可选择「单向镜像对齐（同步删减项）」，覆盖远端或本地前会自动落盘带时间戳的本地快照。</p></blockquote>
-<h2 id="二、morisync-的零知识安全承诺">二、MoriSync 的零知识安全承诺<a class="heading-anchor" href="#二、morisync-的零知识安全承诺" aria-label="链接到此节">#</a></h2>
-<ul><li><strong>纯密文存储</strong>：服务端强制校验 <code>MORIENC1</code> 端到端加密容器头，拒绝接收任何明文快照或明文图片；服务器管理员在数学上<strong>无法解密</strong>你的角色卡、聊天记录、世界书、记忆表格或图片。</li><li><strong>零个人隐私（Zero-PII）</strong>：账号仅需自定义用户名与本地派生主密码，<strong>不收集邮箱、手机号、QQ/微信号，也不在数据库记录用户 IP</strong>。</li><li><strong>无远程锁定</strong>：同步完全可选，即使服务器关机或配额用满，本地客户端依旧 100% 离线可用。</li></ul>
-<h2 id="三、1-分钟-docker-自建-morisync-server">三、1 分钟 Docker 自建 MoriSync Server<a class="heading-anchor" href="#三、1-分钟-docker-自建-morisync-server" aria-label="链接到此节">#</a></h2>
-<p>在仓库根目录进入 <code>sync-server</code> 目录直接启动：</p>
-<div class="code-wrap"><div class="code-bar"><span>bash</span><button type="button" class="copy-code">复制</button></div><pre><code>git clone https://github.com/hanliu660-gif/MoriTavern.git
-cd MoriTavern/sync-server
+      <h1 id="备份与多端同步">备份与多端同步</h1>
+<blockquote><p>此页按当前开发源码编写。旧版安装包可用的备份格式及恢复方式可能不同。迁移之前，先确认目标设备能读取手里的文件。</p></blockquote>
+<p>打开「设置 → 数据与记忆 → 数据与备份」。本机备份、同步、导入导出和存储管理在同一页的不同标签里。</p>
+<h2 id="保存一份可以找回的资料">保存一份可以找回的资料<a class="heading-anchor" href="#保存一份可以找回的资料" aria-label="链接到此节">#</a></h2>
+<div class="table-wrap" tabindex="0" role="region" aria-label="文档数据表格"><table><thead><tr><th>平台或位置</th><th>保存与恢复</th></tr></thead><tbody><tr><td>Linux 本机默认资料目录</td><td>可手动创建、自动保存和原位恢复。自动备份保留最近三份</td></tr><tr><td>Android 应用内资料库</td><td>手动保存到下载目录的 MoriTavern 文件夹。恢复时用系统选择器打开 <code>.mori</code> 文件，在应用内切换，保留原库副本</td></tr><tr><td>Windows 应用默认位置</td><td>可手动创建。恢复时创建新资料目录，重启校验通过后才切换。原目录保留</td></tr><tr><td>桌面端已通过应用选择的资料位置</td><td>手动备份包含当前主库、图片与导入档。恢复时需能核对位置记录，内容在新目录还原</td></tr><tr><td>其他外置或自定义位置</td><td>以「本机备份」显示的范围为准。如果图片或导入档不在范围内，请单独保存。无法确认的外部目录不能直接覆盖</td></tr></tbody></table></div>
+<ol><li>先给当前设备上的资料留一份独立副本。备份文件和口令分开保管，存储空间要足够同时保留原库、暂存和新库。当前 <code>.mori</code> 最多 512 MiB、5 万个文件。</li><li>在「本机备份」选择「从备份恢复」。请选择自己信任的文件。输入口令，先预览角色、会话、消息和文件数量，核对是原位切换还是新建目录。取消预览不会改变当前资料库。</li><li>确认后彻底退出并重新打开应用。新建目录方式会在本机位置记录旁创建 <code>MoriTavern-Restored-…</code> 文件夹。原位方式会在原库旁保留 <code>.mori-rollback-…</code> 副本。切换失败先检查磁盘空间和位置权限，保留原件及任何回退副本。</li><li>检查角色、头像、最近消息、图片、世界书和预设。卡片主动脚本需要重新授权。重新核对连接状态，必要时重新填写模型凭据。</li><li>整库备份不携带程序补丁、可执行插件和插件私有目录。请另存要带到新设备的 <code>.moriplugin</code> 文件并在扩展管理里安装。恢复至新资料目录后，原先安装的插件留在原库。</li></ol>
+<p>想单独导入酒馆 ZIP、角色卡或配置包，选「导入导出 → 导入导出中心」。JSON 配置包不能代替整库备份。</p>
+<h2 id="第一次在两台设备之间同步">第一次在两台设备之间同步<a class="heading-anchor" href="#第一次在两台设备之间同步" aria-label="链接到此节">#</a></h2>
+<p>先给两边分别留备份。进入「多端同步」，在「自定义同步内容与自动同步」核对范围，尤其是已有同名角色或不同剧情进度时。</p>
+<ol><li><strong>同一局域网</strong>。在其中一台设备打开同步主机。另一台填写主机显示的地址和一次性配对码。核对设备后再同步，用完可关闭主机。</li><li><strong>WebDAV</strong>。填写自己的服务地址和账号信息，保存并测试连接。需要上传前加密时，主动开启 WebDAV 端到端加密，两端使用相同口令。</li><li><strong>自建 MoriSync</strong>。在云同步区填写对应服务信息，完成账号配置后再执行同步。首次使用可先在两台设备上核对一段短会话。</li></ol>
+<p>普通同步先选双向增量合并。单向镜像会让目标端跟随来源端的删减，操作前请再次看清方向。结束后核对报告和两边最近的会话。需要自动同步时，再在同页开启自动增量同步。</p>
+<h2 id="已有自建服务器">已有自建服务器<a class="heading-anchor" href="#已有自建服务器" aria-label="链接到此节">#</a></h2>
+<p>仓库里的 <code>sync-server</code> 是可选组件。仅在自己管理的服务器上部署。使用仓库随附的 Compose 文件时，从项目根目录执行以下命令。</p>
+<div class="code-wrap"><div class="code-bar"><span>bash</span><button type="button" class="copy-code">复制</button></div><pre><code>cd sync-server
 docker compose up -d --build</code></pre></div>
-<p>配合 Nginx 挂载到 HTTPS 路径（例如 <code>https://your-domain.example/sync/</code>）：</p>
-<div class="code-wrap"><div class="code-bar"><span>nginx</span><button type="button" class="copy-code">复制</button></div><pre><code>location ^~ /sync/ {
-    proxy_pass http://127.0.0.1:8787/;
-    proxy_http_version 1.1;
-    proxy_set_header Host $host;
-    proxy_set_header X-Real-IP $remote_addr;
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    client_max_body_size 25M;
-}</code></pre></div>
-<h2 id="四、常用管理员命令（邀请码与防爆盘配额）">四、常用管理员命令（邀请码与防爆盘配额）<a class="heading-anchor" href="#四、常用管理员命令（邀请码与防爆盘配额）" aria-label="链接到此节">#</a></h2>
-<div class="code-wrap"><div class="code-bar"><span>bash</span><button type="button" class="copy-code">复制</button></div><pre><code># 生成邀请码（可自定义单账号配额、可用次数与备注）
-docker exec mori-sync mori-sync-server invite --quota 200M --uses 5 --note &quot;亲友码&quot;
-
-# 查看现有邀请码
-docker exec mori-sync mori-sync-server invites
-
-# 调整指定用户配额
-docker exec mori-sync mori-sync-server quota alice 500M
-
-# 查看各账号空间占用（仅见用户名与密文字节数，零明文）
-docker exec mori-sync mori-sync-server users</code></pre></div>
-<h2 id="五、2-分钟无痛换服务器搬家">五、2 分钟无痛换服务器搬家<a class="heading-anchor" href="#五、2-分钟无痛换服务器搬家" aria-label="链接到此节">#</a></h2>
-<p>所有服务端持久化数据完全自包含于单个目录 <code>/data/mori-sync/</code>（含 <code>sync.db</code>、<code>blobs/</code>、<code>jwt.secret</code>）：</p>
-<ol><li>在新服务器安装 Docker 并同步 <code>/data/mori-sync/</code>（例如 <code>rsync -avz /data/mori-sync/ new-server:/data/mori-sync/</code>）；</li><li>在新服务器执行 <code>docker compose up -d</code> 并配置好相同域名的 HTTPS 反代；</li><li>将域名 DNS A/AAAA 记录切到新服务器 IP——<strong>老客户端无需更新、无需重登、无需重传即可无缝续用</strong>。</li></ol>
+<p>查看账号用量可以执行 <code>docker exec mori-sync mori-sync-server users</code>。邀请码、配额和反向代理的配置请参阅同目录的 <code>README.md</code>。迁移服务器前备份持久化目录和服务配置，在新地址验证登录与一次同步，再决定何时停用旧服务。</p>
+<p>Android 沿用原目录与主动导入的区别见<a href="./quickstart.html">接续旧资料</a>。</p>
 
       <div class="doc-meta-bar">
-        <span>最后更新于 2026-12-08 · MIT 开源文档</span>
-        <a href="https://github.com/hanliu660-gif/MoriTavern/blob/main/docs-site/content/sync-server.md" target="_blank" rel="noopener">在 GitHub 上编辑此页 ↗</a>
+        <span>最后更新于 2027-01-01 · <a href="license.txt">许可与上游声明（MITNC-1.0）</a></span>
+        <a href="https://github.com/hanliu660-gif/MoriTavern/issues" target="_blank" rel="noopener">反馈文档问题</a>
       </div>
-      <nav class="pager" aria-label="文档翻页"><a class="pager-card" href="./agent-workspace.html"><small>← 上一篇</small><strong>任务模式与 Agent 工作台</strong></a><a class="pager-card next" href="./architecture.html"><small>下一篇 →</small><strong>系统架构与安全模型</strong></a></nav>
+      <nav class="pager" aria-label="文档翻页"><a class="pager-card" href="./extensions.html"><small>上一篇</small><strong>扩展管理与插件工作台</strong></a><a class="pager-card next" href="./architecture.html"><small>下一篇</small><strong>本机资料与服务连接</strong></a></nav>
     </main>
 
     <aside class="toc" aria-label="本页目录">
       <div class="toc-title">本页目录</div>
-      <a class="toc-link lvl-2" href="#一、三种同步方式对比" data-toc-target="一、三种同步方式对比">一、三种同步方式对比</a><a class="toc-link lvl-2" href="#二、morisync-的零知识安全承诺" data-toc-target="二、morisync-的零知识安全承诺">二、MoriSync 的零知识安全承诺</a><a class="toc-link lvl-2" href="#三、1-分钟-docker-自建-morisync-server" data-toc-target="三、1-分钟-docker-自建-morisync-server">三、1 分钟 Docker 自建 MoriSync Server</a><a class="toc-link lvl-2" href="#四、常用管理员命令（邀请码与防爆盘配额）" data-toc-target="四、常用管理员命令（邀请码与防爆盘配额）">四、常用管理员命令（邀请码与防爆盘配额）</a><a class="toc-link lvl-2" href="#五、2-分钟无痛换服务器搬家" data-toc-target="五、2-分钟无痛换服务器搬家">五、2 分钟无痛换服务器搬家</a>
+      <a class="toc-link lvl-2" href="#保存一份可以找回的资料" data-toc-target="保存一份可以找回的资料">保存一份可以找回的资料</a><a class="toc-link lvl-2" href="#第一次在两台设备之间同步" data-toc-target="第一次在两台设备之间同步">第一次在两台设备之间同步</a><a class="toc-link lvl-2" href="#已有自建服务器" data-toc-target="已有自建服务器">已有自建服务器</a>
     </aside>
   </div>
 
-  <script type="text/plain" id="raw-md"># 多端同步与自建 MoriSync 服务端
+  <footer class="site-footer"><div><a href="../index.html" class="site-brand"><svg viewBox="0 0 44 44" width="39" height="39" fill="none" aria-hidden="true">
+  <path d="M22 4C12 13 8 19 5 27l13-3L22 4Zm2 5-2 15 13 4L24 9Z" fill="currentColor"/>
+  <path d="M3 31c14-9 24 7 38-2C32 46 16 28 3 35zM32 2l1.4 4.6L38 8l-4.6 1.4L32 14l-1.4-4.6L26 8l4.6-1.4L32 2Z" fill="var(--gilt)"/>
+</svg><span>森屿酒馆</span></a>
+    <nav aria-label="页脚"><a href="../docs/quickstart.html">快速开始</a><a href="../platforms.html">所有平台</a><a href="https://github.com/hanliu660-gif/MoriTavern/issues">问题反馈</a><a href="../docs/license.txt">许可协议</a></nav>
+    <p>© 千飞夏 · MoriTavern 基于 <a href="https://github.com/Sata1949/kedai">Kedai</a> 开发，森屿原创部分采用 MITNC-1.0 许可。</p>
+  </div></footer>
+  <script type="text/plain" id="raw-md"># 备份与多端同步
 
-森屿酒馆提供 **3 种纯本地优先、绝不强制云账号** 的跨设备同步方式，所有方式均永久排除本机 API Key 与敏感配置（`settings.json`），你可以按自己的环境自由选择。
+> 此页按当前开发源码编写。旧版安装包可用的备份格式及恢复方式可能不同。迁移之前，先确认目标设备能读取手里的文件。
 
-## 一、三种同步方式对比
+打开「设置 → 数据与记忆 → 数据与备份」。本机备份、同步、导入导出和存储管理在同一页的不同标签里。
 
-| 同步方式 | 是否需要服务器 | 加密与安全 | 适用场景 |
-| --- | --- | --- | --- |
-| **同 Wi-Fi 局域网直连** | 不需要 | 配对码一次性校验，局域网点对点直传 | 电脑与手机在家中同一路由器下高速同步 |
-| **WebDAV 端到端加密** | 复用坚果云 / Alist / NAS | 客户端本地加密为 `MORIENC1` 密文后再上传 | 已有现成网盘或 NAS，希望随时公网漫游 |
-| **自建 MoriSync Server** | 轻量 VPS / NAS / 树莓派 | 零知识 E2EE，服务端强制拒收明文 | 最快最省心，支持亲友邀请码与配额管控 |
+## 保存一份可以找回的资料
 
-> **双向增量合并 vs 单向镜像对齐**：默认采用安全的「双向增量合并（只增不删）」；高级模式下可选择「单向镜像对齐（同步删减项）」，覆盖远端或本地前会自动落盘带时间戳的本地快照。
+| 平台或位置 | 保存与恢复 |
+| --- | --- |
+| Linux 本机默认资料目录 | 可手动创建、自动保存和原位恢复。自动备份保留最近三份 |
+| Android 应用内资料库 | 手动保存到下载目录的 MoriTavern 文件夹。恢复时用系统选择器打开 `.mori` 文件，在应用内切换，保留原库副本 |
+| Windows 应用默认位置 | 可手动创建。恢复时创建新资料目录，重启校验通过后才切换。原目录保留 |
+| 桌面端已通过应用选择的资料位置 | 手动备份包含当前主库、图片与导入档。恢复时需能核对位置记录，内容在新目录还原 |
+| 其他外置或自定义位置 | 以「本机备份」显示的范围为准。如果图片或导入档不在范围内，请单独保存。无法确认的外部目录不能直接覆盖 |
 
-## 二、MoriSync 的零知识安全承诺
+1. 先给当前设备上的资料留一份独立副本。备份文件和口令分开保管，存储空间要足够同时保留原库、暂存和新库。当前 `.mori` 最多 512 MiB、5 万个文件。
+2. 在「本机备份」选择「从备份恢复」。请选择自己信任的文件。输入口令，先预览角色、会话、消息和文件数量，核对是原位切换还是新建目录。取消预览不会改变当前资料库。
+3. 确认后彻底退出并重新打开应用。新建目录方式会在本机位置记录旁创建 `MoriTavern-Restored-…` 文件夹。原位方式会在原库旁保留 `.mori-rollback-…` 副本。切换失败先检查磁盘空间和位置权限，保留原件及任何回退副本。
+4. 检查角色、头像、最近消息、图片、世界书和预设。卡片主动脚本需要重新授权。重新核对连接状态，必要时重新填写模型凭据。
+5. 整库备份不携带程序补丁、可执行插件和插件私有目录。请另存要带到新设备的 `.moriplugin` 文件并在扩展管理里安装。恢复至新资料目录后，原先安装的插件留在原库。
 
-- **纯密文存储**：服务端强制校验 `MORIENC1` 端到端加密容器头，拒绝接收任何明文快照或明文图片；服务器管理员在数学上**无法解密**你的角色卡、聊天记录、世界书、记忆表格或图片。
-- **零个人隐私（Zero-PII）**：账号仅需自定义用户名与本地派生主密码，**不收集邮箱、手机号、QQ/微信号，也不在数据库记录用户 IP**。
-- **无远程锁定**：同步完全可选，即使服务器关机或配额用满，本地客户端依旧 100% 离线可用。
+想单独导入酒馆 ZIP、角色卡或配置包，选「导入导出 → 导入导出中心」。JSON 配置包不能代替整库备份。
 
-## 三、1 分钟 Docker 自建 MoriSync Server
+## 第一次在两台设备之间同步
 
-在仓库根目录进入 `sync-server` 目录直接启动：
+先给两边分别留备份。进入「多端同步」，在「自定义同步内容与自动同步」核对范围，尤其是已有同名角色或不同剧情进度时。
+
+1. **同一局域网**。在其中一台设备打开同步主机。另一台填写主机显示的地址和一次性配对码。核对设备后再同步，用完可关闭主机。
+2. **WebDAV**。填写自己的服务地址和账号信息，保存并测试连接。需要上传前加密时，主动开启 WebDAV 端到端加密，两端使用相同口令。
+3. **自建 MoriSync**。在云同步区填写对应服务信息，完成账号配置后再执行同步。首次使用可先在两台设备上核对一段短会话。
+
+普通同步先选双向增量合并。单向镜像会让目标端跟随来源端的删减，操作前请再次看清方向。结束后核对报告和两边最近的会话。需要自动同步时，再在同页开启自动增量同步。
+
+## 已有自建服务器
+
+仓库里的 `sync-server` 是可选组件。仅在自己管理的服务器上部署。使用仓库随附的 Compose 文件时，从项目根目录执行以下命令。
 
 ```bash
-git clone https://github.com/hanliu660-gif/MoriTavern.git
-cd MoriTavern/sync-server
+cd sync-server
 docker compose up -d --build
 ```
 
-配合 Nginx 挂载到 HTTPS 路径（例如 `https://your-domain.example/sync/`）：
+查看账号用量可以执行 `docker exec mori-sync mori-sync-server users`。邀请码、配额和反向代理的配置请参阅同目录的 `README.md`。迁移服务器前备份持久化目录和服务配置，在新地址验证登录与一次同步，再决定何时停用旧服务。
 
-```nginx
-location ^~ /sync/ {
-    proxy_pass http://127.0.0.1:8787/;
-    proxy_http_version 1.1;
-    proxy_set_header Host $host;
-    proxy_set_header X-Real-IP $remote_addr;
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    client_max_body_size 25M;
-}
-```
-
-## 四、常用管理员命令（邀请码与防爆盘配额）
-
-```bash
-# 生成邀请码（可自定义单账号配额、可用次数与备注）
-docker exec mori-sync mori-sync-server invite --quota 200M --uses 5 --note "亲友码"
-
-# 查看现有邀请码
-docker exec mori-sync mori-sync-server invites
-
-# 调整指定用户配额
-docker exec mori-sync mori-sync-server quota alice 500M
-
-# 查看各账号空间占用（仅见用户名与密文字节数，零明文）
-docker exec mori-sync mori-sync-server users
-```
-
-## 五、2 分钟无痛换服务器搬家
-
-所有服务端持久化数据完全自包含于单个目录 `/data/mori-sync/`（含 `sync.db`、`blobs/`、`jwt.secret`）：
-
-1. 在新服务器安装 Docker 并同步 `/data/mori-sync/`（例如 `rsync -avz /data/mori-sync/ new-server:/data/mori-sync/`）；
-2. 在新服务器执行 `docker compose up -d` 并配置好相同域名的 HTTPS 反代；
-3. 将域名 DNS A/AAAA 记录切到新服务器 IP——**老客户端无需更新、无需重登、无需重传即可无缝续用**。
+Android 沿用原目录与主动导入的区别见[接续旧资料](./quickstart.md)。
 </script>
   <script src="../assets/site-pages.js"></script>
   <script src="../assets/site-shell.js"></script>

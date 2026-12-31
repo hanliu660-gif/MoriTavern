@@ -17,7 +17,9 @@ async fn data_location_status_reports_explicit_data_dir() {
     assert_eq!(body["pending"], json!(false), "显式 DATA_DIR 不弹窗");
     assert!(body["data_dir"].as_str().is_some_and(|v| !v.is_empty()));
     assert!(body["images_dir"].as_str().is_some());
-    assert!(body["task_records_dir"].as_str().is_some());
+    for retired in ["task_records_dir", "needs_permission", "suggested_root"] {
+        assert!(body.get(retired).is_none());
+    }
     assert!(body["imports_dir"].as_str().is_some());
     assert!(body["drives"].is_array());
 }

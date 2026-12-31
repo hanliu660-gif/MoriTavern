@@ -1,44 +1,35 @@
 <script setup lang="ts">
-// 右侧 Agent 面板(合并壳:状态总览 + 时间线推理链 + 工具调用卡片(浅色主题)
-//   + 「调用情况」tab——原独立 CallTracePanel 面板收编为内部 tab 内容组件,两模式共用)
-// 角色扮演模式 = 聊天 Agent 推理链/工具调用;任务模式 = 当前任务的计划步骤/子任务执行
-// 生成中(或任务执行中)自动展开,用户可手动收起/展开
-import { computed, onMounted, ref, watch } from 'vue';
+// 右侧 诊断面板(合并壳:状态总览 + 时间线推理链 + 工具调用卡片(浅色主题)
+//   + 「调用情况」tab——原独立 CallTracePanel 面板收编为内部 tab 内容组件,酒馆会话共用)
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useAppStore } from '../store';
 import { storeToRefs } from 'pinia';
 import {
-  getCuStatus,
   listUndoSnapshots,
   resolveToolAuthorization,
   restoreUndoSnapshot,
-  resumeComputerUse,
-  stopComputerUse,
 } from '../api';
 import { ApiError } from '../api/client';
-import type { TaskSubtaskStatus } from '../api';
-import { taskStatusClass, taskStatusLabel } from '../taskStatus';
 import CallTracePanel from './CallTracePanel.vue';
 import ToolIoPane from './ToolIoPane.vue';
-import { useSlidingIndicator } from '../composables/useSlidingIndicator';
+import { readerPage } from './reader/readerTool';
+const Events = readerPage(() => import('./DevToolsModal.vue'), 'sv-btn ghost');
+const Macros = readerPage(() => import('./MacrosModal.vue'), 'sv-btn ghost');
 
 const store = useAppStore();
-const { agent, generating, agentPanelOpen, callTraceOpen, currentSessionId, agentMode, lastUsage, appMode, currentTask, undoEnabled } = storeToRefs(store);
+const { agent, generating, agentPanelOpen, callTraceOpen, currentSessionId, agentMode, lastUsage, undoEnabled } = storeToRefs(store);
 
-/**
- * 内部分区 tab(面板合并):agent = Agent 状态(本组件原内容) / trace = 调用情况(CallTracePanel)。
- * tab 记忆复用既有 uiPrefs.callTraceOpen(localStorage 键 kedai.call-trace-open.v1 不变,
- * 旧用户「调用情况面板开着」的偏好升级后落在「调用情况」tab,语义连续);
- * 切 tab 即写回该键,下次打开面板落在同 tab。
- */
-const activeTab = computed<'agent' | 'trace'>({
-  get: () => (callTraceOpen.value ? 'trace' : 'agent'),
-  set: (v) => { store.callTraceOpen = v === 'trace'; },
-});
-const agentTabsRef = ref<HTMLElement | null>(null);
-const { hasThumb: agentTabsHasThumb, thumbStyle: agentTabsThumbStyle } = useSlidingIndicator(
-  agentTabsRef,
-  () => `${activeTab.value}:${agentPanelOpen.value ? 1 : 0}`,
-);
+// 只沿用生成状态与调用记录的偏好。每次重新打开时收起可能含正文的调试页。
+const tabs = { agent: '生成状态', trace: '调用记录', events: '事件日志', macros: '宏预览' } as const;
+const extra = ref<'events' | 'macros'>();
+const activeTab = computed<keyof typeof tabs>(() => extra.value ?? (callTraceOpen.value ? 'trace' : 'agent'));
+const body = ref<HTMLElement>();
+function choose(tab: keyof typeof tabs) {
+  extra.value = tab === 'events' || tab === 'macros' ? tab : undefined;
+  if (!extra.value) store.callTraceOpen = tab === 'trace';
+  if (body.value) body.value.scrollTop = 0;
+}
+watch(agentPanelOpen, open => { if (!open) extra.value = undefined; });
 const authorizing = ref<string | null>(null);
 /** 隐藏草稿折叠区展开态(RPFLOW):默认收起,点击标题才展示草稿正文 */
 const draftOpen = ref(false);
@@ -57,8 +48,9 @@ const retryTarget = computed<number | null>(() => {
   return null;
 });/** 授权操作错误/成功反馈(就近显示在授权卡片下方) */
 const authMsg = ref<string>('');
-/** 已授权的工具调用(callId ?? name):授权成功后卡片转「已授权」态,不再重复请求 */
-const grantedCalls = ref<Set<string>>(new Set());
+type ToolCall = (typeof agent.value.toolCalls)[number];
+const decisions = ref(new Map<string, 'once' | 'deny'>());
+const panel = ref<HTMLElement | null>(null);
 /** 工具入参/出参折叠卡展开态(记录 key → 是否展开) */
 const openIos = ref<Set<string>>(new Set());
 function isIoOpen(key: string): boolean {
@@ -115,18 +107,15 @@ async function copyIo(key: string, text: string): Promise<void> {
   copiedTimer = setTimeout(() => { copiedKey.value = null; }, 1200);
 }
 
-/** 工具调用唯一键:优先 callId,退化用 name+id 组合避免同名并发调用混淆 */
-function callKey(t: { callId?: string; name: string; id?: number }): string {
-  return t.callId ?? `${t.name}#${t.id ?? 0}`;
+function callKey(t: { callId?: string; runId?: string; name: string; id?: number }): string {
+  return JSON.stringify([t.runId ?? null, t.callId ?? null, t.name, t.id ?? 0]);
 }
 
 // ===== 回退快照(undo,批次 6.1b;批 D-1 起按调用身份精确绑定)=====
 /** 会产生回退快照的写工具(与后端快照生成口径一致) */
 const UNDO_WRITE_TOOLS = new Set([
-  'write',
-  'replace',
-  'create',
   'update_variables',
+  'apply_patch',
   'memory_write',
   'worldbook_update',
 ]);
@@ -159,7 +148,7 @@ function undoDisabledReason(t: { snapshotId?: string }): string {
 }
 
 function undoButtonDisabled(t: { snapshotId?: string }): boolean {
-  if (generating.value || !t.snapshotId || undoBusy.value) return true;
+  if (generating.value || store.chatUnavailable || !t.snapshotId || undoBusy.value) return true;
   return undoneSnapshots.value.has(t.snapshotId) || invalidSnapshots.value.has(t.snapshotId);
 }
 
@@ -188,7 +177,7 @@ function undoButtonTitle(t: { snapshotId?: string; name: string }): string {
  */
 async function undoToHere(t: { snapshotId?: string; name: string }): Promise<void> {
   const sid = currentSessionId.value;
-  if (!sid || generating.value) return;
+  if (!sid || generating.value || store.chatUnavailable) return;
   const snapId = t.snapshotId;
   if (!snapId) {
     undoMsgKind.value = 'info';
@@ -204,7 +193,8 @@ async function undoToHere(t: { snapshotId?: string; name: string }): Promise<voi
   try {
     // 点击时才拉快照列表(不做渲染期预拉/面板级缓存):避免每次渲染打 API,也避免缓存陈旧误导
     const snapshots = await listUndoSnapshots(sid);
-    if (currentSessionId.value !== sid) return;
+    if (seq !== undoSeq || currentSessionId.value !== sid) return;
+    if (generating.value || store.chatUnavailable) return;
     const targetIndex = snapshots.findIndex((s) => s.id === snapId);
     if (targetIndex < 0) {
       // 快照已被更早的回退一并清理/已失效:禁用该按钮并解释,不选替代目标
@@ -217,20 +207,20 @@ async function undoToHere(t: { snapshotId?: string; name: string }): Promise<voi
     // 列表新→旧:后端 restore 会把目标及其后的快照整批撤销,前端按同一前缀标记
     const affectedIds = snapshots.slice(0, targetIndex + 1).map((s) => s.id);
     const result = await restoreUndoSnapshot(target.id);
-    if (currentSessionId.value !== sid) return;
+    if (seq !== undoSeq || currentSessionId.value !== sid) return;
     // 回退可能已应用部分逆操作(失败时尤其如此):无论成败都刷新历史对齐展示
     await store.loadHistory(sid);
-    if (currentSessionId.value !== sid) return;
+    if (seq !== undoSeq || currentSessionId.value !== sid) return;
     undoneSnapshots.value = new Set([...undoneSnapshots.value, ...affectedIds]);
     undoMsgKind.value = 'ok';
     undoMsg.value = result.restored_count > 1
       ? `已回退 ${result.restored_count} 条快照(回到「${target.label}」执行前)`
       : `已回退:${target.label}`;
   } catch (err) {
-    if (currentSessionId.value !== sid) return;
+    if (seq !== undoSeq || currentSessionId.value !== sid) return;
     // 后端按「已恢复 X/Y」应用了前若干条;失败态也必须拉一次历史，避免界面停在半恢复前
     await store.loadHistory(sid);
-    if (currentSessionId.value !== sid) return;
+    if (seq !== undoSeq || currentSessionId.value !== sid) return;
     if (err instanceof ApiError && err.status === 404) {
       // 并发回退已把该快照清理:这是可解释的失效，不是本次操作失败
       invalidSnapshots.value = new Set(invalidSnapshots.value).add(snapId);
@@ -245,24 +235,32 @@ async function undoToHere(t: { snapshotId?: string; name: string }): Promise<voi
   }
 }
 
-async function grant(tool: string, t: { callId?: string; runId?: string; name: string; id?: number }, scope: 'once' | 'session' | 'role' | 'deny') {
-  if (!currentSessionId.value || !t.runId || !t.callId) return;
+function mayAnswer(t: ToolCall) {
+  return !!(currentSessionId.value && t.runId && t.callId
+    && (!t.sessionId || t.sessionId === currentSessionId.value)
+    && t.status === 'authorization_required' && !t.answered && !decisions.value.has(callKey(t)));
+}
+async function grant(t: ToolCall, scope: 'once' | 'deny') {
+  const sid = currentSessionId.value;
+  if (!sid || !t.runId || !t.callId || authorizing.value || !mayAnswer(t) || !agent.value.toolCalls.includes(t)) return;
+  const seq = undoSeq;
   const key = callKey(t);
-  authorizing.value = `${key}:${scope}`;
+  const action = key + ':' + scope;
+  const owned = () => seq === undoSeq && sid === currentSessionId.value && authorizing.value === action;
+  authorizing.value = action;
   authMsg.value = '';
   try {
-    await resolveToolAuthorization(tool, scope, currentSessionId.value, t.runId, t.callId);
-    grantedCalls.value.add(key);
-    const item = [...agent.value.toolCalls].reverse().find((call) =>
-      (t.callId ? call.callId === t.callId : call.name === tool)
-      && call.status === 'authorization_required');
-    const label = scope === 'once' ? '仅本次允许' : scope === 'session' ? '当前会话已允许' : scope === 'role' ? '当前角色已允许' : '已拒绝';
-    if (item) item.reason = `${label},正在恢复当前调用`;
-    authMsg.value = `「${tool}」${label}`;
+    await resolveToolAuthorization(t.name, scope, sid, t.runId, t.callId);
+    if (!owned() || !agent.value.toolCalls.includes(t)) return;
+    decisions.value.set(key, scope);
+    t.answered = true;
+    const label = scope === 'once' ? '仅本次允许' : '已拒绝';
+    if (t.status === 'authorization_required') t.reason = label + '，等待结果';
+    authMsg.value = '「' + t.name + '」' + label;
   } catch (err) {
-    authMsg.value = `授权失败:${(err as Error).message}`;
+    if (owned()) authMsg.value = '确认未成功，' + (err as Error).message;
   } finally {
-    authorizing.value = null;
+    if (owned()) authorizing.value = null;
   }
 }
 
@@ -278,99 +276,34 @@ const phaseText = computed(() => {
   return t || '就绪';
 });
 
-/**
- * 是否展示面板:完全由用户可控的 agentPanelOpen 决定。
- *
- * 历史行为是 `generating || agentPanelOpen`(任务模式 `taskActive || agentPanelOpen`),
- * 生成期间恒真、关闭按钮写了 false 也不生效 → 面板被锁死展开。现在自动展开只在
- * 生成/任务开始时触发一次(chat.startStream / task)、由 autoOpenAgentPanel 写入,
- * 用户随时可收起且收起后不会再被自动撑开。
- */
 const showPanel = computed(() => agentPanelOpen.value);
-
-/** 任务模式:计划步骤已完成数 */
-const planDoneCount = computed(
-  () => currentTask.value?.task.plan.filter((s) => s.status === 'done').length ?? 0,
-);
-
-/** 任务模式:计划步骤出错数(>0 时进度行追加「N 步出错」) */
-const planErrorCount = computed(
-  () => currentTask.value?.task.plan.filter((s) => s.status === 'error').length ?? 0,
-);
 
 /** 工具调用按状态分组 */
 const groupedTools = computed(() => {
   const calls = agent.value.toolCalls;
   return {
     running: calls.filter((c) => c.status === 'running'),
-    auth: calls.filter((c) => c.status === 'authorization_required'),
+    auth: calls.filter((c) => c.status === 'authorization_required' && (!c.sessionId || c.sessionId === currentSessionId.value)),
     done: calls.filter((c) => c.status === 'done'),
     error: calls.filter((c) => c.status === 'error'),
   };
 });
 
-/** 该工具调用是否已授权(本地记录,授权成功后卡片转「已授权」态) */
-function isGranted(t: { callId?: string; name: string; id?: number }): boolean {
-  return grantedCalls.value.has(callKey(t));
+function decision(t: ToolCall) {
+  return decisions.value.get(callKey(t));
 }
 
-/** 任务模式:子任务状态 → 卡片修饰 class(running=黄左线,failed=红左线) */
-function subtaskCardClass(status: TaskSubtaskStatus): string {
-  const c = taskStatusClass(status);
-  if (c === 'active') return 'running';
-  if (c === 'error') return 'failed';
-  return '';
-}
+// 新的待确认请求只提醒一次，后续文本和状态更新不会抢回焦点。
+watch(() => groupedTools.value.auth.filter(mayAnswer).map(callKey).join('|'), async (keys, previous) => {
+  if (!keys || keys === previous) return;
+  extra.value = undefined;
+  store.openToolAuthorization();
+  await nextTick();
+  const card = panel.value?.querySelector<HTMLElement>('.tool-auth-btns button:not(:disabled)');
+  if (store.agentPanelOpen && !store.callTraceOpen) card?.scrollIntoView?.({ block: 'nearest' });
+}, { immediate: true });
 
-/** 任务模式:子任务状态 → 状态点 class + 图标(复用工具调用状态点样式) */
-function subtaskDot(status: TaskSubtaskStatus): { cls: string; icon: string } {
-  const c = taskStatusClass(status);
-  if (c === 'active') return { cls: 'running', icon: '...' };
-  if (c === 'done') return { cls: 'done', icon: '✓' };
-  if (c === 'error') return { cls: 'error', icon: '✗' };
-  return { cls: '', icon: '·' };
-}
-
-// ===== CU-1:电脑操作急停(读屏/截图类工具的全局面板按钮) =====
-// 与后端 services::computer_use::ComputerUseControl 同源(Agent 的 stop_computer_control
-// 工具写同一状态);本按钮是**用户侧**入口,置位后截图类工具一律拒绝执行,直到点「恢复」。
-const cuStopped = ref(false);
-const cuBusy = ref(false);
-const cuMsg = ref('');
-
-/** 拉取急停状态(失败静默:面板按钮是辅助入口,不应因状态查询干扰主流程) */
-async function refreshCuStatus(): Promise<void> {
-  try {
-    cuStopped.value = (await getCuStatus()).stopped;
-  } catch {
-    /* 保持上次已知状态 */
-  }
-}
-
-/** 置位/解除急停(按钮点击);成功后即时切换标签,失败就近提示 */
-async function toggleCuStop(): Promise<void> {
-  if (cuBusy.value) return;
-  cuBusy.value = true;
-  cuMsg.value = '';
-  try {
-    const r = cuStopped.value ? await resumeComputerUse() : await stopComputerUse();
-    cuStopped.value = r.stopped;
-    cuMsg.value = r.stopped ? '已停止电脑操作(截图/读屏):点「恢复」前不会执行' : '已恢复电脑操作';
-  } catch (e) {
-    cuMsg.value = `操作失败:${e instanceof Error ? e.message : String(e)}`;
-  } finally {
-    cuBusy.value = false;
-  }
-}
-
-onMounted(() => void refreshCuStatus());
-// 面板展开时对齐一次服务端状态(急停也可能由 Agent 的 stop 工具置位)
-watch(showPanel, (open) => {
-  if (open) void refreshCuStatus();
-});
-// 切换会话/角色:回退反馈与完成/失效标记只属于原会话,必须清空;
-// 同时作废旧请求的 busy 收尾(undoSeq),避免旧 restore 的 finally 清掉新会话的 busy。
-watch(currentSessionId, () => {
+function resetPending() {
   undoSeq += 1;
   undoBusy.value = false;
   undoneSnapshots.value = new Set();
@@ -379,133 +312,29 @@ watch(currentSessionId, () => {
   undoMsgKind.value = 'ok';
   authMsg.value = '';
   authorizing.value = null;
-  grantedCalls.value = new Set();
+  decisions.value.clear();
   openIos.value = new Set();
   draftOpen.value = false;
   copiedKey.value = null;
-});
+}
+watch([() => store.chatRevision, currentSessionId], resetPending, { flush: 'sync' });
+onBeforeUnmount(() => { resetPending(); if (copiedTimer) clearTimeout(copiedTimer); });
 
 </script>
 
 <template>
-  <aside class="sv-agent-panel" :class="{ open: showPanel }">
-    <div class="sv-agent-panel-head">
-      <h2>
-        <span class="sv-supreme pink xs" />
-        AGENT
-      </h2>
-      <!-- CU-1 急停:置位后截图/读屏类工具一律拒绝执行(与 Agent 的 stop_computer_control 同一状态) -->
+  <aside ref="panel" class="sv-agent-panel" :class="{ open: showPanel }">
+    <div class="diagnostic-tabs" role="group" aria-label="排查工具">
       <button
-        class="sv-cu-stop"
-        :class="{ stopping: cuStopped }"
-        :disabled="cuBusy"
-        :title="
-          cuStopped
-            ? '恢复电脑操作:截图/读屏类工具重新可用'
-            : '立即停止电脑操作:截图/读屏类工具在恢复前一律拒绝执行'
-        "
-        @click="toggleCuStop"
-      >
-        {{ cuStopped ? '恢复操作电脑' : '停止操作电脑' }}
-      </button>
-      <button class="sv-agent-panel-close" title="收起" @click="store.collapseAgentPanel()">
-        ✕
-      </button>
+v-for="(name,tab) in tabs" :key="tab" type="button" :data-check="tab"
+        :aria-pressed="activeTab === tab" @click="choose(tab)">{{ name }}</button>
     </div>
-    <p v-if="cuMsg" class="sv-cu-msg sv-note-mini" :class="{ err: cuMsg.startsWith('操作失败') }">
-      {{ cuMsg }}
-    </p>
-
-    <!-- 分区标签页(面板合并:Agent 状态 / 调用情况;带滑块指示器) -->
-    <div ref="agentTabsRef" class="sv-agent-tabs" :class="{ 'has-thumb': agentTabsHasThumb }" role="tablist">
-      <span class="sv-seg-thumb sv-agent-tab-thumb" :style="agentTabsThumbStyle" aria-hidden="true" />
-      <button
-        type="button"
-        role="tab"
-        class="sv-agent-tab-btn"
-        :class="{ active: activeTab === 'agent' }"
-        :aria-selected="activeTab === 'agent'"
-        @click="activeTab = 'agent'"
-      >Agent 状态</button>
-      <button
-        type="button"
-        role="tab"
-        class="sv-agent-tab-btn"
-        :class="{ active: activeTab === 'trace' }"
-        :aria-selected="activeTab === 'trace'"
-        @click="activeTab = 'trace'"
-      >调用情况</button>
-    </div>
-
-    <!-- 面板体:v-show 常驻双 tab(各自本地展开态/授权态不随切 tab 丢失) -->
-    <div class="sv-agent-panel-body">
+    <div ref="body" class="sv-agent-panel-body sectionBody">
+      <Events v-if="showPanel && activeTab === 'events'" embedded />
+      <Macros v-if="showPanel && activeTab === 'macros'" embedded />
       <div v-show="activeTab === 'agent'" class="sv-agent-tab">
-      <!-- 任务模式:当前任务执行状态(阶段/流程进度/计划步骤/子任务) -->
-      <template v-if="appMode === 'task'">
-        <div class="sv-agent-summary">
-          <div class="sv-agent-summary-row">
-            <span class="label">阶段</span>
-            <span class="value phase">{{ currentTask ? taskStatusLabel(currentTask.task.status) : '空闲' }}</span>
-          </div>
-          <div class="sv-agent-summary-row">
-            <span class="label">模式</span>
-            <span class="value">TASK</span>
-          </div>
-          <div v-if="currentTask && currentTask.task.plan.length" class="sv-agent-summary-row">
-            <span class="label">流程进度</span>
-            <span class="value sv-tnum">
-              完成 {{ planDoneCount }}/{{ currentTask.task.plan.length }}<template v-if="planErrorCount > 0"> · {{ planErrorCount }} 步出错</template>
-            </span>
-          </div>
-          <div v-if="currentTask?.task.error" class="sv-agent-summary-row">
-            <span class="label">详情</span>
-            <span class="value detail">{{ currentTask.task.error }}</span>
-          </div>
-        </div>
-
-        <!-- 计划步骤(时间线) -->
-        <div>
-          <div class="sv-agent-section-label">计划步骤({{ currentTask?.task.plan.length ?? 0 }})</div>
-          <ol v-if="currentTask?.task.plan.length" class="sv-timeline">
-            <li v-for="(s, i) in currentTask.task.plan" :key="i" class="sv-timeline-item" :class="{ running: taskStatusClass(s.status) === 'active' }">
-              {{ s.name }}
-              <span class="step-detail">{{ taskStatusLabel(s.status) }}</span>
-            </li>
-          </ol>
-          <div v-else class="sv-empty panel">
-            <p class="sv-note-mini">创建并执行任务后，计划步骤将在此展示</p>
-          </div>
-        </div>
-
-        <!-- 子任务执行 -->
-        <div>
-          <div class="sv-agent-section-label">子任务执行({{ currentTask?.subtasks.length ?? 0 }})</div>
-          <template v-if="currentTask?.subtasks.length">
-            <div
-              v-for="st in currentTask.subtasks"
-              :key="st.id"
-              class="sv-tool-panel-card"
-              :class="subtaskCardClass(st.status)"
-            >
-              <div class="tool-name">
-                <span class="tool-status" :class="subtaskDot(st.status).cls">{{ subtaskDot(st.status).icon }}</span>
-                {{ st.name }}
-                <span class="sv-subtask-status" :class="taskStatusClass(st.status)">
-                  {{ taskStatusLabel(st.status) }}
-                </span>
-              </div>
-              <p v-if="st.error" class="sv-note-mini err sv-mt6">{{ st.error }}</p>
-            </div>
-          </template>
-          <div v-else class="sv-empty panel">
-            <p class="sv-note-mini">暂无子任务</p>
-          </div>
-        </div>
-      </template>
-
-      <!-- 角色扮演模式:状态总览 + 推理链 + 工具调用 -->
-      <template v-else>
-      <!-- 状态总览 -->
+      <template v-if="showPanel">
+      <p class="guide">回复卡住或出错时，查看生成停在哪一步。工具需要确认时，也会在这里提示。</p>
       <div class="sv-agent-summary">
         <div class="sv-agent-summary-row">
           <span class="label">阶段</span>
@@ -513,10 +342,10 @@ watch(currentSessionId, () => {
         </div>
         <div class="sv-agent-summary-row">
           <span class="label">模式</span>
-          <span class="value">{{ agentMode.toUpperCase() }}</span>
+          <span class="value">{{ ({fast: '直接回复', deep: '润色回复', agent: '酒馆工具'})[agentMode] }}</span>
         </div>
         <div v-if="agent.flowProgress" class="sv-agent-summary-row">
-          <span class="label">流程进度</span>
+          <span class="label">生成进度</span>
             <span class="value sv-tnum">{{ agent.flowProgress.index }}/{{ agent.flowProgress.total }}</span>
         </div>
         <div v-if="lastUsage" class="sv-agent-summary-row">
@@ -558,7 +387,7 @@ watch(currentSessionId, () => {
 
       <!-- 推理链(时间线) -->
       <div>
-        <div class="sv-agent-section-label">推理链({{ agent.chain.length }})</div>
+        <div class="sv-agent-section-label">生成步骤（{{ agent.chain.length }}）</div>
         <ol v-if="agent.chain.length" class="sv-timeline">
           <li v-for="(c, i) in agent.chain" :key="i" class="sv-timeline-item">
             {{ c.text }}
@@ -566,20 +395,19 @@ watch(currentSessionId, () => {
           </li>
         </ol>
         <div v-else class="sv-empty panel">
-          <p class="sv-note-mini">发送消息后，Agent 推理步骤将在此展示</p>
+          <p class="sv-note-mini">发送消息后，可在这里查看回复生成过程</p>
         </div>
       </div>
 
       <!-- 工具调用 -->
       <div>
-        <div class="sv-agent-section-label">工具调用({{ agent.toolCalls.length }})</div>
+        <div class="sv-agent-section-label">工具调用（{{ agent.toolCalls.length }}）</div>
 
         <template v-if="groupedTools.running.length">
           <div v-for="(t, i) in groupedTools.running" :key="'r'+i" class="sv-tool-panel-card running">
             <div class="tool-name">
               <span class="tool-status running">...</span>
               {{ t.name }}
-              <span v-if="t.origin === 'plugin' || t.origin === 'mcp'" class="sv-badge" :title="t.origin === 'mcp' ? '来自 MCP 服务器' : '来自工具插件'">{{ t.origin === 'mcp' ? 'MCP' : '插件' }}</span>
               <span class="sv-badge run sv-ml-auto">执行中</span>
             </div>
             <ToolIoPane
@@ -596,11 +424,10 @@ watch(currentSessionId, () => {
         <template v-if="groupedTools.auth.length">
           <div v-for="(t, i) in groupedTools.auth" :key="'a'+i" class="sv-tool-panel-card authorization_required">
             <div class="tool-name">
-              <span class="tool-status" :class="isGranted(t) ? 'done' : 'authorization_required'">{{ isGranted(t) ? '✓' : '!' }}</span>
+              <span class="tool-status" :class="decision(t) ? 'done' : 'authorization_required'">{{ decision(t) ? '✓' : '!' }}</span>
               {{ t.name }}
-              <span v-if="t.origin === 'plugin' || t.origin === 'mcp'" class="sv-badge" :title="t.origin === 'mcp' ? '来自 MCP 服务器' : '来自工具插件'">{{ t.origin === 'mcp' ? 'MCP' : '插件' }}</span>
-              <span v-if="isGranted(t)" class="sv-badge done sv-ml-auto">{{ t.risk }} · 已授权</span>
-              <span v-else class="sv-badge pending sv-ml-auto">{{ t.risk }} · 等待授权</span>
+              <span v-if="decision(t)" class="sv-badge done sv-ml-auto">{{ decision(t) === 'once' ? '已允许' : '已拒绝' }}</span>
+              <span v-else class="sv-badge pending sv-ml-auto">等待确认</span>
             </div>
             <ToolIoPane
               label="入参"
@@ -611,25 +438,22 @@ watch(currentSessionId, () => {
               @copy="copyIo(callKey(t), $event)"
             />
             <p class="sv-note-mini sv-mt6">{{ t.reason }}</p>
-            <div v-if="!isGranted(t)" class="tool-auth-btns">
-              <button class="sv-btn primary sv-btn-sm" :disabled="!currentSessionId || authorizing !== null" @click="grant(t.name, t, 'once')">仅允许本次</button>
-              <button class="sv-btn ghost" :disabled="!currentSessionId || authorizing !== null" @click="grant(t.name, t, 'session')">允许当前会话</button>
-              <button class="sv-btn ghost" :disabled="!currentSessionId || authorizing !== null" @click="grant(t.name, t, 'role')">允许当前角色</button>
-              <button class="sv-btn ghost" :disabled="!currentSessionId || authorizing !== null" @click="grant(t.name, t, 'deny')">拒绝</button>
+            <div v-if="!decision(t)" class="tool-auth-btns">
+              <button class="sv-btn primary sv-btn-sm" :disabled="!mayAnswer(t) || authorizing !== null" @click="grant(t, 'once')">仅允许本次</button>
+              <button class="sv-btn ghost" :disabled="!mayAnswer(t) || authorizing !== null" @click="grant(t, 'deny')">拒绝</button>
             </div>
             <div v-else class="tool-auth-btns">
-              <span class="sv-tag sv-tag-on">已授权</span>
+              <span class="sv-tag sv-tag-on">{{ decision(t) === 'once' ? '仅本次允许' : '已拒绝' }}</span>
             </div>
           </div>
         </template>
-        <div v-if="authMsg" class="sv-feedback sv-mt6" :class="authMsg.startsWith('授权失败') ? 'err' : 'ok'">{{ authMsg }}</div>
+        <div v-if="authMsg" class="sv-feedback sv-mt6" :class="authMsg.startsWith('确认未成功') ? 'err' : 'ok'">{{ authMsg }}</div>
 
         <template v-if="groupedTools.done.length">
           <div v-for="(t, i) in groupedTools.done" :key="'d'+i" class="sv-tool-panel-card">
             <div class="tool-name">
               <span class="tool-status done">✓</span>
               {{ t.name }}
-              <span v-if="t.origin === 'plugin' || t.origin === 'mcp'" class="sv-badge" :title="t.origin === 'mcp' ? '来自 MCP 服务器' : '来自工具插件'">{{ t.origin === 'mcp' ? 'MCP' : '插件' }}</span>
               <button
                 v-if="undoEnabled && currentSessionId && isUndoableTool(t.name)"
                 type="button"
@@ -677,7 +501,6 @@ watch(currentSessionId, () => {
             <div class="tool-name">
               <span class="tool-status error">✗</span>
               {{ t.name }}
-              <span v-if="t.origin === 'plugin' || t.origin === 'mcp'" class="sv-badge" :title="t.origin === 'mcp' ? '来自 MCP 服务器' : '来自工具插件'">{{ t.origin === 'mcp' ? 'MCP' : '插件' }}</span>
             </div>
             <ToolIoPane
               label="入参"
@@ -709,22 +532,33 @@ watch(currentSessionId, () => {
       </template>
       </div>
 
-      <!-- 调用情况 tab(原独立 CallTracePanel 面板收编为内容组件,两模式共用) -->
-      <CallTracePanel v-show="activeTab === 'trace'" />
+      <!-- 调用情况 tab(原独立 CallTracePanel 面板收编为内容组件,酒馆会话共用) -->
+      <p v-if="activeTab === 'trace'" class="guide">查看本次生成调用模型的次数、耗时和用量。</p>
+      <CallTracePanel v-if="showPanel" v-show="activeTab === 'trace'" />
     </div>
   </aside>
 </template>
 
 <style scoped>
-.sv-agent-tabs { position: relative; }
-.sv-agent-tab-btn { position: relative; z-index: 1; }
-.sv-agent-tab-thumb {
-  border-radius: 0;
-  background: var(--sv-pink-light);
-  box-shadow: inset 0 -2px 0 0 var(--sv-pink-deep);
+.readerSection .sv-agent-panel, .readerSection .sv-agent-panel.open {
+  display:flex; position:static; flex:1; min-height:0; flex-direction:column;
+  width:100%; height:auto; max-width:none; transform:none; transition:none; border:0; box-shadow:none;
+  background:transparent; padding:0; visibility:visible;
 }
-.sv-agent-tabs.has-thumb .sv-agent-tab-btn.active {
-  background: transparent;
-  box-shadow: none;
+.diagnostic-tabs { display:flex; gap:4px; padding:12px 14px 0; flex:none }
+.diagnostic-tabs button { min-width:0; flex:1; min-height:42px; line-height:1.5; font-size:14px; padding:5px 2px; border:0; background:none; color:var(--sv-ink-dim); cursor:pointer; border-radius:12px }
+.diagnostic-tabs button[aria-pressed=true] { background:var(--sv-pink-light); color:var(--sv-pink-deep); font-weight:650 }
+.guide { margin:0; font-size:14px; line-height:1.7; color:var(--sv-ink-dim) }
+.sv-agent-panel .sv-agent-panel-body { display:block }
+.sv-agent-panel-body .sv-agent-summary { border:0; background:var(--sv-bg); border-radius:16px; padding:12px 18px }
+.sv-agent-panel-body .sv-agent-summary-row { font-size:14px; padding:5px 0; gap:18px; flex-wrap:wrap }
+.sv-agent-panel-body .sv-agent-section-label { font-size:14px; letter-spacing:0; padding-block:6px }
+.sv-agent-panel-body .sv-note-mini { font-size:13px }
+.sv-agent-panel-body :deep(.diagnostic-detail .sv-field) { padding:0; background:none; border:0; box-shadow:none; margin:0 0 20px }
+.sv-agent-panel-body :deep(.diagnostic-detail .sv-note) { font-size:14px; line-height:1.7 }
+.sv-agent-panel-body :deep(.diagnostic-detail .sv-input) { min-width:0 }
+@container reader-window (max-width:400px) {
+  .diagnostic-tabs { padding-inline:8px; gap:2px }
+  .diagnostic-tabs button { font-size:13px }
 }
 </style>

@@ -1,10 +1,13 @@
 <script setup lang="ts">
+import { useReaderMode } from './reader/readerMode';
+import ToolWindowHead from './reader/ToolWindowHead.vue';
 // 世界书管理模态框:
 //   - 角色卡内嵌世界书(character_book):当前角色内嵌条目展示 + 编辑(位置/关键词/常驻/激活)
 //   - 独立世界书:上传/绑定/启用/删除 + 条目编辑(同酒馆 World Info 编辑器)
-import { ref, computed, onMounted } from 'vue';
+import { ref, computed, nextTick, onMounted } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useAppStore } from '../store';
+import { useCharacterEditor } from '../stores/characterEditor';
 import { isAndroid } from '../platform';
 import * as api from '../api';
 import SkeletonBlock from './SkeletonBlock.vue';
@@ -14,7 +17,11 @@ import { useDialogFocus } from '../composables/useDialogFocus';
 import { askConfirm } from '../composables/useFeedback';
 
 const store = useAppStore();
-const { worldBooks, characters, currentCharacter, currentCharacterId } = storeToRefs(store);
+const { worldBooks, characters } = storeToRefs(store);
+const editorTarget = useCharacterEditor().take('worldBooksOpen', store.currentCharacterId);
+const currentCharacterId = ref(editorTarget.id);
+const currentCharacter = computed(() => characters.value.find(c => c.id === currentCharacterId.value));
+const otherCharacter = computed(() => currentCharacterId.value !== store.currentCharacterId);
 
 const fileInput = ref<HTMLInputElement | null>(null);
 const uploadError = ref('');
@@ -29,6 +36,7 @@ const activeView = ref<WbView>('overview');
 const uploadPanelOpen = ref(false);
 const charEntries = ref<api.WorldBookEntry[]>([]);
 const charEntriesLoaded = ref(false);
+const charLoadFailed = ref(false);
 const charSaving = ref(false);
 const charDirty = ref(false);
 const charQuery = ref('');
@@ -88,6 +96,7 @@ async function loadCharacterEntries(): Promise<void> {
   const cid = currentCharacterId.value;
   if (!cid) return;
   charEntriesLoaded.value = false;
+  charLoadFailed.value = false;
   charMsg.value = null;
   try {
     charEntries.value = await api.getCharacterWorldEntries(cid);
@@ -96,6 +105,7 @@ async function loadCharacterEntries(): Promise<void> {
     charDirty.value = false;
     charRenderLimit.value = 30;
   } catch (err) {
+    charLoadFailed.value = true;
     charMsg.value = { kind: 'err', text: `加载角色卡世界书失败:${(err as Error).message}` };
   } finally {
     charEntriesLoaded.value = true;
@@ -104,7 +114,7 @@ async function loadCharacterEntries(): Promise<void> {
 
 async function saveCharacterEntries(): Promise<void> {
   const cid = currentCharacterId.value;
-  if (!cid || charSaving.value) return;
+  if (!cid || charSaving.value || !charEntriesLoaded.value || charLoadFailed.value) return;
   charSaving.value = true;
   charMsg.value = null;
   try {
@@ -138,7 +148,12 @@ const entryDrafts = ref<Record<string, api.WorldBookEntry[]>>({});
 /** 打开编辑器时的条目 id 基线:保存时算显式 removed/added */
 const entryBaselines = ref<Record<string, Set<number>>>({});
 const entrySaving = ref<Record<string, boolean>>({});
-const bookDirty = ref(false);
+// 返回总览时保留每本书的草稿和原始条目基线，重进未保存的书不能用远端数据覆盖。
+const dirtyBooks = ref(new Set<string>());
+const reading = useReaderMode();
+function markBookDirty() {
+  if (editingBookId.value) dirtyBooks.value.add(editingBookId.value);
+}
 const bookQuery = ref('');
 const bookRenderLimit = ref(30);
 const entryMsg = ref<{ kind: 'ok' | 'err'; text: string } | null>(null);
@@ -161,21 +176,26 @@ const editingSaving = computed(() =>
   editingBookId.value ? !!entrySaving.value[editingBookId.value] : false,
 );
 
+const body = ref<HTMLElement>();
+let overviewScroll = 0;
+let overviewTrigger = -1;
+function rememberOverview() {
+  overviewScroll = body.value?.scrollTop ?? 0;
+  overviewTrigger = [...(body.value?.querySelectorAll('button') ?? [])].findIndex(el => el === document.activeElement);
+}
 async function openEntries(b: api.WorldBookRecord): Promise<void> {
-  if (activeView.value === 'book-editor' && editingBookId.value === b.id) {
-    activeView.value = 'overview';
-    editingBookId.value = null;
-    return;
-  }
+  rememberOverview();
   entryMsg.value = null;
   try {
-    const entries = await api.getWorldBookEntries(b.id);
-    normalizeRoles(entries);
-    entryDrafts.value[b.id] = entries;
-    entryBaselines.value[b.id] = idSet(entries);
+    if (!dirtyBooks.value.has(b.id)) {
+      const entries = await api.getWorldBookEntries(b.id);
+      normalizeRoles(entries);
+      entryDrafts.value[b.id] = entries;
+      entryBaselines.value[b.id] = idSet(entries);
+    }
     editingBookId.value = b.id;
     activeView.value = 'book-editor';
-    bookDirty.value = false;
+    if (body.value) body.value.scrollTop = 0;
     bookQuery.value = '';
     bookRenderLimit.value = 30;
   } catch (err) {
@@ -185,12 +205,19 @@ async function openEntries(b: api.WorldBookRecord): Promise<void> {
 }
 
 function openCharEditor(): void {
+  rememberOverview();
+  if (body.value) body.value.scrollTop = 0;
   activeView.value = 'char-editor';
 }
 
 function backToOverview(): void {
+  if (charSaving.value || editingSaving.value) return;
   activeView.value = 'overview';
   editingBookId.value = null;
+  void nextTick(() => {
+    if (body.value) body.value.scrollTop = overviewScroll;
+    body.value?.querySelectorAll('button')[overviewTrigger]?.focus({ preventScroll: true });
+  });
 }
 
 function addEntryRow(): void {
@@ -199,7 +226,7 @@ function addEntryRow(): void {
   if (!draft) return;
   const maxId = draft.reduce((m, e) => Math.max(m, e.id), 0);
   draft.push({ id: maxId + 1, comment: '新条目', keys: [], regex: null, use_regex: false, constant: false, enabled: true, content: '', position: 1 });
-  bookDirty.value = true;
+  markBookDirty();
   if (draft.length > bookRenderLimit.value) bookRenderLimit.value = draft.length;
 }
 
@@ -213,14 +240,14 @@ function addCharEntryRow(): void {
 function removeEntryRow(draft: api.WorldBookEntry[], i: number, isChar = false): void {
   draft.splice(i, 1);
   if (isChar) charDirty.value = true;
-  else bookDirty.value = true;
+  else markBookDirty();
 }
 
 /** 子组件字段补丁：写回父级草稿对象（两套编辑器共用;不改数组引用,保存逻辑照旧读草稿） */
 function applyEntryPatch(entry: api.WorldBookEntry, key: keyof api.WorldBookEntry, value: unknown, isChar = false): void {
   Object.assign(entry, { [key]: value });
   if (isChar) charDirty.value = true;
-  else bookDirty.value = true;
+  else markBookDirty();
 }
 
 /** 常驻/触发切换并联动注入位置:常驻 → 位置3(常态),触发 → 位置1(激发),与 6 层规范对齐 */
@@ -228,7 +255,7 @@ function toggleConstant(en: api.WorldBookEntry, isChar = false): void {
   en.constant = !en.constant;
   en.position = en.constant ? 3 : 1;
   if (isChar) charDirty.value = true;
-  else bookDirty.value = true;
+  else markBookDirty();
 }
 
 /** 组内上移/下移(常态/激发各一组,不跨组);移动后重排 order */
@@ -238,7 +265,7 @@ function moveEntryRow(draft: api.WorldBookEntry[], i: number, dir: -1 | 1, isCha
   [draft[i], draft[to]] = [draft[to], draft[i]];
   draft.forEach((e, idx) => (e.order = idx));
   if (isChar) charDirty.value = true;
-  else bookDirty.value = true;
+  else markBookDirty();
 }
 
 // `_b` 为调用点签名保留(整本记录当前不需要),故以 _ 前缀表达有意未用
@@ -261,7 +288,7 @@ async function saveEntries(_b: api.WorldBookRecord): Promise<void> {
     const merged = mergeSavedDraft(draft, saved, baseline);
     entryDrafts.value[id] = merged.entries;
     entryBaselines.value[id] = merged.baseline;
-    bookDirty.value = false;
+    dirtyBooks.value.delete(id);
     entryMsg.value = { kind: 'ok', text: '条目已保存(下次发送生效)' };
     setTimeout(() => (entryMsg.value = null), 2500);
   } catch (err) {
@@ -273,7 +300,8 @@ async function saveEntries(_b: api.WorldBookRecord): Promise<void> {
 
 const modalMask = ref<HTMLElement | null>(null);
 const close = async (): Promise<void> => {
-  if (charDirty.value || bookDirty.value) {
+  if (busy.value || charSaving.value || editingSaving.value) return;
+  if (charDirty.value || dirtyBooks.value.size) {
     const ok = await askConfirm({
       title: '放弃未保存修改',
       message: '世界书有未保存的修改，确定放弃并关闭？',
@@ -283,8 +311,13 @@ const close = async (): Promise<void> => {
     if (!ok) return;
   }
   store.worldBooksOpen = false;
+  editorTarget.back();
 };
-useDialogFocus(modalMask, () => void close());
+function back() {
+  if (reading?.value && activeView.value !== 'overview') backToOverview();
+  else void close();
+}
+useDialogFocus(modalMask, back);
 
 function sourceLabel(source: string): string {
   return source === 'character_card' ? '角色卡内嵌' : '独立';
@@ -436,11 +469,10 @@ async function removeBook(b: api.WorldBookRecord): Promise<void> {
   try {
     listOpError.value = '';
     await store.deleteWorldBook(b.id);
-    if (editingBookId.value === b.id) {
-      editingBookId.value = null;
-      delete entryDrafts.value[b.id];
-      delete entryBaselines.value[b.id];
-    }
+    if (editingBookId.value === b.id) editingBookId.value = null;
+    dirtyBooks.value.delete(b.id);
+    delete entryDrafts.value[b.id];
+    delete entryBaselines.value[b.id];
   } catch (err) {
     listOpError.value = `删除失败:${(err as Error).message}`;
   }
@@ -511,17 +543,15 @@ async function loadWorldBooksChecked(): Promise<void> {
 
 <template>
   <div ref="modalMask" class="sv-modal-mask" @click.self="close">
-    <div class="sv-modal wb-modal">
+    <div class="sv-modal wb-modal" role="dialog" aria-modal="true" aria-label="世界书">
       <!-- 头部 -->
-      <div class="sv-modal-head">
-        <h2 class="flex items-center gap-2">
-          <span class="sv-supreme pink" /> 世界书
+      <ToolWindowHead title="世界书" icon="book-open" :back="back" :disabled="busy || charSaving || editingSaving" @close="close">
+        <template #detail>
           <span v-if="activeView === 'overview'" class="sv-tag sv-tag-on">当前生效 {{ activeBookCount }} 本</span>
-        </h2>
-        <button class="sv-btn ghost sv-btn-square" @click="close">✕</button>
-      </div>
+        </template>
+      </ToolWindowHead>
 
-      <div class="sv-modal-body">
+      <div ref="body" class="sv-modal-body">
         <!-- ==================== 第一层：当前生效总览与开关 ==================== -->
         <template v-if="activeView === 'overview'">
           <div v-if="listLoadError" class="sv-feedback err" style="margin-bottom: var(--space-2)">{{ listLoadError }}</div>
@@ -541,7 +571,7 @@ async function loadWorldBooksChecked(): Promise<void> {
             <div class="sv-stack">
               <label class="sv-wb-bind">
                 <input v-model="bindCurrent" type="checkbox" />
-                绑定到当前角色「{{ currentCharacter?.chara_name ?? '未选择角色' }}」
+                绑定到{{ otherCharacter ? '档案角色' : '当前角色' }}「{{ currentCharacter?.chara_name ?? '未选择角色' }}」
                 <span class="sv-wb-bind-note">（不勾选则为全局世界书）</span>
               </label>
               <button class="sv-btn primary sv-btn-fill" :disabled="busy" @click="fileInput?.click()">
@@ -558,7 +588,7 @@ async function loadWorldBooksChecked(): Promise<void> {
           <div class="sv-field">
             <div class="wb-sec-head">
               <div class="sv-field-label" style="margin-bottom: 0">
-                <span class="sv-supreme green" /> 当前对话已激活
+                <span class="sv-supreme green" /> {{ otherCharacter ? '「' + currentCharacter?.chara_name + '」已激活' : '当前对话已激活' }}
                 <span class="sv-wb-count">{{ activeBookCount }} 本生效中</span>
               </div>
               <button
@@ -603,7 +633,8 @@ async function loadWorldBooksChecked(): Promise<void> {
                 <div class="min-w-0 flex-1">
                   <div class="flex flex-wrap items-center gap-1.5">
                     <b>{{ b.name }}</b>
-                    <span class="sv-tag">{{ b.character_id ? '绑当前角色' : '全局' }}</span>
+                    <span v-if="dirtyBooks.has(b.id)" class="sv-tag">未保存</span>
+                    <span class="sv-tag">{{ b.character_id ? (otherCharacter ? '绑档案角色' : '绑当前角色') : '全局' }}</span>
                     <span class="sv-tag sv-tag-muted">{{ b.entry_count }} 条</span>
                     <span class="sv-tag sv-tag-on">启用</span>
                   </div>
@@ -650,13 +681,14 @@ async function loadWorldBooksChecked(): Promise<void> {
               <button type="button" class="sv-btn ghost sv-btn-sm" @click="uploadPanelOpen = true">上传世界书 JSON</button>
             </div>
             <div v-else-if="inactiveStandaloneBooks.length === 0 && worldBooks.length > 0" class="sv-note" style="margin: 0">
-              全部独立世界书均已在当前对话中启用。
+              全部独立世界书均已在{{ otherCharacter ? '该角色' : '当前对话' }}中启用。
             </div>
             <div v-else-if="inactiveStandaloneBooks.length > 0" class="sv-datalist">
               <div v-for="b in inactiveStandaloneBooks" :key="b.id" class="sv-data-row sv-wb-row">
                 <div class="min-w-0 flex-1">
                   <div class="flex flex-wrap items-center gap-1.5">
                     <b :class="{ 'wb-name-off': !b.enabled }">{{ b.name }}</b>
+                    <span v-if="dirtyBooks.has(b.id)" class="sv-tag">未保存</span>
                     <span class="sv-tag">{{ b.character_id ? `绑：${b.character_name ?? '其他角色'}` : '全局' }}</span>
                     <span class="sv-tag sv-tag-muted">{{ b.entry_count }} 条</span>
                     <span class="sv-tag">{{ b.enabled ? '其他角色生效' : '未启用' }}</span>
@@ -722,13 +754,14 @@ async function loadWorldBooksChecked(): Promise<void> {
         <!-- ==================== 第二层 A：角色卡内嵌世界书词条编辑 ==================== -->
         <template v-else-if="activeView === 'char-editor'">
           <div class="wb-editor-topbar">
-            <button type="button" class="sv-btn ghost sv-btn-sm" @click="backToOverview">← 返回世界书总览</button>
+            <button v-if="!reading" type="button" class="sv-btn ghost sv-btn-sm" @click="backToOverview">← 返回世界书总览</button>
             <span class="wb-editor-title">{{ charEmbeddedBookName || currentCharacter?.chara_name || '角色卡内嵌世界书' }}</span>
           </div>
           <div class="sv-field">
             <SkeletonBlock v-if="currentCharacterId && !charEntriesLoaded" :lines="3" />
-            <div v-else-if="currentCharacterId && charMsg?.kind === 'err'" class="sv-empty" style="padding: var(--space-4) var(--space-3)">
-              <p class="sv-note-mini err">{{ charMsg.text }}</p>
+            <div v-else-if="currentCharacterId && charLoadFailed" class="sv-empty" style="padding: var(--space-4) var(--space-3)">
+              <p class="sv-note-mini err">{{ charMsg?.text }}</p>
+              <button type="button" class="sv-btn ghost sv-btn-sm" @click="loadCharacterEntries">重试读取词条</button>
             </div>
             <template v-else>
               <div class="sv-wb-edit">
@@ -788,7 +821,7 @@ async function loadWorldBooksChecked(): Promise<void> {
         <!-- ==================== 第二层 B：独立世界书词条编辑 ==================== -->
         <template v-else-if="activeView === 'book-editor' && editingBookId && entryDrafts[editingBookId]">
           <div class="wb-editor-topbar">
-            <button type="button" class="sv-btn ghost sv-btn-sm" @click="backToOverview">← 返回世界书总览</button>
+            <button v-if="!reading" type="button" class="sv-btn ghost sv-btn-sm" @click="backToOverview">← 返回世界书总览</button>
             <span class="wb-editor-title">{{ editingBook?.name ?? editingBookId }} · {{ editCount }} 条</span>
           </div>
           <div class="sv-field">

@@ -1,0 +1,191 @@
+/* 阅读页的书页、设置与独立编辑器使用相同的遮罩和标题栏。保留各工具的桌面宽度。 */
+.reader-mode { --reader-shade:#20183b50 }
+:root[data-theme=dark] .reader-mode { --reader-shade:#07091b77 }
+.reader-mode .sv-modal-mask:is(.readerSectionMask,:has(> .sv-modal > .reader-window-head)) {
+  background:var(--reader-shade);
+  backdrop-filter:none;
+  container:reader-window / inline-size;
+}
+.reader-mode .sv-modal-mask:has(> .sv-modal > .reader-window-head) {
+  align-items:center;
+  justify-content:center;
+  padding:0;
+}
+.reader-mode .sv-modal-mask > .sv-modal:has(> .reader-window-head) {
+  min-width:0;
+  max-width:calc(100% - 2 * max(24px,var(--safe-left),var(--safe-right)));
+  max-height:calc(100% - 2 * max(32px,var(--safe-top),var(--safe-bottom)));
+  border-radius:var(--scene-curve,16px);
+  font-family:var(--reader-face,inherit);
+  color:var(--sv-ink);
+}
+.reader-mode .sv-modal > .reader-window-head,
+.reader-mode .readerSection > .reader-window-head {
+  display:flex;
+  flex:none;
+  align-items:center;
+  justify-content:flex-start;
+  min-height:68px;
+  gap:10px;
+  padding:8px 14px;
+}
+.reader-mode :is(.sv-modal,.readerSection) > .reader-window-head h2 {
+  display:flex;
+  align-items:center;
+  flex:1;
+  flex-wrap:wrap;
+  min-width:0;
+  gap:9px;
+  margin:0;
+  font:700 18px/1.35 var(--scene-book,serif);
+  letter-spacing:.04em;
+  overflow-wrap:anywhere;
+}
+.reader-window-head h2 .icon { color:var(--sv-pink-deep) }
+.reader-window-head .icon {
+  fill:none;
+  stroke:currentColor;
+  stroke-width:var(--scene-pen,1.75);
+  stroke-linecap:round;
+  stroke-linejoin:round;
+  flex:none;
+}
+.reader-mode .reader-window-head .reader-nav {
+  display:grid;
+  place-items:center;
+  flex:none;
+  width:42px;
+  height:42px;
+  background:none;
+  border:none;
+  border-radius:10px;
+  color:var(--sv-ink-dim);
+  cursor:pointer;
+  touch-action:manipulation;
+}
+.reader-mode .reader-window-head .reader-nav:enabled:hover {
+  color:var(--sv-pink-deep);
+  background:var(--sv-pink-light);
+}
+.reader-window-head .reader-nav:disabled { opacity:.45; cursor:default }
+.reader-mode .sv-modal:has(> .reader-window-head) > .sv-modal-body {
+  min-height:0;
+  overscroll-behavior:contain;
+  padding:20px 24px;
+  overflow-wrap:anywhere;
+}
+.reader-mode .sv-modal:has(> .reader-window-head) > .sv-modal-foot {
+  flex:none;
+  padding:12px 24px;
+  gap:10px;
+  flex-wrap:wrap;
+}
+.reader-mode .reader-window-head :focus-visible {
+  outline:2px solid var(--sv-pink-deep);
+  outline-offset:2px;
+}
+
+/* 模拟手机同时约束编辑窗口和最上层确认框。实际手机尺寸与预览都按遮罩宽度排版。 */
+.reader-mode:has(.mori-volume.reader-phone) .sv-modal-mask {
+  inset:0;
+  margin:auto;
+  width:min(390px,100%);
+  height:min(844px,calc(100dvh - 24px));
+  border-radius:24px;
+  overflow:hidden;
+}
+@media (max-width:680px) {
+  .reader-mode:has(.mori-volume.reader-phone) .sv-modal-mask {
+    height:100dvh;
+    border-radius:0;
+  }
+}
+.reader-mode .kd-dialog-mask .kd-dialog-card { max-width:100% }
+@container reader-window (max-width:690px) {
+  .reader-mode .sv-modal-mask > .sv-modal:has(> .reader-window-head) {
+    align-self:flex-end;
+    width:100%;
+    max-width:100%;
+    height:92%;
+    max-height:min(92%,100% - var(--safe-top));
+    padding:0 var(--safe-right) var(--safe-bottom) var(--safe-left);
+    border:0;
+    border-radius:22px 22px 0 0;
+  }
+  .reader-mode :is(.sv-modal,.readerSection) > .reader-window-head {
+    min-height:56px;
+    padding:6px 9px;
+    flex-wrap:wrap;
+    gap:6px;
+  }
+  .reader-mode :is(.sv-modal,.readerSection) > .reader-window-head h2 { font-size:17px; gap:6px }
+  .reader-mode .reader-window-head > nav {
+    order:1;
+    flex:1 0 100%;
+    margin:0 0 4px;
+  }
+  .reader-mode .reader-window-head > nav button { flex:1; min-height:32px; padding-inline:3px }
+  .reader-mode .sv-modal:has(> .reader-window-head) > .sv-modal-body { padding:14px 16px }
+  .reader-mode .sv-modal:has(> .reader-window-head) > .sv-modal-foot { padding:10px 16px }
+  .reader-mode .sv-modal :is(.sv-wb-row,.rx-toolbar),
+  .reader-mode .pi-modal .sv-modal-head:not(.reader-window-head) {
+    flex-direction:column;
+    align-items:stretch;
+  }
+  .reader-mode .sv-modal :is(.sv-stack,.rx-scopes,.rx-actions,.sv-scripts-tabs,.sv-inp-row,.sv-btn-row) {
+    flex-wrap:wrap;
+    min-width:0;
+    max-width:100%;
+  }
+  .reader-mode .sv-modal :is(.sv-btn,.sv-input,.sv-select,textarea) {
+    min-width:0;
+    max-width:100%;
+  }
+  .reader-mode .sv-modal :is(.rx-scopes,.rx-actions,.sv-scripts-tabs) button {
+    flex:1 1 auto;
+    padding-inline:5px;
+    min-height:36px;
+    height:auto;
+    white-space:normal;
+  }
+  .reader-mode .sv-modal :is(.sv-script-meta,.sv-script-meta *, .cache-wm) {
+    white-space:normal;
+    overflow-wrap:anywhere;
+    min-width:0;
+  }
+  .reader-mode .wb-modal :is(.wb-summary-bar,.sv-wb-entry-fields,.sv-wb-edit-foot) { flex-wrap:wrap }
+  .reader-mode .wb-modal .wb-title-trigger { flex:1 1 50% }
+  .reader-mode .sv-modal :is(.sv-scripts-layout,.qr-workspace) { grid-template-columns:minmax(0,1fr) }
+  .reader-mode .sv-modal :is(.sv-scripts-tree,.qr-list) { max-height:21dvh }
+  .reader-mode .sv-modal .sv-scripts-editor { max-height:none }
+  .reader-mode .sv-modal .sv-qbm-count { font-size:11px }
+}
+
+@container reader-window (max-width:365px) {
+  .reader-mode :is(.sv-modal,.readerSection) > .reader-window-head h2 { font-size:16px }
+}
+
+/* 窗口从当前位置展开，窄屏沿用书页的底部动线，只移动面板，遮罩保持原位。 */
+.reader-mode .sv-modal-leave-active { pointer-events:none }
+@media (prefers-reduced-motion:no-preference) {
+  .reader-mode .sv-modal-enter-active { --window-time:310ms; --window-ease:cubic-bezier(.2,.8,.24,1) }
+  .reader-mode .sv-modal-leave-active { --window-time:210ms; --window-ease:cubic-bezier(.4,0,.8,.4) }
+  .reader-mode :is(.sv-modal-enter-active,.sv-modal-leave-active):has(> .sv-modal > .reader-window-head) {
+    transition:opacity var(--window-time) ease-out;
+  }
+  .reader-mode :is(.sv-modal-enter-active,.sv-modal-leave-active) > .sv-modal:has(> .reader-window-head) {
+    transition:transform var(--window-time) var(--window-ease);
+  }
+  .reader-mode :is(.sv-modal-enter-from,.sv-modal-leave-to) > .sv-modal:has(> .reader-window-head) {
+    transform:translateY(var(--window-offset,16px));
+  }
+  @container reader-window (max-width:690px) {
+    .reader-mode .sv-modal { --window-offset:100% }
+  }
+}
+:root[data-motion=reduced] .reader-mode :is(.sv-modal-enter-active,.sv-modal-leave-active,.sv-modal) {
+  transition:none !important;
+}
+@media (prefers-reduced-motion:reduce) {
+  .reader-mode :is(.sv-modal-enter-active,.sv-modal-leave-active,.sv-modal) { transition:none !important }
+}

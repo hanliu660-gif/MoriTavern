@@ -222,9 +222,18 @@ pub async fn create_group(
     } else {
         default_group_opening(&state, &group_name, &member_ids, &body.muted_ids)
     };
-    let _ = state
+    if let Err(e) = state
         .sessions
-        .add_message(&session.id, "assistant", &opening, opening_extra);
+        .add_message(&session.id, "assistant", &opening, opening_extra)
+    {
+        if !state.sessions.delete(&session.id) {
+            return err_status(
+                "开场写入失败，空会话未能移除，请刷新会话列表",
+                StatusCode::INTERNAL_SERVER_ERROR,
+            );
+        }
+        return crate::api::db_err(&e);
+    }
 
     let cfg = GroupChatConfig {
         session_id: session.id.clone(),
@@ -256,7 +265,15 @@ pub async fn create_group(
             }))
             .into_response()
         }
-        Err(e) => validation(e),
+        Err(e) => {
+            if !state.sessions.delete(&session.id) {
+                return err_status(
+                    "群设置未保存，开场已保留为单聊，请刷新会话列表",
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                );
+            }
+            crate::api::db_err(&e)
+        }
     }
 }
 
@@ -285,6 +302,22 @@ pub async fn update_group(
     Path(session_id): Path<String>,
     JsonBody(body): JsonBody<UpdateGroupBody>,
 ) -> Response {
+    let Ok(_guard) = state.undo.session_lock(&session_id).try_lock_owned() else {
+        return err_status("该会话正在使用，请稍后重试", StatusCode::CONFLICT);
+    };
+    if state.sessions.get(&session_id).is_none() {
+        return err_status("会话不存在", StatusCode::NOT_FOUND);
+    }
+    if body
+        .member_ids
+        .iter()
+        .any(|id| state.characters.get(id.trim()).is_none())
+    {
+        return err_status(
+            "部分群成员已不存在，请刷新后重新选择",
+            StatusCode::BAD_REQUEST,
+        );
+    }
     let (prev_last, prev_mode, prev_stage, prev_merge_wb) = {
         let guard = state.group_chat.lock().unwrap_or_else(|e| e.into_inner());
         let prev = guard.get(&session_id);
@@ -386,60 +419,58 @@ pub async fn delete_group(
     Path(session_id): Path<String>,
     Query(query): Query<DeleteGroupQuery>,
 ) -> Response {
-    if query.delete_session && crate::api::sessions::is_session_generating(&state, &session_id) {
-        return err_status("该群聊正在生成中，请稍后再删除", StatusCode::CONFLICT);
-    }
-    let res = {
-        let mut svc = state.group_chat.lock().unwrap_or_else(|e| e.into_inner());
-        svc.remove(&session_id)
-    };
-    if query.delete_session {
-        let sessions = state.sessions.clone();
-        let kaleido = state.kaleido_state.clone();
-        let sid = session_id.clone();
-        let session_deleted = state
-            .db_call(move || {
-                let _ = sessions.cleanup_dependent_rows_before_delete(&sid);
-                let ok = sessions.delete(&sid);
-                if ok {
-                    let _ = kaleido.delete_for_session(&sid);
-                }
-                ok
-            })
-            .await
-            .unwrap_or(false);
-        return match res {
-            Ok(removed) => Json(json!({
-                "ok": true,
-                "removed": removed,
-                "session_deleted": session_deleted,
-                "character_id": null,
-            }))
-            .into_response(),
-            Err(e) => err_status(&e, StatusCode::INTERNAL_SERVER_ERROR),
-        };
-    }
-    let mut final_char_id = state.sessions.get(&session_id).map(|s| s.character_id);
-    if let Some(keep_cid) = query
+    let keep = query
         .keep_character_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        if state.characters.get(keep_cid).is_some()
-            && state.sessions.reassign_character(&session_id, keep_cid)
-        {
-            final_char_id = Some(keep_cid.to_string());
+        .map(|id| id.trim().to_owned())
+        .filter(|id| !id.is_empty());
+    if query.delete_session && keep.is_some() {
+        return validation("不能同时删除和保留会话");
+    }
+    match close_session(&state, session_id, true, query.delete_session, keep).await {
+        Ok(owner) => Json(json!({
+            "ok": true, "removed": true, "session_deleted": query.delete_session, "character_id": owner,
+        })).into_response(),
+        Err(response) => response,
+    }
+}
+
+/// 与生成及回退共用会话锁。锁交给阻塞任务，关闭窗口也不会提前释放。
+pub(super) async fn close_session(
+    state: &Arc<AppState>,
+    sid: String,
+    group_only: bool,
+    delete: bool,
+    keep: Option<String>,
+) -> Result<Option<String>, Response> {
+    use crate::services::group_chat_service::closing::CloseError;
+    let guard = state
+        .undo
+        .session_lock(&sid)
+        .try_lock_owned()
+        .map_err(|_| err_status("该会话正在使用，请稍后重试", StatusCode::CONFLICT))?;
+    if crate::api::sessions::is_session_generating(state, &sid) {
+        return Err(err_status("该会话正在生成中", StatusCode::CONFLICT));
+    }
+    let db = state.db.clone();
+    let groups = state.group_chat.clone();
+    let id = sid.clone();
+    let outcome = state
+        .db_call(move || {
+            let _guard = guard;
+            groups
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .close_session(&db, &id, group_only, delete, keep.as_deref())
+        })
+        .await
+        .map_err(|e| crate::api::db_err(&e))?;
+    let owner = outcome.map_err(|error| match error {
+        CloseError::InvalidMember => {
+            err_status("保留的角色不是有效的群成员", StatusCode::BAD_REQUEST)
         }
-    }
-    match res {
-        Ok(removed) => Json(json!({
-            "ok": true,
-            "removed": removed,
-            "session_deleted": false,
-            "character_id": final_char_id,
-        }))
-        .into_response(),
-        Err(e) => err_status(&e, StatusCode::INTERNAL_SERVER_ERROR),
-    }
+        CloseError::Missing => err_status("会话不存在或群聊已解散", StatusCode::NOT_FOUND),
+        CloseError::Storage(e) => crate::api::db_err(&e),
+    })?;
+    state.tool_registry.permissions().cancel_session(&sid);
+    Ok(owner)
 }

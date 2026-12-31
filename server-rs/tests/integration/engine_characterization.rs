@@ -704,11 +704,19 @@ async fn deep_empty_draft_is_visible_and_main_step_continues() {
 /// 「本轮最终正文」注记,末条提取的钩子会丢标记——与 TM-EMPTY-1 提醒轮同型)。
 #[tokio::test]
 async fn deep_mode_archive_step_runs_without_leaking_into_bubble() {
-    let _guard = test_lock_read().await;
+    let _guard = common::test_lock().await;
     let app = test_app();
     let cid = upload_character(app, "流程特征化-归档.json").await;
     let sid = new_session(app, &cid).await;
 
+    let (enabled, _) = send_json(
+        app,
+        "PUT",
+        "/api/settings",
+        json!({"worldbook_sync_character_enabled":true}),
+    )
+    .await;
+    assert_eq!(enabled, StatusCode::OK);
     let events = sse_events(
         app,
         &sid,
@@ -720,6 +728,14 @@ async fn deep_mode_archive_step_runs_without_leaking_into_bubble() {
     .await;
 
     // 归档步确实执行(step 事件可见)
+    let (disabled, _) = send_json(
+        app,
+        "PUT",
+        "/api/settings",
+        json!({"worldbook_sync_character_enabled":false}),
+    )
+    .await;
+    assert_eq!(disabled, StatusCode::OK);
     let steps: Vec<String> = events
         .iter()
         .filter(|e| e["type"] == "step")
@@ -872,4 +888,91 @@ async fn deep_mode_archive_syncs_worldbook_entry() {
         created["content"].as_str().unwrap_or("").contains("霓虹灯"),
         "新条目应含最新情况: {created}"
     );
+}
+
+#[tokio::test]
+async fn tavern_tool_truncation_counts_both_attempts_once() {
+    let _guard = common::test_lock().await;
+    let app = test_app();
+    let cid = upload_character(app, "工具截断重试计量.json").await;
+    let (_, before) = send_json(app, "GET", "/api/settings", json!({})).await;
+    let mut runs = Vec::new();
+    for (budget, requests) in [(131072, 1), (65536, 2)] {
+        let sid = new_session(app, &cid).await;
+        let (status, _) = send_json(
+            app,
+            "PUT",
+            "/api/settings",
+            json!({"default_max_tokens":budget}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let events = sse_events(
+            app,
+            &sid,
+            &cid,
+            r#"[[tool_raw:calculator {"expression":"12*34"}]]"#,
+            "agent",
+        )
+        .await;
+        let (status, _) = send_json(
+            app,
+            "PUT",
+            "/api/settings",
+            json!({"default_max_tokens":before["default_max_tokens"]}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            events.iter().filter(|e| e["type"] == "tool_result").count(),
+            1
+        );
+        let finish = events
+            .iter()
+            .find(|e| e["type"] == "finish")
+            .expect("应有成功回执");
+        let (status, diag) = send_json(
+            app,
+            "GET",
+            &format!("/api/diagnostics/cache?session_id={sid}"),
+            json!({}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            diag["entries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|e| e["prompt_tokens"] == 5 && e["completion_tokens"] == 3)
+                .count(),
+            requests
+        );
+        let (status, usage) = send_json(
+            app,
+            "GET",
+            &format!("/api/token/session-total?session_id={sid}"),
+            json!({}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        runs.push((finish["usage"].clone(), usage));
+    }
+    // 相同输入、角色和输出，仅第二次多一次参数截断调用。独立核对流式回执和落库累计。
+    for (field, total, extra) in [
+        ("prompt_tokens", "total_prompt", 5),
+        ("completion_tokens", "total_completion", 3),
+        ("total_tokens", "total_tokens", 8),
+    ] {
+        assert_eq!(
+            runs[1].0[field].as_i64().unwrap() - runs[0].0[field].as_i64().unwrap(),
+            extra,
+            "回执 {field}"
+        );
+        assert_eq!(
+            runs[1].1[total].as_i64().unwrap() - runs[0].1[total].as_i64().unwrap(),
+            extra,
+            "会话 {total}"
+        );
+    }
 }

@@ -6,7 +6,7 @@ use crate::services::world_book_service::WorldBookService;
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
 
-use super::{truncate_chars, MAX_SNAPSHOT_FILE_BYTES};
+use super::{truncate_chars, MAX_SNAPSHOT_CONTENT_BYTES};
 
 /// 执行前暂存占位负载(此时尚未命中具体世界书/条目,commit 阶段按工具输出回填)。
 pub(super) fn build_payload(args: &Value) -> Option<(Value, String)> {
@@ -51,7 +51,7 @@ pub(super) fn finalize_payload(payload: &mut Value, label: &mut String, tool_out
         payload["op"] = json!("restore_content");
         let old = meta.get("old_content").and_then(Value::as_str);
         match old {
-            Some(s) if s.len() <= MAX_SNAPSHOT_FILE_BYTES => {
+            Some(s) if s.len() <= MAX_SNAPSHOT_CONTENT_BYTES => {
                 payload["old_content"] = json!(s);
                 payload["truncated"] = json!(false);
             }
@@ -108,7 +108,7 @@ pub(super) fn precheck(snapshot_id: &str, payload: &Value) -> Result<(), String>
             ));
         }
         match payload.get("old_content").and_then(Value::as_str) {
-            Some(s) if s.len() <= MAX_SNAPSHOT_FILE_BYTES => {}
+            Some(s) if s.len() <= MAX_SNAPSHOT_CONTENT_BYTES => {}
             _ => return Err(format!("快照 {snapshot_id} 缺合法的世界书 old_content")),
         }
     }

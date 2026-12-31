@@ -14,7 +14,7 @@ import {
 } from '../../api/tts';
 import { useAppStore } from '../../store';
 import { setTtsConfigCache, stopTtsPlayback, toggleSpeakMessage } from '../../composables/useTtsPlayer';
-import { showToast } from '../../composables/useFeedback';
+import { askConfirm, showToast } from '../../composables/useFeedback';
 
 const props = defineProps<{ show: boolean }>();
 
@@ -107,6 +107,7 @@ function refreshSystemVoices(): void {
 }
 
 async function load(): Promise<void> {
+  if (loading.value) return;
   loading.value = true;
   try {
     const cfg = await getTtsConfig();
@@ -162,35 +163,62 @@ function removeVoiceBinding(idx: number): void {
   draft.value.character_voices.splice(idx, 1);
 }
 
-async function save(): Promise<void> {
-  if (!draft.value) return;
+let disposed = false;
+async function save(): Promise<boolean> {
+  if (!draft.value || saving.value) return false;
   saving.value = true;
+  const submitted = JSON.stringify(draft.value);
   try {
-    const saved = await saveTtsConfig(draft.value);
-    draft.value = JSON.parse(JSON.stringify(saved)) as TtsConfig;
+    const saved = await saveTtsConfig(JSON.parse(submitted) as TtsConfig);
     setTtsConfigCache(saved);
+    if (submitted !== JSON.stringify(draft.value)) {
+      showToast('已保存上次提交的设置。仍有新修改，请重新保存或试听。', 'info');
+      return false;
+    }
+    draft.value = JSON.parse(JSON.stringify(saved)) as TtsConfig;
     showToast('语音朗读设置已保存', 'success');
+    return true;
   } catch (e: unknown) {
     showToast(`保存失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+    return false;
   } finally {
     saving.value = false;
   }
 }
 
 async function testSpeak(): Promise<void> {
-  if (!draft.value) return;
+  if (!draft.value || saving.value || testing.value || !sampleText.value.trim()) return;
+  const text = sampleText.value;
   testing.value = true;
   try {
-    await save();
-    await toggleSpeakMessage(-999, sampleText.value, draft.value.character_voices[0]?.character_name);
+    if (!(await save()) || disposed || !props.show || sampleText.value !== text) return;
+    const provider = draft.value.provider;
+    if (provider !== 'browser_tts') {
+      const saved = JSON.stringify(draft.value);
+      const label = { openai_compat: 'OpenAI 兼容', gpt_sovits: 'GPT-SoVITS', indextts2: 'IndexTTS2' }[provider];
+      const approved = await askConfirm({
+        title: '确认试听语音',
+        message: `设置已保存。本次试听使用 ${label} 引擎。未缓存的内容会按段发送给语音服务，服务商可能收费，金额以实际账单为准。\n\n试听文本（${Array.from(text).length} 字）\n${text}`,
+        confirmText: '确认试听',
+        cancelText: '取消',
+      });
+      if (!approved || disposed || !props.show || sampleText.value !== text || JSON.stringify(draft.value) !== saved) return;
+    }
+    await toggleSpeakMessage(-999, text, draft.value.character_voices[0]?.character_name);
   } finally {
     testing.value = false;
   }
 }
 
 async function onClearCache(): Promise<void> {
+  if (clearing.value) return;
   clearing.value = true;
   try {
+    if (!await askConfirm({
+      title: '清空音频缓存并停止播放？',
+      message: '下次朗读需要重新合成，可能消耗额度。音色设置和聊天记录会保留。',
+      confirmText: '清空缓存',
+    })) return;
     stopTtsPlayback();
     const removed = await clearTtsCache();
     showToast(`已清理 ${removed} 个本地朗读缓存文件`, 'success');
@@ -210,6 +238,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  disposed = true;
   if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
     window.speechSynthesis.removeEventListener?.('voiceschanged', refreshSystemVoices);
   }
@@ -223,7 +252,7 @@ onBeforeUnmount(() => {
       <button
         type="button"
         class="sv-btn primary sv-btn-sm"
-        :disabled="saving || !draft"
+        :disabled="saving || testing || !draft"
         @click="save"
       >{{ saving ? '保存中…' : '保存设置' }}</button>
     </div>
@@ -231,7 +260,11 @@ onBeforeUnmount(() => {
       开启后会在角色回复底栏显示极简「朗读」按钮，自动拆离旁白与引号对白并按角色分配专属音色，音频自动本地缓存秒播。
     </p>
 
-    <div v-if="loading && !draft" class="sv-note">正在加载配置…</div>
+    <div v-if="loading && !draft" class="sv-note" role="status">正在加载配置…</div>
+    <div v-else-if="!draft" class="sv-note" role="alert">
+      语音朗读配置加载失败，请检查连接。
+      <button type="button" class="sv-btn ghost sv-btn-sm" @click="load">重试</button>
+    </div>
 
     <template v-else-if="draft">
       <!-- 一键预设条 -->
@@ -268,7 +301,7 @@ onBeforeUnmount(() => {
             <option value="openai_compat">OpenAI 兼容 / CosyVoice2 / Fish Audio / 公益站</option>
             <option value="gpt_sovits">GPT-SoVITS 本地 / 局域网 API</option>
             <option value="indextts2">IndexTTS2 本地 / 局域网 API</option>
-            <option value="browser_tts">本机系统语音（零配置离线免 Key）</option>
+            <option value="browser_tts">本机系统语音（由设备提供，部分语音需要联网）</option>
           </select>
         </label>
 
@@ -277,29 +310,32 @@ onBeforeUnmount(() => {
           <input v-model.number="draft.speed" type="range" min="0.5" max="2.0" step="0.05" class="sv-range" />
         </label>
 
-        <template v-if="draft.provider !== 'browser_tts'">
-          <label class="kd-tts-field kd-tts-span-2">
-            <span>接口地址 Base URL</span>
-            <input v-model="draft.base_url" type="text" placeholder="https://api.siliconflow.cn/v1 或 http://127.0.0.1:9880" />
-          </label>
-          <label class="kd-tts-field">
-            <span>API Key（本机加密存储，本地服务可留空）</span>
-            <input v-model="draft.api_key" type="password" autocomplete="off" placeholder="留空沿用已保存密钥或免鉴权" />
-          </label>
-          <label v-if="draft.provider === 'openai_compat'" class="kd-tts-field">
-            <span>模型名（如 FunAudioLLM/CosyVoice2-0.5B / kokoro）</span>
-            <input v-model="draft.model" type="text" placeholder="tts-1" />
-          </label>
-          <label v-else-if="draft.provider === 'gpt_sovits'" class="kd-tts-field">
-            <span>文本语言</span>
-            <select v-model="draft.text_lang">
-              <option value="zh">中文 (zh)</option>
-              <option value="ja">日语 (ja)</option>
-              <option value="en">英语 (en)</option>
-              <option value="auto">自动 (auto)</option>
-            </select>
-          </label>
-        </template>
+        <details v-if="draft.provider !== 'browser_tts'" class="kd-tts-span-2">
+          <summary>连接与模型设置</summary>
+          <div class="kd-tts-grid">
+            <label class="kd-tts-field kd-tts-span-2">
+              <span>接口地址 Base URL</span>
+              <input v-model="draft.base_url" type="text" placeholder="https://api.siliconflow.cn/v1 或 http://127.0.0.1:9880" />
+            </label>
+            <label class="kd-tts-field">
+              <span>API Key（本机加密存储，本地服务可留空）</span>
+              <input v-model="draft.api_key" type="password" autocomplete="off" placeholder="留空沿用已保存密钥或免鉴权" />
+            </label>
+            <label v-if="draft.provider === 'openai_compat'" class="kd-tts-field">
+              <span>模型名（如 FunAudioLLM/CosyVoice2-0.5B / kokoro）</span>
+              <input v-model="draft.model" type="text" placeholder="tts-1" />
+            </label>
+            <label v-else-if="draft.provider === 'gpt_sovits'" class="kd-tts-field">
+              <span>文本语言</span>
+              <select v-model="draft.text_lang">
+                <option value="zh">中文 (zh)</option>
+                <option value="ja">日语 (ja)</option>
+                <option value="en">英语 (en)</option>
+                <option value="auto">自动 (auto)</option>
+              </select>
+            </label>
+          </div>
+        </details>
 
         <!-- 系统语音模式直接提供本机真实语音下拉，其余模式支持手填/预设 -->
         <label class="kd-tts-field">
@@ -369,15 +405,19 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- 试听与缓存维护 -->
+      <p class="sv-note">试听会先保存当前设置。保存失败时不会合成语音。使用外部语音服务可能收费，确认后才会发送试听文本。</p>
       <div class="kd-tts-test">
         <input v-model="sampleText" type="text" class="kd-tts-sample" aria-label="试听文本" />
-        <button type="button" class="sv-btn ghost sv-btn-sm" :disabled="testing" @click="testSpeak">
-          {{ testing ? '合成中…' : '试听朗读' }}
+        <button type="button" class="sv-btn ghost sv-btn-sm" :disabled="testing || saving || !sampleText.trim()" @click="testSpeak">
+          {{ testing ? '准备试听…' : '试听朗读' }}
         </button>
         <button type="button" class="sv-btn ghost sv-btn-sm" @click="stopTtsPlayback">停止</button>
-        <button type="button" class="sv-btn ghost sv-btn-sm" :disabled="clearing" @click="onClearCache">
-          {{ clearing ? '清理中…' : '清空音频缓存' }}
-        </button>
+        <details>
+          <summary>缓存维护</summary>
+          <button type="button" class="sv-btn ghost sv-btn-sm" :disabled="clearing" @click="onClearCache">
+            {{ clearing ? '清理中…' : '清空音频缓存' }}
+          </button>
+        </details>
       </div>
     </template>
   </section>
@@ -420,6 +460,7 @@ onBeforeUnmount(() => {
   color: var(--sv-ink-faint);
 }
 .kd-tts-preset-chip {
+  min-height: 44px;
   padding: var(--space-1) var(--space-2-5);
   border-radius: 999px;
   border: var(--bw-thin) solid var(--sv-line-strong);

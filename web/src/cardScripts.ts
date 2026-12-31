@@ -1,3 +1,5 @@
+import { declaredScriptIcon, scriptPanelIcon } from './utils/scriptPanelIcon';
+
 // cardScripts.ts — 角色卡内嵌酒馆助手「卡级脚本」收集器
 //
 // 卡级脚本与消息内嵌 regex 脚本不同:它随角色选中常驻运行(监听事件流、读写世界书),
@@ -21,6 +23,7 @@ export interface CardScript {
   enabled: boolean;
   /** 脚本说明文案（供 getScriptInfo() 返回） */
   info?: string;
+  icon?: string;
   /** 静态声明的脚本按钮(可选;未声明或 button.enabled===false 时省略) */
   buttons?: CardScriptButton[];
 }
@@ -75,6 +78,8 @@ function flatten(node: unknown, out: CardScript[], depth: number, parentEnabled 
       enabled: parentEnabled && o.enabled !== false && (o as { disabled?: unknown }).disabled !== true,
     };
     if (typeof o.info === 'string' && o.info) script.info = o.info;
+    const icon = scriptPanelIcon(o, o.data) ?? declaredScriptIcon(script.content);
+    if (icon) script.icon = icon;
     if (buttons) script.buttons = buttons;
     out.push(script);
     return;
@@ -191,10 +196,12 @@ export function presetScriptsOf(preset: unknown): CardScript[] {
     (rawExtra?.extensions as Record<string, unknown> | undefined) ??
     (doc?.extensions as Record<string, unknown> | undefined) ??
     (docExtra?.extensions as Record<string, unknown> | undefined);
-  const th = ext?.tavern_helper ?? rawExtra?.tavern_helper;
+  const th = ext?.tavern_helper ?? rawExtra?.tavern_helper ?? docExtra?.tavern_helper;
   if (!th || typeof th !== 'object') return [];
   const target = 'scripts' in (th as Record<string, unknown>) ? (th as Record<string, unknown>).scripts : th;
-  return flattenScriptTree(target);
+  const icon = scriptPanelIcon(th, ext, rawExtra, docExtra, p, doc);
+  const scripts = flattenScriptTree(target);
+  return icon ? scripts.map(s => s.icon ? s : { ...s, icon }) : scripts;
 }
 
 export const GLOBAL_TAVERN_SCRIPTS_KEY = 'kedai.global-tavern-scripts';
@@ -266,16 +273,17 @@ export function enabledCardScriptsOf(detail: { data_raw?: unknown } | null | und
   return collectCardScripts(raw).filter((s) => s.enabled && s.content.trim().length > 0);
 }
 
-/** 收集启用卡级脚本静态声明的可见按钮(按 name 去重) */
+/** 收集启用卡级脚本静态声明的可见按钮(按脚本和按钮名去重) */
 export function visibleCardScriptButtonsOf(scripts: readonly CardScript[]): CardScriptButton[] {
   const seen = new Set<string>();
   const out: CardScriptButton[] = [];
   for (const s of scripts) {
     if (!s.enabled || !s.buttons) continue;
     for (const b of s.buttons) {
-      if (!b.visible || seen.has(b.name)) continue;
-      seen.add(b.name);
-      out.push(b);
+      const key = JSON.stringify([s.id, b.name]);
+      if (!b.visible || seen.has(key)) continue;
+      seen.add(key);
+      out.push({ ...b, scriptId: s.id });
     }
   }
   return out;

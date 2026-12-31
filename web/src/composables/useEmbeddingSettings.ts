@@ -1,10 +1,10 @@
 // 向量化模型设置(Phase 3):Base URL / Key / 模型 / 维度 的编辑、保存、连接测试与索引重建。
-// 与聊天 API 设置(useApiSettings)完全解耦:embedding 可指向不同厂商,凭据独立存储;
+// 与聊天 API 设置完全解耦:embedding 可指向不同厂商,凭据独立存储;
 // 后端对 embedding_api_key 走与聊天 Key 同一套 DPAPI 加密 + 后 4 位脱敏回显。
 import { ref } from 'vue';
 import { useAppStore } from '../store';
 import * as api from '../api';
-import { normalizeUrl } from './useApiSettings';
+import { normalizeUrl } from '../utils/connectionUrl';
 
 export function useEmbeddingSettings() {
   const store = useAppStore();
@@ -29,7 +29,7 @@ export function useEmbeddingSettings() {
   async function load(): Promise<void> {
     loading.value = true;
     try {
-      const s = await api.getSettings(store.appMode);
+      const s = await api.getSettings();
       enabled.value = s.embedding_enabled;
       baseUrl.value = s.embedding_base_url;
       apiKeyMasked.value = s.embedding_api_key_masked;
@@ -69,7 +69,7 @@ export function useEmbeddingSettings() {
     // 聊天 Base URL 由后端 settings 提供,这里走一次读取避免 store 字段依赖
     void (async () => {
       try {
-        const s = await api.getSettings(store.appMode);
+        const s = await api.getSettings();
         baseUrl.value = s.openai_base_url || chat.openai_base_url || '';
         feedback.value = {
           kind: 'info',

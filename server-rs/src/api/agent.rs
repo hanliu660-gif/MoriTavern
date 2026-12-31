@@ -1,134 +1,17 @@
-// Agent 路由:/api/agent/plan
-use crate::agents::planner::{make_custom_plan, make_plan};
+//! 酒馆会话生成诊断。
 use crate::api::app_state::AppState;
-use crate::api::json_body::JsonBody;
-use crate::api::validation;
 use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use serde::Deserialize;
 use serde_json::json;
 use std::sync::Arc;
 
-#[derive(Deserialize)]
-pub struct PlanBody {
-    #[serde(default)]
-    pub message: Option<String>,
-    #[serde(default)]
-    pub agent_mode: Option<String>,
-    #[serde(default)]
-    pub session_id: Option<String>,
-}
-
-/// POST /api/agent/plan:预览行动计划(不执行)
-pub async fn plan(
-    State(state): State<Arc<AppState>>,
-    JsonBody(body): JsonBody<PlanBody>,
-) -> Response {
-    let Some(raw) = body.message else {
-        return validation("缺少 message");
-    };
-    let message = raw.trim().to_string();
-    if message.is_empty() {
-        return validation("缺少 message");
-    }
-    let mode = if body.agent_mode.as_deref() == Some("deep") {
-        "deep"
-    } else if body.agent_mode.as_deref() == Some("agent") {
-        "agent"
-    } else if body.agent_mode.as_deref() == Some("custom") {
-        "custom"
-    } else {
-        "fast"
-    };
-    let plan = if mode == "custom" {
-        // 自定义流程:从设置读取当前选中流程生成计划(未选择/未启用/非法 → 400)
-        let flow = match state.flow.lock().unwrap_or_else(|e| e.into_inner()).get() {
-            Some(f) => f.clone(),
-            None => {
-                return validation("未选择执行流程:请先在设置中新建或选择一个 Agent 执行流程");
-            }
-        };
-        if !flow.enabled {
-            return validation("自定义模式需要先在设置中启用并保存执行流程");
-        }
-        if let Err(e) = state
-            .flow
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .validate(&flow)
-        {
-            return validation(e);
-        }
-        // 预览 plan 与实际执行同一出口(chat_flow_steps):启用步骤 + 子流程展开,
-        // 否则预览看不到子图节点、与实际执行的 plan 不一致
-        let steps = match state
-            .flow
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .chat_flow_steps(&flow)
-        {
-            Ok(steps) => steps,
-            Err(e) => return validation(e),
-        };
-        match make_custom_plan(&steps) {
-            Ok(p) => p,
-            Err(e) => {
-                return validation(e);
-            }
-        }
-    } else {
-        make_plan(&message, mode)
-    };
-    let tools: Vec<String> = state
-        .tool_registry
-        .list_definitions()
-        .iter()
-        .map(|t| t.name.clone())
-        .collect();
-
-    // 若有 session_id 且存在 Agent 会话记录,附上历史状态(同步 DB 读走阻塞线程池)
-    let history = match &body.session_id {
-        Some(sid) => {
-            let svc = state.agent_sessions.clone();
-            let sid = sid.clone();
-            state
-                .db_call(move || {
-                    svc.find_by_session(&sid).map(|a| {
-                        json!({
-                            "state": a.state,
-                            "plan": a.plan,
-                            "step_index": a.step_index,
-                        })
-                    })
-                })
-                .await
-                .ok()
-                .flatten()
-        }
-        None => None,
-    };
-
-    Json(json!({
-        "plan": plan,
-        "summary": plan.summary,
-        "tools": tools,
-        "history": history,
-    }))
-    .into_response()
-}
-
-/// GET /api/chat/sessions/{id}/agent/trace:读取角色扮演模式下该会话的
-/// Agent 记录(agent_sessions + tool_calls),供前端切会话/重启后恢复右侧
-/// Agent 面板的「工具调用记录」(实跑问题 4:此前只有内存态,刷新即丢)。
-/// 只读:不建会话、不改状态;无记录时返回 `null`,前端保持空闲态。
-/// 说明:推理链(chain)明细无持久层,不在本响应内,恢复后仅工具调用可见。
 pub async fn session_trace(
     State(state): State<Arc<AppState>>,
     Path(session_id): Path<String>,
 ) -> Response {
     if session_id.trim().is_empty() {
-        return validation("缺少 session_id");
+        return crate::api::validation("缺少 session_id");
     }
     let svc = state.agent_sessions.clone();
     let sid = session_id.clone();
@@ -158,8 +41,8 @@ pub async fn session_trace(
                 let origin = obj
                     .get("name")
                     .and_then(|v| v.as_str())
-                    .and_then(|n| state.tool_registry.origin_of(n))
-                    .map(|o| o.as_str());
+                    .and_then(|n| state.tool_registry.get(n))
+                    .map(|_| "builtin");
                 if let Some(o) = origin {
                     obj.insert("origin".to_string(), json!(o));
                 }

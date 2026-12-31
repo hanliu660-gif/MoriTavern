@@ -6,6 +6,7 @@
 // 插入深度与 scan_depth 分栏、留空不提交该键)。
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
+import { ref } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
 
 const memStorage = new Map<string, string>();
@@ -80,6 +81,41 @@ describe('WorldBooksModal 组件(M5 补测)', () => {
     expect(wrapper.text()).not.toContain('暂无独立世界书');
     expect(wrapper.findAll('.sv-wb-row').length).toBe(2);
     expect(wrapper.text()).toContain('设定集');
+  });
+
+  it('阅读窗口从条目逐级返回，在两本世界书之间往返保留各自的未保存条目', async () => {
+    setActivePinia(createPinia());
+    const store = useAppStore();
+    store.loadWorldBooks = vi.fn().mockResolvedValue(undefined);
+    store.worldBooksOpen = true;
+    store.worldBooks = ['甲', '乙'].map(id => ({
+      id, name: id, entry_count: 0, enabled: true, source: 'upload', created_at: '2026-10-11T00:00:00Z',
+    }));
+    vi.mocked(getWorldBookEntries).mockImplementation(async () => []);
+    const wrapper = mount(WorldBooksModal, { global: { provide: { readerMode: ref(true) } } });
+    await flushPromises();
+    const open = async (index: number) => {
+      const button = wrapper.findAll('button').filter(b => b.text() === '条目')[index];
+      await button.trigger('click');
+      await flushPromises();
+    };
+    for (const index of [0, 1]) {
+      await open(index);
+      const add = wrapper.findAll('button').find(b => b.text().includes('新增条目'));
+      if (!add) throw new Error('缺新增条目按钮');
+      await add.trigger('click');
+      if (index) await add.trigger('click');
+      await wrapper.get('[aria-label="上一级"]').trigger('click');
+      expect(store.worldBooksOpen).toBe(true);
+      expect(wrapper.findAll('.sv-wb-row')).toHaveLength(2);
+    }
+    for (const index of [0, 1]) {
+      await open(index);
+      expect(wrapper.findAll('.sv-wb-entry')).toHaveLength(index + 1);
+      await wrapper.get('[aria-label="上一级"]').trigger('click');
+    }
+    expect(getWorldBookEntries).toHaveBeenCalledTimes(2);
+    wrapper.unmount();
   });
 
   it('点击关闭置 worldBooksOpen=false', async () => {
@@ -357,4 +393,31 @@ describe('WorldBooksModal 组件(M5 补测)', () => {
     await flushPromises();
     expect(store.updateWorldBook).toHaveBeenCalledWith('wb-on', { enabled: false });
   });
+});
+
+it('内嵌世界书保存失败保留并显示正在编辑的词条，可按原内容直接重试', async () => {
+  setActivePinia(createPinia());
+  const store = useAppStore();
+  vi.spyOn(store, 'loadWorldBooks').mockResolvedValue(undefined);
+  store.currentCharacterId = 'c1';
+  const entry = { id: 1, comment: '原文', keys: ['雨'], constant: false, enabled: true, content: '天气', position: 1 };
+  vi.mocked(getCharacterWorldEntries).mockResolvedValueOnce([entry]);
+  vi.mocked(saveCharacterWorldEntries).mockRejectedValueOnce(new Error('断开')).mockResolvedValueOnce([entry]);
+  const wrapper = mount(WorldBooksModal);
+  try {
+    await flushPromises();
+    const button = (text: string) => wrapper.findAll('button').find(b => b.text().includes(text))!;
+    await button('编辑词条').trigger('click');
+    await wrapper.get('.wb-expand-btn').trigger('click');
+    await wrapper.get('input.sv-wb-comment').setValue('保留新内容');
+    await button('保存角色卡世界书').trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain('断开');
+    expect((wrapper.get('input.sv-wb-comment').element as HTMLInputElement).value).toBe('保留新内容');
+    await button('保存角色卡世界书').trigger('click');
+    await flushPromises();
+    expect(saveCharacterWorldEntries).toHaveBeenLastCalledWith(
+      'c1', expect.arrayContaining([expect.objectContaining({ comment: '保留新内容' })]), [], [],
+    );
+  } finally { wrapper.unmount(); }
 });

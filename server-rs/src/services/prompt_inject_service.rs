@@ -1,5 +1,5 @@
-// 提示词注入服务:简单模式(字数/转述/对话/视角)+ 复杂模式楼层系统
-// 持久化到 data/prompt_floors.json;全局作用域,所有会话生效。
+// 兼容读取历史配置。当前预设的选择保存在预设库索引，不回写旧文件。
+use super::preset_library_service::{PresetLibraryEntry, PresetLibraryService};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -29,7 +29,19 @@ pub struct PromptInjectService {
 impl PromptInjectService {
     pub fn new(data_dir: PathBuf) -> Self {
         let config = PromptInjectConfig::load(&data_dir);
-        PromptInjectService { data_dir, config }
+        let mut service = PromptInjectService { data_dir, config };
+        if let Some(selected) = PresetLibraryService::selected_entry(&service.data_dir) {
+            service.select(selected.as_ref());
+        }
+        service
+    }
+
+    /// 只在索引写入成功后更新内存快照，绝不重写旧配置文件。
+    pub(crate) fn select(&mut self, entry: Option<&PresetLibraryEntry>) -> PromptInjectConfig {
+        self.config.mode = InjectMode::StPreset;
+        self.config.active_preset_id = entry.map(|p| p.id.clone());
+        self.config.st_preset = entry.map(|p| p.document.clone());
+        self.config.clone()
     }
 
     pub fn get(&self) -> &PromptInjectConfig {
@@ -238,10 +250,24 @@ impl Default for PromptInjectConfig {
 }
 
 impl PromptInjectConfig {
+    /// 旧配置仅用于资料往返。按白名单生成请求快照，不改全局配置或预设文档。
+    /// 角色绑定在同一快照上解析，未选择酒馆预设时使用内置模板。
+    pub fn tavern_snapshot(&self) -> Self {
+        let mut snapshot = Self {
+            mode: InjectMode::StPreset,
+            ..Self::default()
+        };
+        if self.mode == InjectMode::StPreset {
+            snapshot.st_preset.clone_from(&self.st_preset);
+            snapshot.active_preset_id.clone_from(&self.active_preset_id);
+        }
+        snapshot
+    }
+
     /// 从 data/prompt_floors.json 加载;缺失回退默认,损坏记录日志后回退默认(不静默归零)
     pub fn load(data_dir: &Path) -> Self {
         let path = data_dir.join("prompt_floors.json");
-        let mut cfg = match std::fs::read_to_string(&path) {
+        match std::fs::read_to_string(&path) {
             Ok(text) => match serde_json::from_str::<PromptInjectConfig>(&text) {
                 Ok(cfg) => cfg,
                 Err(e) => {
@@ -260,31 +286,6 @@ impl PromptInjectConfig {
                 );
                 PromptInjectConfig::default()
             }
-        };
-        // 旧数据迁移:有 banned_words 词条且 banned_prompt 为空 → 迁移为纯文本提示词
-        cfg.migrate_banned_words();
-        cfg
-    }
-
-    /// 旧数据迁移:把 banned_words 词条表迁移为 banned_prompt 纯文本提示词
-    /// 迁移后清空 banned_words,避免后续双重注入
-    pub fn migrate_banned_words(&mut self) {
-        if self.simple.banned_prompt.trim().is_empty() && !self.simple.banned_words.is_empty() {
-            let words: Vec<String> = self
-                .simple
-                .banned_words
-                .iter()
-                .map(|b| b.word.trim().to_string())
-                .filter(|w| !w.is_empty())
-                .collect();
-            if !words.is_empty() {
-                self.simple.banned_prompt = format!(
-                    "输出中禁止出现以下词语,若涉及请用含义相近、更得体的表达替换:{}",
-                    words.join("、")
-                );
-            }
-            // 清空旧词条表,防止双重注入
-            self.simple.banned_words.clear();
         }
     }
 
@@ -580,41 +581,15 @@ mod tests {
     }
 
     #[test]
-    fn migrate_legacy_banned_words_to_prompt() {
-        // load() 迁移:旧 banned_words → banned_prompt,并清空旧表
-        let mut cfg = PromptInjectConfig::default();
-        cfg.simple.banned_words_enabled = true;
-        cfg.simple.banned_words = vec![
-            BannedWordEntry {
-                word: "笨蛋".into(),
-                replacement: "傻瓜".into(),
-            },
-            BannedWordEntry {
-                word: "脏话".into(),
-                replacement: String::new(),
-            },
-        ];
-        cfg.migrate_banned_words();
-        assert!(
-            cfg.simple.banned_prompt.contains("笨蛋、脏话"),
-            "迁移后提示词: {}",
-            cfg.simple.banned_prompt
-        );
-        assert!(cfg.simple.banned_words.is_empty(), "迁移后应清空旧词条表");
-    }
-
-    #[test]
-    fn migrate_skipped_when_prompt_exists() {
-        // banned_prompt 已有内容时不迁移(保护用户手动写的提示词)
-        let mut cfg = PromptInjectConfig::default();
-        cfg.simple.banned_prompt = "自定义提示词".to_string();
-        cfg.simple.banned_words = vec![BannedWordEntry {
-            word: "笨蛋".into(),
-            replacement: "傻瓜".into(),
-        }];
-        cfg.migrate_banned_words();
-        assert_eq!(cfg.simple.banned_prompt, "自定义提示词");
-        assert!(!cfg.simple.banned_words.is_empty(), "有提示词时不清空旧表");
+    fn archive_roundtrip_keeps_words_and_whitespace_without_synthesizing_prompt() {
+        let raw = r#"{"mode":"simple","simple":{"banned_words":[{"word":"词条","replacement":"原文"}],"banned_prompt":"  \n"},"floors":[]}"#;
+        let cfg: PromptInjectConfig = serde_json::from_str(raw).unwrap();
+        let dir = crate::utils::test_support::TempDataDir::new("archived-words");
+        cfg.save(dir.path()).unwrap();
+        let stored = PromptInjectConfig::load(dir.path());
+        assert_eq!(stored.simple.banned_words[0].word, "词条");
+        assert_eq!(stored.simple.banned_words[0].replacement, "原文");
+        assert_eq!(stored.simple.banned_prompt, "  \n");
     }
 
     #[test]

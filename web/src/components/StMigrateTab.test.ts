@@ -49,19 +49,20 @@ describe('ST 迁移与双向导出组件渲染', () => {
 
   it('StNativeExportPanel 展示全部 7 类 ST 原生格式导出卡片', async () => {
     const html = await renderComp(StNativeExportPanel);
-    expect(html).toContain('角色卡（PNG V2/V3）');
-    expect(html).toContain('聊天记录（.jsonl）');
-    expect(html).toContain('独立世界书（JSON）');
-    expect(html).toContain('ST 原生预设（OpenAI Settings）');
-    expect(html).toContain('全局正则（ST 驼峰数组）');
-    expect(html).toContain('快速回复（QR v2 JSON）');
-    expect(html).toContain('人设面具（Persona JSON）');
+    expect(html).toContain('角色卡');
+    expect(html).toContain('会话');
+    expect(html).toContain('独立世界书');
+    expect(html).toContain('预设');
+    expect(html).toContain('全局正则');
+    expect(html).toContain('快速回复');
+    expect(html).toContain('人设面具');
   });
 
   it('ImportBundleModal 渲染现代化 4 页签结构', async () => {
     const html = await renderComp(ImportBundleModal);
-    expect(html).toContain('生态一键迁入');
+    expect(html).toContain('整库迁入');
     expect(html).toContain('文件导入');
-    expect(html).toContain('备份导出');
+    expect(html).toContain('导出配置包');
+    expect(html).toContain('单项导出');
   });
 });

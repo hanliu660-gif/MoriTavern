@@ -1,9 +1,9 @@
 //! 标准 WebDAV 客户端（兼容飞牛 fnOS / 坚果云 / Alist / Nextcloud，支持自定义同步范围与端到端加密 MORIENC1）。
 use super::e2ee::{decrypt_blob, derive_webdav_passphrase_key, encrypt_blob, is_encrypted_blob};
 use super::{
-    apply_sync_bundle_mirror, apply_sync_bundle_scoped, decode_bundle_bytes, encode_bundle_gz,
-    export_sync_bundle_scoped, prune_orphan_media_scoped, resolve_existing_media_path,
-    resolve_media_path, scan_media_manifest_scoped, SyncConfig, SyncManifest, SyncReport,
+    apply_sync_bundle_mirror_scoped, apply_sync_bundle_scoped, decode_bundle_bytes,
+    encode_bundle_gz, export_sync_bundle_scoped, resolve_existing_media_path, resolve_media_path,
+    scan_media_manifest_scoped, SyncConfig, SyncManifest, SyncReport,
 };
 use crate::models::db::Db;
 use reqwest::{Client, Method, StatusCode};
@@ -32,6 +32,24 @@ fn normalized_base(raw: &str) -> Result<String, String> {
         return Err("WebDAV 地址必须以 http:// 或 https:// 开头".into());
     }
     Ok(url.to_string())
+}
+
+fn object_id(value: &str) -> Result<&str, String> {
+    uuid::Uuid::parse_str(value).map_err(|_| "WebDAV 清单对象编号无效")?;
+    Ok(value)
+}
+fn media_url(base: &str, manifest: &SyncManifest, rel: &str) -> Result<String, String> {
+    let mut url = reqwest::Url::parse(base).map_err(|_| "无效的 WebDAV 地址")?;
+    let (folder, name) = rel.split_once('/').ok_or("媒体路径无效")?;
+    let object = match manifest.media_objects.get(rel) {
+        Some(id) => format!("sync-{}.bin", object_id(id)?),
+        None => name.to_owned(),
+    };
+    url.path_segments_mut()
+        .map_err(|_| "WebDAV 目录无效")?
+        .pop_if_empty()
+        .extend(["media", folder, &object]);
+    Ok(url.into())
 }
 
 async fn ensure_dir(client: &Client, url: &str, user: &str, pass: &str) -> Result<(), String> {
@@ -67,6 +85,15 @@ async fn get_bytes(
     user: &str,
     pass: &str,
 ) -> Result<Option<Vec<u8>>, String> {
+    Ok(get_versioned(client, url, user, pass).await?.0)
+}
+
+async fn get_versioned(
+    client: &Client,
+    url: &str,
+    user: &str,
+    pass: &str,
+) -> Result<(Option<Vec<u8>>, Option<reqwest::header::HeaderValue>), String> {
     let mut req = client.get(url);
     if !user.is_empty() {
         req = req.basic_auth(user, Some(pass));
@@ -76,7 +103,7 @@ async fn get_bytes(
         .await
         .map_err(|e| format!("拉取 WebDAV 文件失败: {e}"))?;
     if resp.status() == StatusCode::NOT_FOUND {
-        return Ok(None);
+        return Ok((None, None));
     }
     if !resp.status().is_success() {
         return Err(format!(
@@ -84,8 +111,16 @@ async fn get_bytes(
             resp.status().as_u16()
         ));
     }
+    let version = resp
+        .headers()
+        .get(reqwest::header::ETAG)
+        .filter(|v| {
+            let b = v.as_bytes();
+            b.len() >= 2 && b.starts_with(b"\"") && b.ends_with(b"\"")
+        })
+        .cloned();
     let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
-    Ok(Some(bytes.to_vec()))
+    Ok((Some(bytes.to_vec()), version))
 }
 
 async fn put_bytes(
@@ -95,11 +130,15 @@ async fn put_bytes(
     pass: &str,
     body: Vec<u8>,
     content_type: &str,
+    condition: Option<(reqwest::header::HeaderName, reqwest::header::HeaderValue)>,
 ) -> Result<(), String> {
     let mut req = client
         .put(url)
         .header("Content-Type", content_type)
         .body(body);
+    if let Some((name, value)) = condition {
+        req = req.header(name, value);
+    }
     if !user.is_empty() {
         req = req.basic_auth(user, Some(pass));
     }
@@ -107,6 +146,9 @@ async fn put_bytes(
         .send()
         .await
         .map_err(|e| format!("上传 WebDAV 文件失败: {e}"))?;
+    if resp.status() == StatusCode::PRECONDITION_FAILED {
+        return Err("另一台设备已更新 WebDAV 清单，请重新同步".into());
+    }
     if !resp.status().is_success() {
         return Err(format!(
             "上传 WebDAV 文件返回 HTTP {}",
@@ -158,6 +200,7 @@ pub async fn test_webdav(cfg: &SyncConfig) -> Result<String, String> {
         &pass,
         b"kedai-sync-ok".to_vec(),
         "text/plain",
+        None,
     )
     .await?;
     let mut del = client.delete(&probe_url);
@@ -233,15 +276,47 @@ pub async fn run_webdav_sync(
     }
 
     let manifest_url = format!("{base}/manifest.json");
-    let bundle_url = format!("{base}/bundle.json.gz");
-    let remote_manifest: SyncManifest =
-        match get_bytes(&client, &manifest_url, &cfg.webdav_username, &pass).await? {
-            Some(bytes) => {
-                let raw = maybe_decrypt(bytes, e2ee_key.as_ref(), WEBDAV_MANIFEST_AAD)?;
-                serde_json::from_slice(&raw).unwrap_or_default()
-            }
-            None => SyncManifest::default(),
-        };
+    // 清单是唯一提交点。先读清单，再按其中的不可变对象名取包，兼容旧版固定文件名。
+    let scope = cfg.scope.with_media(cfg.sync_media);
+    let (before, version) =
+        get_versioned(&client, &manifest_url, &cfg.webdav_username, &pass).await?;
+    let remote_manifest: SyncManifest = match before.clone() {
+        Some(bytes) => {
+            let raw = maybe_decrypt(bytes, e2ee_key.as_ref(), WEBDAV_MANIFEST_AAD)?;
+            serde_json::from_slice(&raw).map_err(|_| "WebDAV 媒体清单不完整，已停止同步")?
+        }
+        None => SyncManifest::default(),
+    };
+    let old_name = match &remote_manifest.bundle_object {
+        Some(id) => format!("bundle-{}.gz", object_id(id)?),
+        None => "bundle.json.gz".into(),
+    };
+    let remote = get_bytes(
+        &client,
+        &format!("{base}/{old_name}"),
+        &cfg.webdav_username,
+        &pass,
+    )
+    .await?
+    .map(|bytes| {
+        let plain = maybe_decrypt(bytes, e2ee_key.as_ref(), WEBDAV_BUNDLE_AAD)?;
+        decode_bundle_bytes(&plain)
+    })
+    .transpose()?;
+    if before.is_some() != remote.is_some() || (dir_mode == "pull" && remote.is_none()) {
+        return Err("WebDAV 快照或媒体清单缺失，已停止同步".into());
+    }
+    if let Some(b) = &remote {
+        if remote_manifest.bundle_object.is_some()
+            && (b.included_scope != remote_manifest.included_scope
+                || remote_manifest.schema_version != 2)
+        {
+            return Err("WebDAV 快照与清单不一致".into());
+        }
+    }
+    for rel in remote_manifest.media.keys() {
+        resolve_media_path(data_dir, images_dir, rel)?;
+    }
 
     let mut report = SyncReport {
         direction: dir_mode.to_string(),
@@ -251,14 +326,53 @@ pub async fn run_webdav_sync(
 
     // 1. Pull 阶段
     if dir_mode == "pull" || dir_mode == "both" {
-        if let Some(bytes) = get_bytes(&client, &bundle_url, &cfg.webdav_username, &pass).await? {
-            let plain = maybe_decrypt(bytes, e2ee_key.as_ref(), WEBDAV_BUNDLE_AAD)?;
-            let remote_bundle = decode_bundle_bytes(&plain)?;
+        if let Some(remote_bundle) = remote.as_ref() {
+            let included =
+                super::safeguards::effective_scope(remote_bundle, &scope, sync_mode == "mirror")?;
+            let mut media = super::media::MediaChanges::default();
+            if included.any_media() {
+                let local = scan_media_manifest_scoped(
+                    data_dir,
+                    images_dir,
+                    &cfg.device_name,
+                    included.avatars,
+                    included.gallery_images,
+                )?;
+                for (rel, entry) in &remote_manifest.media {
+                    if !included.includes_media(rel) || local.media.get(rel) == Some(entry) {
+                        continue;
+                    }
+                    let dest = resolve_media_path(data_dir, images_dir, rel)?;
+                    let bytes = get_bytes(
+                        &client,
+                        &media_url(&base, &remote_manifest, rel)?,
+                        &cfg.webdav_username,
+                        &pass,
+                    )
+                    .await?
+                    .ok_or("WebDAV 媒体清单中的附件缺失，已停止同步")?;
+                    let aad = format!("mori-webdav-media-v1:{rel}");
+                    let plain = maybe_decrypt(bytes, e2ee_key.as_ref(), aad.as_bytes())?;
+                    media.install(&dest, &plain, entry.size, &entry.sha256)?;
+                    report.media_downloaded += 1;
+                }
+            }
+            if sync_mode == "mirror" && included.any_media() {
+                let keep_rels: HashSet<String> = remote_manifest.media.keys().cloned().collect();
+                report.media_deleted += media.stage_prune(
+                    data_dir,
+                    images_dir,
+                    &keep_rels,
+                    included.avatars,
+                    included.gallery_images,
+                )?;
+            }
             let applied = if sync_mode == "mirror" {
-                apply_sync_bundle_mirror(db, data_dir, &remote_bundle)?
+                apply_sync_bundle_mirror_scoped(db, data_dir, remote_bundle, &scope)?
             } else {
-                apply_sync_bundle_scoped(db, data_dir, &remote_bundle, &cfg.scope)?
+                apply_sync_bundle_scoped(db, data_dir, remote_bundle, &scope)?
             };
+            report.script_authorization_reset_ids = applied.script_authorization_reset_ids;
             report.characters_merged = applied.characters_merged;
             report.sessions_merged = applied.sessions_merged;
             report.messages_merged = applied.messages_merged;
@@ -266,72 +380,25 @@ pub async fn run_webdav_sync(
             report.memory_merged = applied.memory_merged;
             report.usage_synced = applied.usage_synced;
             report.configs_updated = applied.configs_updated;
+            report.configs_applied = applied.configs_applied;
+            report.skipped_sessions += applied.skipped_sessions;
+            report.conflicts += applied.conflicts;
+            report.forks += applied.forks;
             report.characters_deleted = applied.characters_deleted;
             report.sessions_deleted = applied.sessions_deleted;
             report.world_books_deleted = applied.world_books_deleted;
             report.backup_created = applied.backup_created;
             report.backup_path = applied.backup_path;
-        } else if sync_mode == "mirror" {
-            return Err("WebDAV 远端尚无同步快照包，已中止镜像拉取以防清空本地数据".into());
-        }
-        if want_media {
-            let local_manifest = scan_media_manifest_scoped(
-                data_dir,
-                images_dir,
-                &cfg.device_name,
-                include_avatars,
-                include_gallery,
-            );
-            for (rel, r_entry) in &remote_manifest.media {
-                let is_avatar = rel.starts_with("avatars/");
-                let is_image = rel.starts_with("images/");
-                if (is_avatar && !include_avatars) || (is_image && !include_gallery) {
-                    continue;
-                }
-                let need = local_manifest
-                    .media
-                    .get(rel)
-                    .is_none_or(|l| l.sha256 != r_entry.sha256);
-                if !need {
-                    continue;
-                }
-                let Ok(dest) = resolve_media_path(data_dir, images_dir, rel) else {
-                    continue;
-                };
-                if let Some(bytes) = get_bytes(
-                    &client,
-                    &format!("{base}/media/{rel}"),
-                    &cfg.webdav_username,
-                    &pass,
-                )
-                .await?
-                {
-                    let aad = format!("mori-webdav-media-v1:{rel}");
-                    let plain = maybe_decrypt(bytes, e2ee_key.as_ref(), aad.as_bytes())?;
-                    if let Some(parent) = dest.parent() {
-                        let _ = std::fs::create_dir_all(parent);
-                    }
-                    if std::fs::write(&dest, &plain).is_ok() {
-                        report.media_downloaded += 1;
-                    }
-                }
-            }
-            if sync_mode == "mirror" {
-                let keep_rels: HashSet<String> = remote_manifest.media.keys().cloned().collect();
-                report.media_deleted += prune_orphan_media_scoped(
-                    data_dir,
-                    images_dir,
-                    &keep_rels,
-                    include_avatars,
-                    include_gallery,
-                );
-            }
+            media.commit();
         }
     }
 
-    // 2. Push 阶段
     if dir_mode == "push" || dir_mode == "both" {
-        let local_bundle = export_sync_bundle_scoped(db, data_dir, &cfg.device_name, &cfg.scope)?;
+        let mut local_bundle = export_sync_bundle_scoped(db, data_dir, &cfg.device_name, &scope)?;
+        if let Some(old) = remote {
+            report.remote_copies +=
+                local_bundle.prepare_push(old, &scope, sync_mode == "mirror", data_dir)?;
+        }
         let gz = encode_bundle_gz(&local_bundle)?;
         let (bundle_payload, bundle_ct) = if let Some(key) = e2ee_key.as_ref() {
             (
@@ -341,23 +408,19 @@ pub async fn run_webdav_sync(
         } else {
             (gz, "application/gzip")
         };
-        put_bytes(
-            &client,
-            &bundle_url,
-            &cfg.webdav_username,
-            &pass,
-            bundle_payload,
-            bundle_ct,
-        )
-        .await?;
-
-        let local_manifest = scan_media_manifest_scoped(
+        let mut local_manifest = scan_media_manifest_scoped(
             data_dir,
             images_dir,
             &cfg.device_name,
             include_avatars,
             include_gallery,
-        );
+        )?;
+        let new_id = uuid::Uuid::new_v4().to_string();
+        local_manifest.included_scope = local_bundle.included_scope.clone();
+        local_manifest.schema_version = 2;
+        local_manifest.bundle_object = Some(new_id.clone());
+        local_manifest.media_objects = remote_manifest.media_objects.clone();
+        let bundle_url = format!("{base}/bundle-{new_id}.gz");
         if want_media {
             for (rel, l_entry) in &local_manifest.media {
                 let need = remote_manifest
@@ -367,44 +430,47 @@ pub async fn run_webdav_sync(
                 if !need {
                     continue;
                 }
-                let Ok(src) = resolve_existing_media_path(data_dir, images_dir, rel) else {
-                    continue;
-                };
-                if let Ok(bytes) = std::fs::read(&src) {
+                let src = resolve_existing_media_path(data_dir, images_dir, rel)?;
+                let bytes = std::fs::read(&src).map_err(|e| format!("读取本机媒体失败：{e}"))?;
+                if super::media::sha256_hex(&bytes) != l_entry.sha256 {
+                    return Err("上传期间媒体已变化，请重新同步".into());
+                }
+                {
                     let payload = if let Some(key) = e2ee_key.as_ref() {
                         let aad = format!("mori-webdav-media-v1:{rel}");
                         encrypt_blob(key, aad.as_bytes(), &bytes)?
                     } else {
                         bytes
                     };
+                    // 每次上传使用独立对象。竞争发布失败时，未引用对象不能覆盖胜出设备的附件。
+                    local_manifest
+                        .media_objects
+                        .insert(rel.clone(), uuid::Uuid::new_v4().to_string());
                     put_bytes(
                         &client,
-                        &format!("{base}/media/{rel}"),
+                        &media_url(&base, &local_manifest, rel)?,
                         &cfg.webdav_username,
                         &pass,
                         payload,
                         "application/octet-stream",
+                        None,
                     )
                     .await?;
                     report.media_uploaded += 1;
                 }
             }
-            if sync_mode == "mirror" {
-                for rel in remote_manifest.media.keys() {
-                    if !local_manifest.media.contains_key(rel)
-                        && delete_remote(
-                            &client,
-                            &format!("{base}/media/{rel}"),
-                            &cfg.webdav_username,
-                            &pass,
-                        )
-                        .await
-                    {
-                        report.media_deleted += 1;
-                    }
-                }
+        }
+        for (rel, entry) in &remote_manifest.media {
+            if !scope.includes_media(rel) || sync_mode != "mirror" {
+                local_manifest
+                    .media
+                    .entry(rel.clone())
+                    .or_insert_with(|| entry.clone());
             }
         }
+        local_manifest
+            .media_objects
+            .retain(|rel, _| local_manifest.media.contains_key(rel));
         let m_bytes = serde_json::to_vec_pretty(&local_manifest).map_err(|e| e.to_string())?;
         let (m_payload, m_ct) = if let Some(key) = e2ee_key.as_ref() {
             (
@@ -416,13 +482,62 @@ pub async fn run_webdav_sync(
         };
         put_bytes(
             &client,
+            &bundle_url,
+            &cfg.webdav_username,
+            &pass,
+            bundle_payload,
+            bundle_ct,
+            None,
+        )
+        .await?;
+
+        if get_bytes(&client, &manifest_url, &cfg.webdav_username, &pass).await? != before {
+            return Err("另一台设备已更新 WebDAV 清单，请重新同步".into());
+        }
+        put_bytes(
+            &client,
             &manifest_url,
             &cfg.webdav_username,
             &pass,
             m_payload,
             m_ct,
+            if before.is_none() {
+                Some((
+                    reqwest::header::IF_NONE_MATCH,
+                    reqwest::header::HeaderValue::from_static("*"),
+                ))
+            } else {
+                version.map(|v| (reqwest::header::IF_MATCH, v))
+            },
         )
         .await?;
+        // 发布成功后才回收不再引用的旧对象。清理失败只会多占空间。
+        if remote_manifest.bundle_object.is_some() {
+            let _ = delete_remote(
+                &client,
+                &format!("{base}/{old_name}"),
+                &cfg.webdav_username,
+                &pass,
+            )
+            .await;
+        }
+        for rel in remote_manifest.media.keys() {
+            let removed = !local_manifest.media.contains_key(rel);
+            let replaced =
+                remote_manifest.media_objects.get(rel) != local_manifest.media_objects.get(rel);
+            if (removed || replaced)
+                && delete_remote(
+                    &client,
+                    &media_url(&base, &remote_manifest, rel)?,
+                    &cfg.webdav_username,
+                    &pass,
+                )
+                .await
+                && removed
+            {
+                report.media_deleted += 1;
+            }
+        }
     }
 
     let enc_tag = if e2ee_key.is_some() { "加密 " } else { "" };

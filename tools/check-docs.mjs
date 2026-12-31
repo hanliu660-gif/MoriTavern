@@ -37,6 +37,7 @@ const JSON_OUT = process.argv.includes('--json');
 // 活文档(2026-09-16 六类体系 + 2026-11-04 裁定分册)
 const CLASSIFIED = [
   'docs/契约.md',
+  'docs/Mori-Plugin-API-v1.md',
   'docs/契约-协议与配置.md',
   'docs/契约-架构与数据.md',
   'docs/功能.md',

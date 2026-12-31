@@ -46,8 +46,49 @@ pub struct GenerateOutput {
     pub model_used: String,
 }
 
+/// 可以补充服务商特有字段，但不能改变用户核对过的请求或把单张修改成批量生成。
+fn merge_extra(body: &mut serde_json::Value, extra: &serde_json::Value) {
+    if let (Some(out), Some(additions)) = (body.as_object_mut(), extra.as_object()) {
+        for (key, value) in additions {
+            if out.contains_key(key)
+                || matches!(
+                    key.as_str(),
+                    "n" | "n_samples"
+                        | "n_iter"
+                        | "batch_size"
+                        | "num_images"
+                        | "width"
+                        | "height"
+                        | "size"
+                        | "model"
+                        | "prompt"
+                        | "negative_prompt"
+                        | "steps"
+                        | "images"
+                        | "image"
+                        | "init_images"
+                        | "reference_image_multiple"
+                        | "reference_strength_multiple"
+                        | "director_reference_images"
+                        | "override_settings"
+                        | "hr_scale"
+                        | "hr_resize_x"
+                        | "hr_resize_y"
+                        | "enable_hr"
+                        | "mask"
+                )
+            {
+                continue;
+            }
+            out.insert(key.clone(), value.clone());
+        }
+    }
+}
+
 pub fn build_http_client(timeout_secs: u64) -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::never())
         .timeout(Duration::from_secs(timeout_secs))
         .user_agent(concat!("Kedai/", env!("CARGO_PKG_VERSION")))
         .build()

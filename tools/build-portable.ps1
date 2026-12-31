@@ -1,21 +1,25 @@
-﻿# 构建正式 Windows 便携目录:dist\MoriTavern-portable\MoriTavern.exe
+﻿# 构建正式 Windows 便携目录:dist\MoriTavern-portable-<version>\MoriTavern.exe
 # -NoWeb:跳过前端构建,复用现有 web/dist(供 build.ps1 接续调用,避免重复构建)
-# -KeepTarget:打包后**保留** server-rs\src-tauri 的 target,供下次增量编译
+# -KeepTarget:打包后**保留** 工作区的 target,供下次增量编译
 #   (默认 False 与旧行为一致;build.ps1 默认传本开关,仅在 -Clean 时不传)
 param(
     [string]$OutputDir = "",
     [switch]$NoWeb,
     [switch]$KeepTarget,
-    # 发布档:--profile dist(thin LTO),产物落 src-tauri\target\dist\。
+    # 发布档:--profile dist(thin LTO),产物落工作区 target\dist\。
     # 由 build.ps1 -Dist 透传;日常构建不加,走 release 档(lto=false)。
     [switch]$Dist
 )
 
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
+& node (Join-Path $Root "tools\mori-version.mjs") --check
+if ($LASTEXITCODE -ne 0) { throw "版本或应用标识不一致，停止打包。" }
 . (Join-Path $Root "tools\Write-BuildStamp.ps1")
+. (Join-Path $Root "launcher/src/Portable.ps1")
+$layout = Get-MoriPortableLayout -Root $Root
 if ([string]::IsNullOrWhiteSpace($OutputDir)) {
-    $OutputDir = Join-Path $Root "dist\MoriTavern-portable"
+    $OutputDir = $layout.Directory
 } elseif (-not [System.IO.Path]::IsPathRooted($OutputDir)) {
     $OutputDir = Join-Path $Root $OutputDir
 }
@@ -25,6 +29,7 @@ if ([string]::IsNullOrWhiteSpace($OutputDir)) {
 # 发布 dist(thin LTO)    → target\dist\
 $ProfileName = if ($Dist) { "dist" } else { "release" }
 $WorkspaceTarget = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $Root "target" }
+if (-not [IO.Path]::IsPathRooted($WorkspaceTarget)) { $WorkspaceTarget = Join-Path $Root $WorkspaceTarget }
 $ProfileDir = Join-Path $WorkspaceTarget $ProfileName
 
 # 统一清理 MSVC vcvars 环境变量,与 build.ps1 / 普通终端保持一致指纹,防止 C 依赖与 19 万行后端级联重编
@@ -41,33 +46,37 @@ try {
             npm install
             if ($LASTEXITCODE -ne 0) { throw "npm install 失败(exit=$LASTEXITCODE)" }
         }
+        $webSourceHash = Get-WebSourceHash -RootPath $Root
         npm run build -w web
         if ($LASTEXITCODE -ne 0) { throw "前端构建失败(exit=$LASTEXITCODE)" }
     } else {
+        $webSourceHash = Get-WebSourceHash -RootPath $Root
         Write-Host "[1/3] 跳过前端构建(-NoWeb),复用现有 web/dist" -ForegroundColor Yellow
         if (-not (Test-Path (Join-Path $Root "web\dist\index.html"))) {
             throw "指定了 -NoWeb 但缺少 web\dist\index.html,请先执行前端构建"
         }
     }
 
+    $frontendHash = Get-KedaiDistHash -Root $Root
+    $sourceHashFile = Join-Path $Root 'web/.build-src-hash'
+    $distHashFile = Join-Path $Root 'web/.build-dist-hash'
+    if ($NoWeb) {
+        if (-not (Test-Path -LiteralPath $sourceHashFile -PathType Leaf) -or
+            -not (Test-Path -LiteralPath $distHashFile -PathType Leaf) -or
+            [IO.File]::ReadAllText($sourceHashFile).Trim() -cne $webSourceHash -or
+            [IO.File]::ReadAllText($distHashFile).Trim() -cne $frontendHash) {
+            throw "前端源码或 web/dist 与上次构建不一致。请去掉 -NoWeb 重新构建。"
+        }
+    } else {
+        Set-Content -LiteralPath $sourceHashFile -Value $webSourceHash -Encoding ASCII
+        Set-Content -LiteralPath $distHashFile -Value $frontendHash -Encoding ASCII
+    }
     Write-Host "[2/3] 编译 Tauri release 可执行文件 ..." -ForegroundColor Green
     # 前端新鲜度检测(同 build.ps1):mori-server 编译期嵌入 web/dist,
-    # 清掉 mori-server 指纹防止增量编译复用旧前端(不触发全量重编)。
-    $DistIndex = Join-Path $Root "web\dist\index.html"
     $DesktopExe = Join-Path $ProfileDir "mori-portable.exe"
-    if ((Test-Path $DistIndex) -and (Test-Path $DesktopExe)) {
-        $distTime = (Get-Item $DistIndex).LastWriteTime
-        $exeTime = (Get-Item $DesktopExe).LastWriteTime
-        # [CLEAN-REMOVED] 2026-10-31:删掉 cargo clean -p mori-server(理由见 build.ps1 同段)。
-        # build.rs 的 rerun-if-changed 已能感知 web/dist 变化;clean 会删光 release/incremental 缓存。
-        Write-Host "[信息] 前端更新由 build.rs 自动触发重编(不再 cargo clean)" -ForegroundColor DarkGray
-    }
-    # 独立二进制名避免已运行的开发版锁住 mori-desktop.exe。
-    # 与 build.ps1 同款处理:cargo 进度写 stderr,PS 5.1 在 EAP=Stop 下会包成
-    # NativeCommandError 中止脚本,且经 powershell -File 调用时退出码可能为 0(失败被吞)。
-    # 经 cmd 内联合并流,成败以退出码判断,保证失败如实传播。
+    # 内嵌资源由 crates/mori-assets/build.rs 按前端内容增量构建。
     $ErrorActionPreference = "Continue"
-    # 占用让位:运行中的 mori-portable.exe(直接跑 src-tauri\target 产物时)会锁住链接目标,
+    # 占用让位:运行中的 mori-portable.exe(直接跑工作区 target 产物时)会锁住链接目标,
     # 导致 cargo 报「failed to remove file ... os error 5」;编译前改名让位,无需杀进程。
     [void](Clear-KedaiLockedBuildArtifact -ExePath $DesktopExe)
     [void](Clear-KedaiLockedBuildArtifact -ExePath (Join-Path $ProfileDir "mori-desktop.exe"))
@@ -85,51 +94,62 @@ if (-not (Test-Path $DesktopExe)) {
 }
 
 Write-Host "[3/3] 组装便携目录 ..." -ForegroundColor Green
-# 优先单文件热替换 MoriTavern.exe(旧进程仍在运行时 Windows 允许对 exe 改名让位,不会因目录句柄被占而 Move-Item 失败),
-# 同时顺手清理已解锁的历史 *.old* 残留文件,保持便携目录干净。
+# 使用版本独立目录，旧版文件、已运行的程序和用户目录不参与归档。
+if ($layout.Version -cne (Get-MoriPortableLayout -Root $Root).Version) {
+    throw "构建期间项目版本已变化，请重新构建。"
+}
 New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
-Get-ChildItem -Path $OutputDir -Filter "MoriTavern*.old*" -ErrorAction SilentlyContinue | ForEach-Object {
-    Remove-Item -Force $_.FullName -ErrorAction SilentlyContinue
+if ((Get-Item -LiteralPath $OutputDir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+    throw "便携版输出目录不能是链接。"
 }
 $targetExe = Join-Path $OutputDir "MoriTavern.exe"
-try {
-    Copy-Item $DesktopExe $targetExe -Force -ErrorAction Stop
-} catch [System.IO.IOException] {
-    $staleExe = Join-Path $OutputDir "MoriTavern.old.exe"
-    if (Test-Path $staleExe) {
-        try {
-            Remove-Item -Force $staleExe -ErrorAction Stop
-        } catch {
-            $staleExe = Join-Path $OutputDir ("MoriTavern.old.{0}.exe" -f [DateTime]::Now.ToString("HHmmss"))
+foreach ($name in @('MoriTavern.exe','MoriTavern.exe.build.json','LICENSE.txt','README.txt')) {
+    $file = Join-Path $OutputDir $name
+    if (Test-Path -LiteralPath $file) {
+        $item = Get-Item -LiteralPath $file -Force
+        if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "便携版文件位置被目录或链接占用，请检查输出目录。"
         }
     }
-    Move-Item $targetExe $staleExe -Force -ErrorAction Stop
-    Copy-Item $DesktopExe $targetExe -Force -ErrorAction Stop
-    Write-Host "[提示] 旧 MoriTavern.exe 正在运行,已热替换为新版本(旧文件改名 $(Split-Path $staleExe -Leaf) 让位,重启应用即生效)" -ForegroundColor Yellow
+}
+# 替换前完整复制到同卷临时文件。若程序仍在运行，请关闭后重试，不挪动旧程序或用户资料。
+$stagedExe = Join-Path $OutputDir ('.mori-' + [guid]::NewGuid().ToString('N') + '.tmp')
+try {
+    Copy-Item -LiteralPath $DesktopExe -Destination $stagedExe -ErrorAction Stop
+    if (Test-Path -LiteralPath $targetExe) {
+        [IO.File]::Replace($stagedExe, $targetExe, "$stagedExe.bak")
+        Remove-Item -LiteralPath "$stagedExe.bak" -Force -ErrorAction SilentlyContinue
+    } else {
+        [IO.File]::Move($stagedExe, $targetExe)
+    }
+} catch {
+    throw "无法替换 MoriTavern.exe，请关闭正在运行的同版本程序、检查输出目录后重试。$($_.Exception.Message)"
+} finally {
+    if (Test-Path -LiteralPath $stagedExe) { Remove-Item -LiteralPath $stagedExe -Force }
 }
 
-# 构建指纹 sidecar:与 dist\mori-server.exe.build.json 同算法,
-# start.ps1 / launcher 启动前比对两者 dist_hash 即可判断测试版与便携版是否同步
-$stampPath = Write-KedaiBuildStamp -Root $Root -ExePath (Join-Path $OutputDir "MoriTavern.exe")
-Write-Host "[指纹] 已写出 $(Split-Path $stampPath -Leaf)" -ForegroundColor Green
+Copy-Item -LiteralPath (Join-Path $Root "LICENSE") -Destination (Join-Path $OutputDir "LICENSE.txt") -Force -ErrorAction Stop
 
 $PortableReadme = @(
+    "森屿自有部分采用 MITNC-1.0，许可全文及上游 MIT 声明见 LICENSE.txt。",
     "MoriTavern（森屿酒馆）Windows 便携版",
     "维护与二次开发：千飞夏 | 基于开源项目 Sata1949/kedai（MIT）深度二次开发",
     "",
     "1. 双击 MoriTavern.exe 启动，无需安装 Node.js 或 Rust。",
     "2. 默认配置与数据保存在 %APPDATA%\io.moritavern.client\data（首次启动可自选数据盘符，与原版 Kedai 隔离共存）。",
-    "3. 若便携目录来自项目根目录，首次启动会幂等复制项目 data；不会删除源数据，也不会覆盖已使用的桌面数据。",
+    "3. 升级前请备份资料。在酒馆设置的「数据与备份」中查看存储位置或恢复备份。",
     "4. 系统需要 Microsoft Edge WebView2 Runtime（Windows 10/11 通常已内置）。"
 )
-$PortableReadme | Set-Content -Path (Join-Path $OutputDir "README.txt") -Encoding UTF8
+$PortableReadme | Set-Content -LiteralPath (Join-Path $OutputDir "README.txt") -Encoding UTF8
+$stampPath = New-MoriBuildStamp -Root $Root -ExePath $targetExe -ExpectedDistHash $frontendHash
+Write-Host "[指纹] 已写出 $(Split-Path $stampPath -Leaf)" -ForegroundColor Green
 
 Write-Host "[OK] 便携目录:$OutputDir" -ForegroundColor Green
 Write-Host "入口:$OutputDir\MoriTavern.exe"
 
 # 打包完成,清除编译产物目录(释放磁盘;下次构建需重新编译)。
 # **默认由 build.ps1 传 -KeepTarget 保留缓存**;只有显式 -Clean 链路才会走到删除。
-# 文件被占用(如 Kedai.exe 仍在运行)时删除可能失败,仅警告不中止。
+# 文件被占用(如 应用仍在运行)时删除可能失败,仅警告不中止。
 # server-rs 产物目录:构建可能把后端产物外置(CARGO_TARGET_DIR)——2026-09-13 批次 1 起跟随;
 # **但外置目录可能与他人共用**(本机 D:\kedai-build 下挂着 Android 构建的 junction 目标
 # android-app-build),整删会连带删掉 → APK 构建报「无法创建目录」。故外置时只清 cargo 子目录。

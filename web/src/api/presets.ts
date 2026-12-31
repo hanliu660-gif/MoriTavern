@@ -1,5 +1,6 @@
 // 多预设库 + ST 完整 messages[] 装配预览 + 会话级作者注 API 封装。
 import { ApiError, apiErrorMessage, authorizedFetch, BASE, request, retryOnUnauthorized } from './client';
+import { checkedRegexScripts } from './regexResponse';
 import type {
   AssembledMessagePreview,
   AuthorNoteConfig,
@@ -7,6 +8,7 @@ import type {
   PresetLibraryMeta,
   PromptInjectConfig,
   StPresetDocument,
+  StPromptOrderEntry,
 } from './types';
 
 export type { PresetLibraryMeta };
@@ -36,6 +38,11 @@ export interface PresetPreviewResponse {
 
 export async function listPresets(): Promise<PresetListResponse> {
   return request<PresetListResponse>('/presets');
+}
+
+export async function getPreset(id: string): Promise<PresetLibraryEntry> {
+  const { preset } = await request<{ preset: PresetLibraryEntry }>(`/presets/${encodeURIComponent(id)}`);
+  return preset;
 }
 
 export async function bindCharacterPreset(
@@ -70,12 +77,20 @@ export async function importPresetFile(
     const code = body.code ?? (res.status === 401 ? 'UNAUTHORIZED' : undefined);
     throw new ApiError(res.status, code, body.error, apiErrorMessage(res.status, code, body.error));
   }
-  return (await res.json()) as PresetImportResponse;
+  const result = await res.json() as PresetImportResponse;
+  const preset = result?.preset;
+  if (result?.ok !== true || !preset?.id || !preset.name || !Array.isArray(preset.document?.prompts) ||
+      !Array.isArray(result.presets) || !Number.isInteger(result.imported_regex) || result.imported_regex < 0 ||
+      (opts?.activate && (result.active_id !== preset.id || !activePresetMatches(result.config, preset.id)))) {
+    throw new Error('服务未确认预设导入结果，请先查看预设库，避免重复导入。');
+  }
+  return result;
 }
 
 export async function updatePreset(
   id: string,
-  patch: { name?: string; document?: StPresetDocument },
+  patch: { name?: string; document?: StPresetDocument } |
+    { switches: { character_id: string; updated_at: number; changes: StPromptOrderEntry[] } },
 ): Promise<{
   ok: boolean;
   preset: PresetLibraryEntry;
@@ -94,16 +109,40 @@ export async function deletePreset(
   return request(`/presets/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
 
-export async function activatePreset(id: string): Promise<{
-  ok: boolean;
-  preset: PresetLibraryEntry;
-  presets: PresetLibraryMeta[];
-  config: PromptInjectConfig;
-}> {
-  return request(`/presets/${encodeURIComponent(id)}/activate`, { method: 'POST' });
+function activePresetMatches(config: PromptInjectConfig | null | undefined, id: string): boolean {
+  return config?.mode === 'st_preset' && config.active_preset_id === id && Array.isArray(config.st_preset?.prompts);
 }
 
-export async function applyPresetSampling(id: string): Promise<{
+export async function activateDefaultPreset() {
+  const result = await request<{
+    ok: boolean;
+    active_id: string | null;
+    presets: PresetLibraryMeta[];
+    config: PromptInjectConfig;
+  }>('/presets/default', { method: 'POST' });
+  if (result?.ok !== true || result.active_id !== null || !Array.isArray(result.presets) ||
+      result.config?.mode !== 'st_preset' || result.config.active_preset_id != null ||
+      result.config.st_preset != null) {
+    throw new Error('未能确认已切回默认预设。');
+  }
+  return result;
+}
+
+export async function activatePreset(id: string) {
+  const result = await request<{
+    ok: boolean;
+    preset: PresetLibraryEntry;
+    presets: PresetLibraryMeta[];
+    config: PromptInjectConfig;
+  }>(`/presets/${encodeURIComponent(id)}/activate`, { method: 'POST' });
+  if (result?.ok !== true || result.preset?.id !== id || !result.preset.name ||
+      !Array.isArray(result.presets) || !activePresetMatches(result.config, id)) {
+    throw new Error('服务未确认切换到所选预设，请重新打开预设库核对。');
+  }
+  return result;
+}
+
+interface SamplingResult {
   ok: boolean;
   applied: string[];
   settings: {
@@ -112,18 +151,30 @@ export async function applyPresetSampling(id: string): Promise<{
     default_max_tokens: number;
     max_context_tokens: number;
   };
-}> {
-  return request(`/presets/${encodeURIComponent(id)}/apply-sampling`, { method: 'POST' });
+}
+
+export async function applyPresetSampling(id: string): Promise<SamplingResult> {
+  const result = await request<SamplingResult>(`/presets/${encodeURIComponent(id)}/apply-sampling`, { method: 'POST' });
+  const s = result?.settings;
+  if (result?.ok !== true || !Array.isArray(result.applied) ||
+      !result.applied.every(field => typeof field === 'string') || !s ||
+      ![s.default_temperature, s.default_top_p, s.default_max_tokens, s.max_context_tokens].every(Number.isFinite)) {
+    throw new Error('服务未确认采样参数已同步，请重新加载设置。');
+  }
+  return result;
 }
 
 export async function getActivePresetRegexScripts(
   characterId?: string | null,
+  reportScope?: (name: string | null) => void,
 ): Promise<import('./types').RegexScript[]> {
   const tail = characterId ? `?character_id=${encodeURIComponent(characterId)}` : '';
-  const res = await request<{ ok: boolean; scripts?: import('./types').RegexScript[] }>(
+  const res = await request<{ ok: boolean; scripts?: import('./types').RegexScript[]; preset_name?: string | null }>(
     `/presets/active-regex${tail}`,
   );
-  return Array.isArray(res.scripts) ? res.scripts : [];
+  const rules = checkedRegexScripts(res);
+  reportScope?.(typeof res.preset_name === 'string' ? res.preset_name : null);
+  return rules;
 }
 
 export async function previewPresetMessages(params?: {

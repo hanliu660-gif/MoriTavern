@@ -154,6 +154,8 @@ describe('th-runtime 统一 JSR v4.13.0 运行时', () => {
     expect(Object.keys(IFRAME_EVENTS)).toHaveLength(9);
     expect(Object.keys(TAVERN_EVENTS)).toHaveLength(82);
     const { ctx } = bootRuntime();
+    expect(vm.runInContext('getScriptId()', ctx)).toBe('script-alpha');
+    expect(vm.runInContext('TavernHelper.getScriptId()', ctx)).toBe('script-alpha');
     const ie = ctx.iframe_events as Record<string, string>;
     const te = ctx.tavern_events as Record<string, string>;
     expect(Object.keys(ie)).toHaveLength(9);
@@ -547,6 +549,7 @@ describe('th-runtime 统一 JSR v4.13.0 运行时', () => {
       characters: [{ id: 'char-1', name: '爱丽丝', avatar_path: '/api/avatars/alice.png' }],
     });
 
+    let book = [{ uid: 1, comment: '条目1', content: '内容1', enabled: true, keys: ['k'] }];
     const { ctx, posted } = bootRuntime(snap, {
       rpcMock: (op, ...args) => {
         rpcCalls.push({ op, args });
@@ -555,9 +558,15 @@ describe('th-runtime 统一 JSR v4.13.0 运行时', () => {
         if (op === 'replace-tavern-regexes' || op === 'preset-replace') return Promise.resolve({ ok: true });
         if (op === 'preset-load') return Promise.resolve({ ok: true, loaded: true });
         if (op === 'chat-worldbook-get-or-create') return Promise.resolve('chat_sess-1');
-        if (op === 'lorebook-entries') return Promise.resolve([{ uid: 1, comment: '条目1', content: '内容1', enabled: true, keys: ['k'] }]);
-        if (op === 'lorebook-create') return Promise.resolve({ created: 1, entries: [{ uid: 1, comment: '条目1', content: '内容1', enabled: true, keys: ['k'] }, { uid: 2, comment: '条目2', content: '内容2', enabled: true, keys: [] }] });
-        if (op === 'lorebook-delete') return Promise.resolve({ ok: true, deleted: 1, entries: [{ uid: 1, comment: '条目1', content: '内容1', enabled: true, keys: ['k'] }] });
+        if (op === 'lorebook-entries') return Promise.resolve(book);
+        if (op === 'lorebook-create') {
+          book = [...book, { uid: 2, comment: '条目2', content: '内容2', enabled: true, keys: [] }];
+          return Promise.resolve({ created: 1, entries: book });
+        }
+        if (op === 'lorebook-delete') {
+          book = book.filter(e => e.uid !== 1);
+          return Promise.resolve({ ok: true, deleted: 1, entries: book });
+        }
         return Promise.resolve(null);
       },
     });
@@ -596,7 +605,7 @@ describe('th-runtime 统一 JSR v4.13.0 运行时', () => {
     await th.setPreset('in_use', { settings: { temperature: 0.5 } });
     expect((th.getPreset('in_use') as { settings: { temperature: number } }).settings.temperature).toBe(0.5);
     expect(th.loadPreset('Story')).toBe(true);
-    expect(th.getLoadedPresetName()).toBe('Story');
+    await vi.waitFor(() => expect(th.getLoadedPresetName()).toBe('Story'));
 
     // 5. Audio API (8 modern + 5 legacy)
     th.replaceAudioList('bgm', [{ title: 'Battle', url: '/bgm/battle.mp3' }]);
@@ -633,5 +642,185 @@ describe('th-runtime 统一 JSR v4.13.0 运行时', () => {
     expect(th.formatAsDisplayedMessage('**粗体** [TAG]展示[/TAG]', { message_id: 0 })).toContain('<strong>粗体</strong>');
     await th.refreshOneMessage(0);
     expect(posted.some((m) => m.type === 'refresh-message' && m.message_id === 0)).toBe(true);
+  });
+});
+
+describe('世界书脚本写入回执', () => {
+  const initial = [{ uid: 4, comment: '甲' }, { uid: 9, comment: '乙' }];
+  const add = [{ name: '丙' }];
+  const remove = (e: { uid: number }) => e.uid === 4;
+  const runtime = (rpcMock: (op: string, ...args: unknown[]) => Promise<unknown>) =>
+    bootRuntime(makeSnapshot(), { rpcMock }).ctx.TavernHelper as Record<string, (...args: unknown[]) => Promise<unknown>>;
+
+  it.each([
+    ['拒绝', (): unknown => ({ ok: false, entries: [], reason: '无权限' }), 'rejected'],
+    ['布尔拒绝', (): unknown => false, 'rejected'],
+    ['缺失', (): unknown => null, 'unavailable'],
+    ['取消', (): unknown => { throw new DOMException('取消', 'AbortError'); }, 'cancelled'],
+    ['异常', (): unknown => { throw new Error('错误'); }, 'error'],
+    ['超时', (): unknown => { throw new Error('tavern-call 超时(宿主未响应)'); }, 'timeout'],
+  ] as const)('%s后新增和删除均返回零变更，不尝试整书覆盖或污染缓存', async (_kind, fail, code) => {
+    let connected = true;
+    const writes: string[] = [];
+    const th = runtime(async (op) => {
+      if (op === 'lorebook-entries') return connected ? initial : null;
+      writes.push(op);
+      return fail();
+    });
+    const old = await th.getWorldbook('主世界书');
+    expect(await th.createWorldbookEntries('主世界书', add)).toMatchObject({
+      ok: false, code, reason: expect.any(String), new_entries: [], worldbook: old,
+    });
+    expect(await th.deleteWorldbookEntries('主世界书', remove)).toMatchObject({
+      ok: false, code, reason: expect.any(String), deleted_entries: [], worldbook: old,
+    });
+    expect(writes).toEqual(['lorebook-create', 'lorebook-delete']);
+    connected = false;
+    expect(await th.getWorldbook('主世界书')).toEqual(old);
+  });
+
+  it('部分成功按实际 UID 差集回执，不按输入长度或返回顺序推断', async () => {
+    let book = initial;
+    const th = runtime(async (op) => {
+      if (op === 'lorebook-entries') return book;
+      if (op === 'lorebook-create') {
+        book = [{ uid: 12, comment: '丙' }, ...book];
+        return { created: 1, entries: book };
+      }
+      book = book.filter(e => e.uid !== 4);
+      return { ok: true, deleted: 1, entries: book };
+    });
+    const created = await th.createWorldbookEntries('主世界书', [...add, { name: '丁' }]);
+    expect(created).toMatchObject({ code: 'partial', new_entries: [{ uid: 12 }], worldbook: await th.getWorldbook('主世界书') });
+    const deleted = await th.deleteWorldbookEntries('主世界书', (e: { uid: number }) => e.uid < 10);
+    expect(deleted).toMatchObject({ code: 'partial', deleted_entries: [{ uid: 4 }], worldbook: await th.getWorldbook('主世界书') });
+  });
+
+  it('拒绝后可重试，并发重复请求只提交一次，不把整本书当作空批新增', async () => {
+    let book = initial;
+    let allow = false;
+    const writes: string[] = [];
+    const th = runtime(async (op) => {
+      if (op === 'lorebook-entries') return book;
+      writes.push(op);
+      if (!allow) return { ok: false };
+      if (op === 'lorebook-create') {
+        book = [...book, { uid: book.length + 10, comment: '丙' }];
+        return { created: 1, entries: book };
+      }
+      book = book.filter(e => e.uid !== 4);
+      return { ok: true, deleted: 1, entries: book };
+    });
+    const create = () => th.createWorldbookEntries('主世界书', add);
+    const del = () => th.deleteWorldbookEntries('主世界书', remove);
+    await create();
+    await del();
+    allow = true;
+    expect((await Promise.all([create(), create()]))[0]).toMatchObject({ new_entries: [{ uid: 12 }] });
+    expect(await th.createWorldbookEntries('主世界书', [])).toMatchObject({ new_entries: [] });
+    expect((await Promise.all([del(), del()]))[0]).toMatchObject({ deleted_entries: [{ uid: 4 }] });
+    expect(await del()).toMatchObject({ deleted_entries: [] });
+    expect(writes).toEqual(['lorebook-create', 'lorebook-delete', 'lorebook-create', 'lorebook-delete']);
+    expect(book.map(e => e.uid)).toEqual([9, 12]);
+  });
+
+  it('相同并发新增从读取基线开始合并，不因第二次读得较晚重复提交', async () => {
+    let reads = 0;
+    let writes = 0;
+    const th = runtime(async op => {
+      if (op === 'lorebook-entries') {
+        ++reads;
+        if (reads > 1) await new Promise(resolve => setTimeout(resolve, 5));
+        return initial;
+      }
+      ++writes;
+      return { created: 1, entries: [...initial, { uid: 10, comment: '丙' }] };
+    });
+    await Promise.all([th.createWorldbookEntries('主世界书', add), th.createLorebookEntries('主世界书', add)]);
+    expect(writes).toBe(1);
+  });
+
+  it('响应丢失后重试先核对上次新增是否已经入库，含装饰器也不重写', async () => {
+    for (const content of ['正文', '@@depth 1\n正文']) {
+      let book: Array<{ uid: number; comment: string; content?: string }> = initial;
+      let writes = 0;
+      const th = runtime(async (op) => {
+        if (op === 'lorebook-entries') return book;
+        writes++;
+        book = [...book, { uid: 10, comment: '丙', content: '正文' }];
+        throw new Error('timeout');
+      });
+      const draft = [{ name: '丙', content }];
+      await th.createWorldbookEntries('主世界书', draft);
+      await th.createWorldbookEntries('主世界书', draft);
+      expect(writes).toBe(1);
+      expect(await th.getWorldbook('主世界书')).toMatchObject([{ uid: 4 }, { uid: 9 }, { uid: 10 }]);
+    }
+  });
+
+  it('宿主声称已删除或新增，返回的书仍为原 UID 时不得报成功', async () => {
+    const th = runtime(async op => op === 'lorebook-entries' ? initial : {
+      ok: true, deleted: 1, created: 1, created_ids: [4], entries: initial,
+    });
+    expect(await th.deleteWorldbookEntries('主世界书', remove)).toMatchObject({ ok: false, deleted_entries: [] });
+    expect(await th.createWorldbookEntries('主世界书', add)).toMatchObject({ ok: false, new_entries: [] });
+  });
+
+  it('无应答时新增和删除均能结束等待并保留原书', async () => {
+    vi.useFakeTimers();
+    try {
+      const th = runtime(async op => op === 'lorebook-entries' ? initial : new Promise(() => {}));
+      const pending = Promise.all([th.createWorldbookEntries('主世界书', add), th.deleteWorldbookEntries('主世界书', remove)]);
+      await vi.advanceTimersByTimeAsync(16_000);
+      const [created, deleted] = await pending;
+      expect(created).toMatchObject({ code: 'timeout', new_entries: [] });
+      expect(deleted).toMatchObject({ code: 'timeout', deleted_entries: [] });
+      expect(await th.getWorldbook('主世界书')).toMatchObject([{ uid: 4 }, { uid: 9 }]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('会话书绑定被拒绝后不在脚本内凭空创建书名', async () => {
+    const { ctx } = bootRuntime(makeSnapshot({
+      worldbooks: { all: [], global: [], char: { primary: null, additional: [] }, chat: null },
+    }), { rpcMock: async () => ({ ok: false }) });
+    const th = ctx.TavernHelper as Record<string, (...args: unknown[]) => unknown>;
+    expect(await th.getOrCreateChatWorldbook('临时')).toBeNull();
+    expect(th.getChatWorldbookName()).toBeNull();
+    expect(th.getWorldbookNames()).toEqual([]);
+  });
+
+  it('读失败时不使用旧副本实施删除或覆盖', async () => {
+    let read = true;
+    const writes: string[] = [];
+    const th = runtime(async op => {
+      if (op === 'lorebook-entries') return read ? initial : null;
+      writes.push(op);
+      return { ok: true };
+    });
+    const old = await th.getWorldbook('主世界书');
+    read = false;
+    expect(await th.deleteWorldbookEntries('主世界书', remove)).toMatchObject({ ok: false, deleted_entries: [], worldbook: old });
+    expect(await th.updateWorldbookWith('主世界书', () => [])).toEqual(old);
+    expect(writes).toEqual([]);
+  });
+
+  it('V2 兼容接口与 V3 更新拒绝时保留最后确认状态，不返回草稿', async () => {
+    let read = true;
+    const th = runtime(async op => {
+      if (op === 'lorebook-entries') return read ? initial : null;
+      return { ok: false, reason: '无权限', entries: [] };
+    });
+    const v2 = await th.getLorebookEntries('主世界书');
+    const v3 = await th.getWorldbook('主世界书');
+    const edit = (entries: { content: string }[]) => { entries[0].content = '草稿'; };
+    expect(await th.createLorebookEntries('主世界书', add)).toMatchObject({ ok: false, created: 0, entries: v2 });
+    expect(await th.updateLorebookEntriesWith('主世界书', edit)).toEqual(v2);
+    expect(await th.updateWorldbookWith('主世界书', edit)).toEqual(v3);
+    await th.replaceWorldbook('主世界书', []);
+    read = false;
+    expect(await th.getWorldbook('主世界书')).toEqual(v3);
+    expect(await th.getOrCreateChatWorldbook('另一本')).toEqual('聊天书');
   });
 });

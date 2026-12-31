@@ -49,7 +49,17 @@ export async function updateSessionBranchMeta(
 
 export async function getCharacterBookshelf(): Promise<CharacterBookshelfStat[]> {
   const res = await request<{ ok: boolean; stats: CharacterBookshelfStat[] }>('/characters/bookshelf');
-  return res.stats ?? [];
+  if (res?.ok !== true || !Array.isArray(res.stats)) throw new Error('未能读取角色书架。');
+  const seen = new Set<string>();
+  for (const item of res.stats) {
+    if (!item || typeof item.character_id !== 'string' || !item.character_id.trim() || seen.has(item.character_id)
+      || !Array.isArray(item.tags) || !item.tags.every(t => typeof t === 'string')
+      || ![item.session_count, item.message_count, item.total_chars].every(n => Number.isSafeInteger(n) && n >= 0)) {
+      throw new Error('书架数据不完整，请重新读取。');
+    }
+    seen.add(item.character_id);
+  }
+  return res.stats;
 }
 
 export async function fetchCleanChatExport(

@@ -83,6 +83,94 @@ async fn history_fixture(app: &axum::Router, name: &str, messages: Value) -> Str
 }
 
 #[tokio::test]
+async fn history_compact_only_omits_equal_display_and_keeps_macro_order() {
+    let app = test_app();
+    let sid = history_fixture(
+        app,
+        "历史去重.json",
+        json!([
+            { "role": "user", "content": "普通中文", "extra": {"note":"原始附件"} },
+            { "role": "assistant", "content": "{{setvar::色彩::青}}" },
+            { "role": "system", "content": "普通插入" },
+            { "role": "assistant", "content": "{{getvar::色彩}}/{{lastMessage}}" },
+            { "role": "user", "content": r"\{保留\}" },
+            { "role": "assistant", "content": "<BOT> 对 <USER> 说" },
+            { "role": "system", "content": "结尾" }
+        ]),
+    )
+    .await;
+    let url = format!("/api/chat/history?session_id={sid}");
+    let (status, legacy) = send_json(app, "GET", &url, json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, compact) = send_json(app, "GET", &format!("{url}&compact=true"), json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    let full = legacy["messages"].as_array().unwrap();
+    assert_eq!(full.len(), 7);
+    assert!(full.iter().all(|m| m.get("content_display").is_some()));
+    assert_eq!(full[1]["content_display"], "");
+    assert_eq!(full[3]["content_display"], "青/普通插入");
+    assert_eq!(full[4]["content_display"], "{保留}");
+    assert_ne!(full[5]["content_display"], full[5]["content"]);
+    let short = compact["messages"].as_array().unwrap();
+    assert_eq!(short.len(), full.len());
+    for (item, expected) in short.iter().zip(full) {
+        let mut actual = item.clone();
+        if expected["content"] == expected["content_display"] {
+            assert!(actual.get("content_display").is_none());
+            actual["content_display"] = actual["content"].clone();
+        }
+        assert_eq!(&actual, expected);
+    }
+    let (_, again) = send_json(app, "GET", &format!("{url}&compact=false"), json!({})).await;
+    assert_eq!(legacy, again);
+}
+
+#[tokio::test]
+async fn history_compact_plain_empty_and_session_count_contracts() {
+    let app = test_app();
+    let empty = history_fixture(app, "空历史.json", json!([])).await;
+    let plain = history_fixture(
+        app,
+        "普通历史.json",
+        json!([
+            { "role": "user", "content": "提问" },
+            { "role": "assistant", "content": "回答", "extra": { "idx": 3 } }
+        ]),
+    )
+    .await;
+    for (sid, count) in [(&empty, 0), (&plain, 2)] {
+        let path = format!("/api/chat/history?session_id={sid}&compact=true");
+        let (status, body) = send_json(app, "GET", &path, json!({})).await;
+        assert_eq!(status, StatusCode::OK);
+        let rows = body["messages"].as_array().unwrap();
+        assert_eq!(rows.len(), count);
+        assert!(rows.iter().all(|r| r.get("content_display").is_none()));
+        let (status, list) = send_json(app, "GET", "/api/chat/sessions", json!({})).await;
+        assert_eq!(status, StatusCode::OK);
+        let item = list["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["id"] == *sid)
+            .unwrap();
+        assert_eq!(item["message_count"], count);
+        assert!(item["character_name"].is_string());
+        let cid = item["character_id"].as_str().unwrap();
+        let by_character = format!("/api/chat/sessions?character_id={cid}");
+        let (_, scoped) = send_json(app, "GET", &by_character, json!({})).await;
+        assert!(scoped["sessions"][0].get("message_count").is_none());
+    }
+    let (status, _) = send_json(
+        app,
+        "GET",
+        "/api/chat/history?session_id=missing&compact=true",
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn history_display_uses_raw_exclusive_prefix_in_message_order() {
     let app = test_app();
     let first =
@@ -536,7 +624,7 @@ async fn multi_greeting_seed_and_switch() {
     let m99 = h99["messages"].as_array().unwrap();
     assert_eq!(m99[0]["content"], json!("备用开场C"));
 
-    // 会话内切换(regreet):先发一条用户消息,再切换为备用开场A
+    // 会话内切换(regreet):已开始的会话必须保留，在另一个未编辑的会话中正常切换
     let sid = s0["id"].as_str().unwrap().to_string();
     let (status, _) = send_json(
         app,
@@ -546,6 +634,23 @@ async fn multi_greeting_seed_and_switch() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
+    let history = format!("/api/chat/history?session_id={sid}");
+    let (_, before) = send_json(app, "GET", &history, json!({})).await;
+    assert!(before["messages"].as_array().unwrap().len() > 1);
+    let (rejected, _) = send_json(
+        app,
+        "POST",
+        &format!("/api/chat/sessions/{sid}/regreet"),
+        json!({"greeting_index":1}),
+    )
+    .await;
+    assert_eq!(rejected, StatusCode::CONFLICT);
+    let (_, after) = send_json(app, "GET", &history, json!({})).await;
+    assert_eq!(
+        after["messages"], before["messages"],
+        "不得覆盖已开始的故事"
+    );
+    let sid = s2["id"].as_str().unwrap().to_string();
     let (_, regreet) = send_json(
         app,
         "POST",
@@ -554,7 +659,7 @@ async fn multi_greeting_seed_and_switch() {
     )
     .await;
     assert_eq!(regreet["ok"], json!(true));
-    // 清空后重新播种:历史仅剩新开场一条
+    // 仅原始开场时允许原地切换
     let (_, hr) = send_json(
         app,
         "GET",
@@ -563,7 +668,11 @@ async fn multi_greeting_seed_and_switch() {
     )
     .await;
     let mr = hr["messages"].as_array().unwrap();
-    assert_eq!(mr.len(), 1, "regreet 应清空会话并按新开场重新播种: {hr}");
+    assert_eq!(
+        mr.len(),
+        1,
+        "regreet 应将未编辑的原始开场替换为所选开场: {hr}"
+    );
     assert_eq!(mr[0]["content"], json!("备用开场A"));
     assert_eq!(mr[0]["extra"]["first_mes"], json!(true));
 
@@ -749,4 +858,68 @@ async fn import_success_and_empty_array_semantics() {
         0,
         "空数组 = 清空(现有语义,不得改变)"
     );
+}
+
+#[tokio::test]
+async fn history_count_snapshot_matches_raw_text_and_rejects_changes() {
+    let app = test_app();
+    let messages: Vec<_> = (0..512)
+        .map(|i| {
+            json!({
+                "role": if i%2==0 {"user"} else {"assistant"},
+                "content": if i==1 {"{{char}}".to_string()} else {format!("问答{i}")},
+                "extra": {"swipes":["不参与计数"]}
+            })
+        })
+        .collect();
+    let sid = history_fixture(app, "历史计数.json", json!(messages)).await;
+    let url = format!("/api/chat/history?session_id={sid}");
+    let (code, full) = send_json(app, "GET", &url, json!({})).await;
+    assert_eq!(code, StatusCode::OK);
+    assert!(full.get("count_snapshot").is_none());
+    let (code, slim) = send_json(app, "GET", &format!("{url}&compact=true"), json!({})).await;
+    assert_eq!(code, StatusCode::OK);
+    let stamp = slim["count_snapshot"].as_str().unwrap();
+    assert_eq!(stamp.len(), 16);
+    let api = "/api/token/count";
+    let history = json!({"session_id":sid,"snapshot":stamp});
+    let body = json!({"history":history,"model":"gpt-4o-mini"});
+    let (code, ref_count) = send_json(app, "POST", api, body.clone()).await;
+    assert_eq!(code, StatusCode::OK);
+    let (code, original) = send_json(
+        app,
+        "POST",
+        api,
+        json!({"messages":full["messages"],"model":"gpt-4o-mini"}),
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK);
+    assert_eq!(ref_count, original);
+    let (code, _) = send_json(
+        app,
+        "POST",
+        api,
+        json!({"history":history,"messages":messages}),
+    )
+    .await;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
+    let (code, _) = send_json(
+        app,
+        "POST",
+        api,
+        json!({"history":{"session_id":sid,"snapshot":"bad"}}),
+    )
+    .await;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
+    let mid = full["messages"][120]["id"].as_i64().unwrap();
+    let (code, _) = send_json(
+        app,
+        "PUT",
+        &format!("/api/chat/messages/{mid}?session_id={sid}"),
+        json!({"content":"改写中间的一条消息"}),
+    )
+    .await;
+    assert_eq!(code, StatusCode::OK);
+    let (code, _) = send_json(app, "POST", api, body).await;
+    assert_eq!(code, StatusCode::CONFLICT);
 }

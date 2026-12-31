@@ -66,52 +66,6 @@
 }
 .sv-chip.off { opacity: 0.4; text-decoration: line-through; }
 
-/* 右键菜单 */
-.sv-ctx-mask {
-  position: fixed;
-  inset: 0;
-  z-index: var(--z-ctx);
-  background: transparent;
-}
-.sv-ctx-menu {
-  position: fixed;
-  width: 164px;
-  z-index: var(--z-ctx-menu);
-  background: var(--sv-surface-elevated);
-  border: 1px solid var(--sv-line-strong);
-  box-shadow: var(--shadow-ctx);
-  padding: var(--space-1);
-}
-.sv-ctx-title {
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 0.06em;
-  padding: var(--space-2) var(--space-2-5) var(--space-1-5);
-  color: var(--sv-ink-faint);
-  border-bottom: var(--bw-thin) solid var(--sv-line);
-  margin-bottom: var(--space-1);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.sv-ctx-item {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  width: 100%;
-  padding: var(--space-2) var(--space-2-5);
-  border: none;
-  background: transparent;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--sv-ink);
-  text-align: left;
-  cursor: pointer;
-}
-.sv-ctx-item:hover { background: var(--sv-pink-light); }
-.sv-ctx-item.danger { color: var(--sv-red); }
-.sv-ctx-item.danger:hover { background: rgba(227, 52, 47, 0.08); }
-
 /* 世界书管理 */
 .wb-modal { width: 960px; }
 .sv-wb-count { margin-left: auto; font-size: 11px; color: var(--sv-ink-faint); font-weight: 600; }
@@ -367,7 +321,19 @@
   height: auto;
   min-height: 0;
 }
-.sv-resource-card[data-kd-wide="1"] .sv-resource-card-note { display: none; }
+.sv-resource-card[data-kd-domain-pending] .sv-resource-card-frame,
+.sv-resource-card[data-kd-domain-pending] [data-kd-resource-wide] { display: none; }
+.sv-resource-card[data-kd-domain-pending] .sv-resource-card-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2-5);
+  color: var(--sv-ink);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.sv-resource-card[data-kd-wide="1"]:not([data-kd-domain-pending]) .sv-resource-card-note { display: none; }
 .sv-msg-bubble.sv-msg-md h1,
 .sv-msg-bubble.sv-msg-md h2,
 .sv-msg-bubble.sv-msg-md h3,
@@ -887,18 +853,45 @@
 /* 模态开合:快出慢进，遮罩淡入淡出，面板阻尼轻浮(Vue <Transition name="sv-modal">) */
 .sv-modal-enter-active { transition: opacity var(--dur-normal) var(--ease-out); }
 .sv-modal-leave-active { transition: opacity var(--dur-leave) var(--ease-standard); }
-.sv-modal-enter-active .sv-modal { transition: transform var(--dur-normal) var(--ease-out); }
-.sv-modal-leave-active .sv-modal { transition: transform var(--dur-leave) var(--ease-standard); }
+.sv-modal-enter-active :is(.sv-modal, .kd-dialog-card) { transition: transform var(--dur-normal) var(--ease-out); }
+.sv-modal-leave-active :is(.sv-modal, .kd-dialog-card) { transition: transform var(--dur-leave) var(--ease-standard); }
 .sv-modal-enter-from, .sv-modal-leave-to { opacity: 0; }
-.sv-modal-enter-from .sv-modal, .sv-modal-leave-to .sv-modal { transform: translateY(10px) scale(0.97); }
+:is(.sv-modal-enter-from, .sv-modal-leave-to) :is(.sv-modal, .kd-dialog-card) { transform: translateY(10px) scale(0.97); }
 
-/* 顶层模式切换(01 角色扮演 ↔ 02 任务):按切换方向对称滑入滑出 + 快出慢进 */
-.sv-mode-enter-active, .sv-mode-forward-enter-active, .sv-mode-back-enter-active { transition: opacity var(--dur-normal) var(--ease-out), transform var(--dur-normal) var(--ease-out); }
-.sv-mode-leave-active, .sv-mode-forward-leave-active, .sv-mode-back-leave-active { transition: opacity var(--dur-leave) var(--ease-standard), transform var(--dur-leave) var(--ease-standard); }
-.sv-mode-enter-from, .sv-mode-forward-enter-from { opacity: 0; transform: translateX(14px); }
-.sv-mode-leave-to, .sv-mode-forward-leave-to { opacity: 0; transform: translateX(-14px); }
-.sv-mode-back-enter-from { opacity: 0; transform: translateX(-14px); }
-.sv-mode-back-leave-to { opacity: 0; transform: translateX(14px); }
+/* 设置分区按列表顺序切换。面板只移动内容，保持遮罩及手机预览的定位。 */
+.sv-sheet-leave-active { pointer-events: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .sv-turn-next { animation: sv-turn-next var(--dur-page-turn) cubic-bezier(.2,.8,.24,1); }
+  .sv-turn-prev { animation: sv-turn-prev var(--dur-page-turn) cubic-bezier(.2,.8,.24,1); }
+  @keyframes sv-turn-next { from { opacity: .3; transform: translateX(22px); } }
+  @keyframes sv-turn-prev { from { opacity: .3; transform: translateX(-22px); } }
+  .sv-sheet-enter-active { --sheet-time: 310ms; --sheet-ease: cubic-bezier(.2,.8,.24,1); }
+  .sv-sheet-leave-active { --sheet-time: 210ms; --sheet-ease: cubic-bezier(.4,0,.8,.4); }
+  :is(.sv-sheet-enter-active, .sv-sheet-leave-active) {
+    transition: opacity var(--sheet-time) ease-out;
+  }
+  :is(.sv-sheet-enter-active, .sv-sheet-leave-active) > :is(.readerSection, .scene-drawer, .sv-tb-sheet, .sv-sess-sheet) {
+    transition: transform var(--sheet-time) var(--sheet-ease);
+  }
+  .sv-sheet-enter-from, .sv-sheet-leave-to { opacity: 0; }
+  :is(.sv-sheet-enter-from, .sv-sheet-leave-to) > :is(.readerSection, .sv-tb-sheet, .sv-sess-sheet) {
+    transform: translateY(100%);
+  }
+  :is(.sv-sheet-enter-from, .sv-sheet-leave-to) > .scene-drawer { transform: translateX(100%); }
+  @media (min-width: 691px) {
+    :is(.sv-sheet-enter-from, .sv-sheet-leave-to):not(.readerPreview) > .readerSection { transform: translateX(100%); }
+  }
+  @media (min-width: 768px) {
+    :is(.sv-sheet-enter-from, .sv-sheet-leave-to) > :is(.sv-tb-sheet, .sv-sess-sheet) {
+      transform: translateY(10px) scale(.97);
+    }
+  }
+  /* 两个选择器的遮罩是兄弟节点，过渡根就是面板本身。 */
+  :is(.sv-mp-sheet, .sv-gs-sheet):is(.sv-sheet-enter-active, .sv-sheet-leave-active) {
+    transition: transform var(--sheet-time) var(--sheet-ease), opacity var(--sheet-time) ease-out;
+  }
+  :is(.sv-mp-sheet, .sv-gs-sheet):is(.sv-sheet-enter-from, .sv-sheet-leave-to) { transform: translateY(100%); }
+}
 
 /* 轻量淡入淡出(遮罩/标题/侧栏内容切换):快出慢进 + 极轻纵移，消除空档闪白 */
 .sv-fade-enter-active { transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
@@ -911,10 +904,8 @@
 .sv-pop-leave-active { transition: opacity var(--dur-leave) var(--ease-standard), transform var(--dur-leave) var(--ease-standard); }
 .sv-pop-enter-from, .sv-pop-leave-to { opacity: 0; transform: translateY(4px) scale(0.96); }
 
-/* 移动端底部抽屉(Vue <Transition name="sv-sheet">):平滑上升阻尼停靠 */
-.sv-sheet-enter-active { transition: transform var(--dur-slow) var(--ease-out), opacity var(--dur-fast) var(--ease-out); }
-.sv-sheet-leave-active { transition: transform var(--dur-leave) var(--ease-standard), opacity var(--dur-leave) var(--ease-standard); }
-.sv-sheet-enter-from, .sv-sheet-leave-to { transform: translateY(100%); opacity: 0.6; }
+.sv-modal-leave-active, .sv-pop-leave-active, .sv-fade-leave-active { pointer-events: none; }
+.sv-fade-enter-from:is(.sv-drawer-backdrop, .sv-gs-backdrop, .sv-mp-backdrop) { transform: none; }
 
 /* 分段切换器滑块指示器(iOS/macOS 滑移药丸，纯 transform+width 合成层过渡) */
 .sv-seg-thumb { position: absolute; top: 0; left: 0; pointer-events: none; z-index: 0; border-radius: 4px; background: var(--sv-pink-deep); box-shadow: var(--shadow-sm); transition: transform var(--dur-normal) var(--ease-out), width var(--dur-normal) var(--ease-out), height var(--dur-normal) var(--ease-out), opacity var(--dur-fast) var(--ease-standard); }
@@ -937,14 +928,22 @@
   transition: transform var(--dur-normal) var(--ease-out);
 }
 
-/* 任务详情区入场:挂载时淡入 */
-@keyframes sv-task-detail-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
+
+/* 应用偏好也覆盖独立编辑器、菜单、确认与异步装载的分区。 */
+:root[data-motion="reduced"] :is(body, #app) *,
+:root[data-motion="reduced"] :is(body, #app) *::before,
+:root[data-motion="reduced"] :is(body, #app) *::after {
+  transition: none;
+  animation: none;
+  scroll-behavior: auto;
 }
 
 /* 无障碍:用户偏好减少动效时全部动效即时完成(UIP-9 补 delay 归零——原仅截 duration,stagger 仍会延迟出现) */
 @media (prefers-reduced-motion: reduce) {
+  /* 极短的 all 仍会延迟 visibility 和焦点归还，直接停用过渡。 */
+  :root :is(body, #app) *, :root :is(body, #app) *::before, :root :is(body, #app) *::after {
+    transition-property: none; scroll-behavior: auto;
+  }
   *,
   *::before,
   *::after {

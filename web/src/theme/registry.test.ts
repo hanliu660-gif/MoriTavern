@@ -179,6 +179,46 @@ describe('主题注册表', () => {
     expect(reg.getActive()).toBe('lazy');
     expect(await reg.preload('missing')).toBe(false);
   });
+
+  it('卸载后同名主题使用新资源，仍在加载的旧资源不能占用缓存', async () => {
+    const reg = createThemeRegistry({ storage: memoryStorage(), document: testDoc() });
+    let finish!: () => void;
+    const loading = new Promise<void>((resolve) => { finish = resolve; });
+    reg.register({ id: 'lazy', name: '旧版', load: () => loading });
+    const first = reg.preload('lazy');
+    reg.unregister('lazy');
+    const load = vi.fn().mockResolvedValue(undefined);
+    reg.register({ id: 'lazy', name: '新版', load });
+    const second = reg.apply('lazy');
+    finish();
+    await Promise.all([first, second, reg.preload('lazy')]);
+    expect(load).toHaveBeenCalledOnce();
+    expect(reg.getActive()).toBe('lazy');
+  });
+
+  it('快速切换只用一份过渡样式，最后一次切换两帧后才移除', async () => {
+    const doc = testDoc();
+    const reg = createThemeRegistry({ storage: memoryStorage(), document: doc });
+    const frames: FrameRequestCallback[] = [];
+    const frame = () => frames.splice(0).forEach((run) => run(0));
+    vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => frames.push(run));
+    try {
+      await reg.apply('dark');
+      frame();
+      await reg.apply('default');
+      await reg.apply('dark');
+      expect(doc.head.querySelectorAll('[data-kedai-theme-switching]')).toHaveLength(1);
+      expect(frames).toHaveLength(1);
+      frame();
+      expect(doc.documentElement.dataset.themeSwitching).toBe('1');
+      frame();
+      expect(doc.documentElement.dataset.themeSwitching).toBeUndefined();
+      expect(doc.head.querySelector('[data-kedai-theme-switching]')).toBeNull();
+      expect(frames).toHaveLength(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 describe('window.KedaiUI 插件接口', () => {

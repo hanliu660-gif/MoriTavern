@@ -210,7 +210,7 @@ pub fn unwrap_rp_shells(text: &str, strip_untrusted_shells: bool) -> String {
 /// 缓存优先拓扑：`PostSys = 0`。
 /// 首条非系统消息之后出现的任何 `system`/`developer` 统一降为 `user`，
 /// 避免在历史中段或尾部夹带 `system` 触发中转重排与缓存失效。
-pub fn enforce_cache_first_post_sys(messages: &mut Vec<LlmMessage>) -> bool {
+pub fn enforce_cache_first_post_sys(messages: &mut [LlmMessage]) -> bool {
     if messages.is_empty() {
         return false;
     }
@@ -309,9 +309,9 @@ fn collect_protected_ranges(text: &str) -> Vec<(usize, usize)> {
             i += end_rel.max(1);
             continue;
         }
-        if rest.starts_with("{{") {
-            if let Some(end_rel) = rest[2..].find("}}") {
-                if !rest[2..2 + end_rel].contains('\n') {
+        if let Some(body) = rest.strip_prefix("{{") {
+            if let Some(end_rel) = body.find("}}") {
+                if !body[..end_rel].contains('\n') {
                     let end = i + 2 + end_rel + 2;
                     raw.push((i, end));
                     i = end;
@@ -673,7 +673,7 @@ fn encode_user_prose_compact(seg: &str) -> String {
         if run.is_empty() {
             return;
         }
-        if run.chars().any(|c| !c.is_ascii()) || contains_high_risk_term(run) {
+        if !run.is_ascii() || contains_high_risk_term(run) {
             out.push_str(&encode_compact_u16_block(run));
         } else {
             out.push_str(run);

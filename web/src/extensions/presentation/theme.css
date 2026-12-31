@@ -1,0 +1,84 @@
+/* 宿主自带样式表。插件只提供预先校验过的调色值与随包位图。 */
+:root body {
+  --font-body: var(--mp-font) !important;
+  --font-display: var(--mp-font) !important;
+  --sv-paper: var(--mp-bg) !important;
+  --sv-surface: var(--mp-surface) !important;
+  --sv-surface-elevated: var(--mp-surface) !important;
+  --sv-white: var(--mp-surface) !important;
+  --sv-ink: var(--mp-text) !important;
+  --sv-ink-dim: color-mix(in srgb, var(--mp-text) 82%, var(--mp-bg)) !important;
+  --sv-ink-faint: color-mix(in srgb, var(--mp-text) 69%, var(--mp-bg)) !important;
+  --sv-line: color-mix(in srgb, var(--mp-text) 15%, transparent) !important;
+  --sv-line-strong: color-mix(in srgb, var(--mp-text) 27%, transparent) !important;
+  --sv-pink: var(--mp-accent) !important;
+  --sv-pink-light: color-mix(in srgb, var(--mp-accent) 13%, var(--mp-surface)) !important;
+  --sv-pink-medium: color-mix(in srgb, var(--mp-accent) 35%, var(--mp-surface)) !important;
+  --sv-pink-deep: var(--mp-accent) !important;
+  --sv-accent-fg: var(--mp-button-text) !important;
+  font-family: var(--mp-font) !important;
+  color: var(--mp-text);
+  background-color: var(--mp-bg);
+}
+:root body .sv-modal { background-color: var(--mp-surface); color: var(--mp-text); border-radius: var(--mp-radius); }
+:root body .reader-canvas { background-color: var(--mp-bg); background-image: var(--mp-image); }
+
+/* 阅读器在单独的文档中。明确覆盖四款原有皮肤的色值和装饰，不修改字号、行距与区域尺寸。 */
+:root body[data-skin] {
+  --bg: var(--mp-bg) !important;
+  --panel: var(--mp-surface) !important;
+  --side: var(--mp-surface) !important;
+  --field: var(--mp-surface) !important;
+  --card: var(--mp-surface) !important;
+  --fg: var(--mp-text) !important;
+  --ink: var(--mp-text) !important;
+  --muted: var(--sv-ink-dim) !important;
+  --dim: var(--sv-ink-faint) !important;
+  --line: var(--sv-line) !important;
+  --stroke: var(--sv-line-strong) !important;
+  --btn: var(--mp-button) !important;
+  --btnInk: var(--mp-button-text) !important;
+  --book: var(--mp-font) !important;
+  --focus: var(--mp-accent) !important;
+  --accent: var(--mp-accent) !important;
+  --soft: color-mix(in srgb, var(--mp-accent) 12%, transparent) !important;
+  --over: color-mix(in srgb, var(--mp-text) 8%, transparent) !important;
+  --mine: color-mix(in srgb, var(--mp-accent) 8%, transparent) !important;
+}
+#stage #chat,
+#stage #chat .composer { background: var(--mp-bg) !important; }
+#stage #chat #stream {
+  background: var(--mp-decoration) no-repeat right 1rem bottom 1rem / 4.2rem auto,
+    var(--mp-image) repeat center, var(--mp-bg) !important;
+}
+#stage #chat::before, #stage #chat::after,
+#stage #chat .composer::before, #stage #chat .composer::after, #stage #chat .draftArt { display: none !important; }
+/* 木屋的深色木质书架和浅金色字必须成套保留。标题栏改用插件底色时也改写内层文字。 */
+#stage #chat header {
+  --fg: var(--mp-text) !important;
+  --ink: var(--mp-text) !important;
+  --accent: var(--mp-accent) !important;
+  --focus: var(--mp-accent) !important;
+  --dim: var(--sv-ink-faint) !important;
+  --muted: var(--sv-ink-dim) !important;
+}
+#stage #chat header, #stage #chat .inputBox, #stage #chat .pill,
+body:not([data-skin=wood]) #stage aside, #stage .drawer:not(.page-side) {
+  color: var(--mp-text) !important; background: var(--mp-surface) !important;
+}
+#stage #chat .inputBox {
+  border-radius: var(--mp-radius) !important;
+  border-color: color-mix(in srgb, var(--mp-accent) 28%, transparent) !important;
+}
+#stage #chat .inputBox:focus-within { border-color: var(--mp-accent) !important; }
+#stage #chat .prose, #stage #chat #draft {
+  color: var(--mp-text) !important; font-family: var(--mp-font) !important;
+}
+#stage #chat :is(.toolBtn,.quickBtn,.modelBtn) {
+  font-family: var(--mp-font) !important; color: var(--mp-accent) !important;
+  border-radius: var(--mp-radius) !important; background: var(--mp-surface) !important;
+}
+:root body .sv-btn.primary:not(.danger), #stage :is(.send:not(.stop),.primary,.newBtn):not(.danger) {
+  font-family: var(--mp-font) !important; color: var(--mp-button-text) !important;
+  background: var(--mp-button) !important; border-color: transparent !important; border-radius: var(--mp-radius) !important;
+}

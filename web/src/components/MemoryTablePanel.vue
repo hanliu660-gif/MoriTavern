@@ -44,6 +44,7 @@ const snapshotFloors = ref<MemoryTableFloorEntry[]>([]);
 const inspectingMessageId = ref<number | ''>('');
 const activeTableId = ref('');
 const dirtySnap = ref(false);
+defineExpose({ dirty: dirtySnap, busy: computed(() => savingSnap.value || savingCfg.value) });
 const connections = ref<ConnOption[]>([]);
 const columnsDraft = ref('');
 

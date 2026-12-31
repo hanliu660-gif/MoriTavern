@@ -2,7 +2,7 @@
 use super::source::table_exists;
 use super::{
     KedaiImportOptions, KedaiImportReport, StagedKedaiSource, ASSET_DIRS, AUDIT_LOG_TABLES,
-    CONFIG_FILES, ENTITY_TABLES, SESSION_LOG_TABLES, TASK_LOG_TABLES,
+    CONFIG_FILES, ENTITY_TABLES, SESSION_LOG_TABLES,
 };
 use crate::config::AppConfig;
 use crate::migration::snapshot_database;
@@ -11,6 +11,43 @@ use rusqlite::Connection;
 use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
+
+// 旧版子任务引用会话。覆盖导入暂时关闭外键，必须在清空前排除新增悬空引用。
+fn verify_archive_links(conn: &Connection) -> Result<(), String> {
+    if !table_exists(conn, "main", "agent_subtasks") {
+        return Ok(());
+    }
+    let linked: bool = conn
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM pragma_foreign_key_list('agent_subtasks', 'main')
+            WHERE [table]='sessions' AND [from]='session_id')",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(|e| format!("检查历史关联失败: {e}"))?;
+    if !linked {
+        return Ok(());
+    }
+    let condition = if table_exists(conn, "src", "sessions") {
+        "WHERE NOT EXISTS (SELECT 1 FROM src.sessions replacement WHERE replacement.id=live.id)"
+    } else {
+        ""
+    };
+    let invalid: bool = conn
+        .query_row(
+            &format!(
+                "SELECT EXISTS (SELECT 1 FROM main.agent_subtasks records
+            JOIN main.sessions live ON live.id=records.session_id {condition})"
+            ),
+            [],
+            |r| r.get(0),
+        )
+        .map_err(|e| format!("核对历史会话失败: {e}"))?;
+    if invalid {
+        return Err("覆盖会使历史记录失去关联，已保留已有资料。请改用合并导入。".into());
+    }
+    Ok(())
+}
 
 fn table_columns(conn: &Connection, schema: &str, table: &str) -> Vec<String> {
     let sql = format!("PRAGMA {schema}.table_info(\"{table}\")");
@@ -79,6 +116,32 @@ fn copy_dir_recursive(
     Ok(())
 }
 
+fn snapshot_before_import(root: &Path) -> Result<String, String> {
+    let dir = root.join("backups");
+    for item in [&dir, &root.join("kedai.db")] {
+        if item.symlink_metadata().is_ok_and(|m| m.is_symlink()) {
+            return Err("数据库或备份目录是符号链接，已停止导入。".into());
+        }
+    }
+    let ts = chrono::Utc::now().format("%Y%m%d-%H%M%S");
+    let dst = dir.join(format!("pre-kedai-import-{ts}-{}.db", uuid::Uuid::new_v4()));
+    let attempt = (|| {
+        snapshot_database(&root.join("kedai.db"), &dst)?;
+        let check: String =
+            Connection::open_with_flags(&dst, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .and_then(|db| db.query_row("PRAGMA quick_check", [], |r| r.get(0)))
+                .map_err(|e| e.to_string())?;
+        if check != "ok" {
+            return Err("快照完整性校验失败".to_string());
+        }
+        Ok(dst.to_string_lossy().into_owned())
+    })();
+    attempt.map_err(|e| {
+        let _ = fs::remove_file(dst);
+        format!("写前备份失败，已停止导入：{e}")
+    })
+}
+
 /// 执行原生 Kedai 整库迁入（写前自动快照备份，事务化合并/覆盖全部业务表 + 累计用量 + 配置/媒体文件）
 pub fn execute_kedai_import(
     source: &StagedKedaiSource,
@@ -90,29 +153,38 @@ pub fn execute_kedai_import(
     let mode_label = if is_replace { "replace" } else { "merge" };
     let mut warnings = Vec::new();
 
-    // 1. 写前自动快照当前 MoriTavern 数据库（防误操作零丢档）
-    let current_db_path = config.data_dir.join("kedai.db");
-    let backup_path = if current_db_path.is_file() {
-        let backups_dir = config.data_dir.join("backups");
-        let _ = fs::create_dir_all(&backups_dir);
-        let ts = chrono::Utc::now().format("%Y%m%d-%H%M%S");
-        let dst = backups_dir.join(format!("pre-kedai-import-{ts}.db"));
-        match snapshot_database(&current_db_path, &dst) {
-            Ok(()) => Some(dst.to_string_lossy().to_string()),
-            Err(e) => {
-                warnings.push(format!("写前快照备份失败（已继续导入）：{e}"));
-                None
+    super::source::verify_sqlite_file(&source.db_path)?;
+    if is_replace {
+        let incoming = Connection::open_with_flags(
+            &source.db_path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .map_err(|_| "无法读取来源资料库，请核对后重试。")?;
+        for (table, fields) in [
+            ("characters", &["id"][..]),
+            ("sessions", &["id", "character_id"][..]),
+            ("messages", &["id", "session_id"][..]),
+        ] {
+            let cols = table_columns(&incoming, "main", table);
+            if !table_exists(&incoming, "main", table)
+                || !fields
+                    .iter()
+                    .all(|field| cols.iter().any(|col| col == field))
+            {
+                return Err(
+                    "来源库缺少完整的角色、会话或消息编号，不能覆盖现有资料。请改用合并导入。"
+                        .into(),
+                );
             }
         }
-    } else {
-        None
-    };
-
-    // 2. 在唯一写锁内 ATTACH 源库，事务化拷贝全部业务表 + 累计 Token
+    }
+    // 快照与事务共用同一写锁，保证并发导入的备份各自还原到对应操作之前。
     let mut tables_imported = 0usize;
     let mut rows_imported = 0usize;
+    let mut script_authorization_reset_ids = Vec::new();
+    let conn = db.write();
+    let backup_path = Some(snapshot_before_import(&config.data_dir)?);
     let (gp_after, gc_after, gt_after) = {
-        let conn = db.write();
         let src_path_str = source.db_path.to_string_lossy().to_string();
         conn.execute("ATTACH DATABASE ?1 AS src", [&src_path_str])
             .map_err(|e| format!("挂载源数据库失败: {e}"))?;
@@ -126,18 +198,13 @@ pub fn execute_kedai_import(
             } else {
                 query_string_set(&conn, "SELECT id FROM main.sessions")
             };
-            let existing_tasks: HashSet<String> = if is_replace {
-                HashSet::new()
-            } else {
-                query_string_set(&conn, "SELECT id FROM main.tasks")
-            };
 
             if is_replace {
+                verify_archive_links(&conn)?;
                 // 清空全部可替换业务表与日志表（保留 backfill_meta）
                 for &tbl in ENTITY_TABLES
                     .iter()
                     .chain(SESSION_LOG_TABLES.iter())
-                    .chain(TASK_LOG_TABLES.iter())
                     .chain(AUDIT_LOG_TABLES.iter())
                 {
                     if table_exists(&conn, "main", tbl) {
@@ -145,13 +212,9 @@ pub fn execute_kedai_import(
                             .map_err(|e| format!("清空目标表 {tbl} 失败: {e}"))?;
                     }
                 }
-                if options.include_usage {
-                    for tbl in ["session_usage", "task_usage"] {
-                        if table_exists(&conn, "main", tbl) {
-                            conn.execute(&format!("DELETE FROM main.\"{tbl}\""), [])
-                                .map_err(|e| format!("清空用量表 {tbl} 失败: {e}"))?;
-                        }
-                    }
+                if options.include_usage && table_exists(&conn, "main", "session_usage") {
+                    conn.execute("DELETE FROM main.session_usage", [])
+                        .map_err(|e| format!("清空会话用量失败: {e}"))?;
                 }
             }
 
@@ -170,9 +233,24 @@ pub fn execute_kedai_import(
                 let sql = format!(
                     "{verb} INTO main.\"{tbl}\" ({col_list}) SELECT {col_list} FROM src.\"{tbl}\""
                 );
-                let n = conn
-                    .execute(&sql, [])
-                    .map_err(|e| format!("迁入表 {tbl} 失败: {e}"))?;
+                let n = if tbl == "characters" {
+                    // RETURNING 只返回真实写入行；OR IGNORE 的旧角色继续使用原授权。
+                    script_authorization_reset_ids = conn
+                        .prepare(&format!("{sql} RETURNING id"))
+                        .and_then(|mut stmt| {
+                            stmt.query_map([], |row| row.get::<_, String>(0))?
+                                .collect::<rusqlite::Result<Vec<_>>>()
+                        })
+                        .map_err(|e| format!("迁入角色表失败: {e}"))?;
+                    crate::migration::reset_imported_script_trust(
+                        &conn,
+                        &script_authorization_reset_ids,
+                    )?;
+                    script_authorization_reset_ids.len()
+                } else {
+                    conn.execute(&sql, [])
+                        .map_err(|e| format!("迁入表 {tbl} 失败: {e}"))?
+                };
                 if n > 0 {
                     tables_imported += 1;
                     rows_imported += n;
@@ -234,59 +312,7 @@ pub fn execute_kedai_import(
                 }
             }
 
-            // 2c. 任务自增日志表（task_messages / task_llm_calls / task_events / task_trace / task_file_changes）
-            for &tbl in TASK_LOG_TABLES {
-                if tbl == "task_llm_calls" && !options.include_usage {
-                    continue;
-                }
-                let mut cols = common_columns(&conn, tbl);
-                if cols.is_empty() {
-                    continue;
-                }
-                if is_replace {
-                    let col_list = quote_cols(&cols);
-                    let sql = format!(
-                        "INSERT INTO main.\"{tbl}\" ({col_list}) SELECT {col_list} FROM src.\"{tbl}\""
-                    );
-                    let n = conn
-                        .execute(&sql, [])
-                        .map_err(|e| format!("覆盖迁入 {tbl} 失败: {e}"))?;
-                    if n > 0 {
-                        tables_imported += 1;
-                        rows_imported += n;
-                    }
-                } else {
-                    let has_tid = cols.iter().any(|c| c == "task_id");
-                    cols.retain(|c| c != "id");
-                    if cols.is_empty() {
-                        continue;
-                    }
-                    let col_list = quote_cols(&cols);
-                    let sql = if has_tid && !existing_tasks.is_empty() {
-                        let placeholders: Vec<String> = existing_tasks
-                            .iter()
-                            .map(|s| format!("'{}'", s.replace('\'', "''")))
-                            .collect();
-                        format!(
-                            "INSERT INTO main.\"{tbl}\" ({col_list}) SELECT {col_list} FROM src.\"{tbl}\" WHERE task_id NOT IN ({})",
-                            placeholders.join(",")
-                        )
-                    } else {
-                        format!(
-                            "INSERT INTO main.\"{tbl}\" ({col_list}) SELECT {col_list} FROM src.\"{tbl}\""
-                        )
-                    };
-                    let n = conn
-                        .execute(&sql, [])
-                        .map_err(|e| format!("合并迁入 {tbl} 失败: {e}"))?;
-                    if n > 0 {
-                        tables_imported += 1;
-                        rows_imported += n;
-                    }
-                }
-            }
-
-            // 2d. 审计/变更记录表
+            // 2c. 审计/变更记录表
             if options.include_usage {
                 for &tbl in AUDIT_LOG_TABLES {
                     let mut cols = common_columns(&conn, tbl);
@@ -313,7 +339,7 @@ pub fn execute_kedai_import(
                 }
             }
 
-            // 2e. 累计用量核心三表：global_usage / session_usage / task_usage
+            // 2d. 全局与会话累计用量
             if options.include_usage {
                 // global_usage (id = 1)
                 if table_exists(&conn, "src", "global_usage")
@@ -385,27 +411,6 @@ pub fn execute_kedai_import(
                         rows_imported += n;
                     }
                 }
-
-                // task_usage
-                let tu_cols = common_columns(&conn, "task_usage");
-                if !tu_cols.is_empty() {
-                    let col_list = quote_cols(&tu_cols);
-                    let verb_tu = if is_replace {
-                        "INSERT OR REPLACE"
-                    } else {
-                        "INSERT OR IGNORE"
-                    };
-                    let sql = format!(
-                        "{verb_tu} INTO main.task_usage ({col_list}) SELECT {col_list} FROM src.task_usage"
-                    );
-                    let n = conn
-                        .execute(&sql, [])
-                        .map_err(|e| format!("迁入 task_usage 失败: {e}"))?;
-                    if n > 0 {
-                        tables_imported += 1;
-                        rows_imported += n;
-                    }
-                }
             }
 
             conn.execute_batch("COMMIT; PRAGMA foreign_keys = ON;")
@@ -430,7 +435,9 @@ pub fn execute_kedai_import(
         })();
 
         if tx_res.is_err() {
-            let _ = conn.execute_batch("ROLLBACK; PRAGMA foreign_keys = ON;");
+            let _ = conn.execute_batch("ROLLBACK;");
+            conn.execute_batch("PRAGMA foreign_keys = ON;")
+                .map_err(|e| format!("恢复外键约束失败: {e}"))?;
         }
         let _ = conn.execute("DETACH DATABASE src", []);
         tx_res?
@@ -509,6 +516,7 @@ pub fn execute_kedai_import(
         backup_path,
         tables_imported,
         rows_imported,
+        script_authorization_reset_ids,
         global_prompt_tokens_after: gp_after,
         global_completion_tokens_after: gc_after,
         global_total_tokens_after: gt_after,

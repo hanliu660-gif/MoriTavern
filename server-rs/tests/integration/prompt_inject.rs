@@ -100,65 +100,45 @@ fn simple_cfg(word_count: u32, perspective: &str) -> Value {
 }
 
 #[tokio::test]
-async fn prompt_inject_crud_roundtrip() {
+async fn archived_prompt_fields_remain_readable() {
     let _guard = test_lock().await;
     let app = test_app();
 
     // 注入配置为全局共享,先恢复默认(前序测试可能已改)→ 断言默认 simple 可读
-    let (status, _) = send_json(
-        app,
-        "PUT",
-        "/api/prompt-inject",
-        json!({
-            "config": {
-                "mode": "simple",
-                "simple": { "word_count_enabled": false, "word_count": 200, "paraphrase_enabled": false, "dialogue_enabled": false, "perspective_enabled": false, "perspective": "第三人称" },
-                "floors": []
-            }
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
+    common::seed_archived_prompts(json!({
+        "mode": "simple",
+        "simple": { "word_count_enabled": false, "word_count": 200, "paraphrase_enabled": false, "dialogue_enabled": false, "perspective_enabled": false, "perspective": "第三人称" },
+        "floors": []
+    }));
     let (status, def) = send_json(app, "GET", "/api/prompt-inject", json!({})).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(def["config"]["mode"], "simple");
 
-    // PUT simple 配置 → GET 回读一致
+    // 旧版 simple 配置 → GET 回读一致
     let cfg = simple_cfg(150, "第一人称");
-    let (status, _saved) =
-        send_json(app, "PUT", "/api/prompt-inject", json!({ "config": cfg })).await;
-    assert_eq!(status, StatusCode::OK);
+    common::seed_archived_prompts(json!(cfg));
     let (_, got) = send_json(app, "GET", "/api/prompt-inject", json!({})).await;
     assert_eq!(got["config"]["mode"], "simple");
     assert_eq!(got["config"]["simple"]["word_count"], 150);
     assert_eq!(got["config"]["simple"]["perspective"], "第一人称");
 
     // PUT complex + 楼层 → GET 回读楼层字段完整
-    let (status, saved) = send_json(
-        app,
-        "PUT",
-        "/api/prompt-inject",
-        json!({
-            "config": {
-                "mode": "complex",
-                "simple": { "word_count_enabled": false },
-                "floors": [
-                    {
-                        "id": "f1", "name": "开场", "content": "内容A",
-                        "role": "user", "position": "before",
-                        "depth": 0, "enabled": true, "order": 0
-                    },
-                    {
-                        "id": "f2", "name": "深度", "content": "内容B",
-                        "role": "assistant", "position": "depth",
-                        "depth": 2, "enabled": true, "order": 1
-                    }
-                ]
+    common::seed_archived_prompts(json!({
+        "mode": "complex",
+        "simple": { "word_count_enabled": false },
+        "floors": [
+            {
+                "id": "f1", "name": "开场", "content": "内容A",
+                "role": "user", "position": "before",
+                "depth": 0, "enabled": true, "order": 0
+            },
+            {
+                "id": "f2", "name": "深度", "content": "内容B",
+                "role": "assistant", "position": "depth",
+                "depth": 2, "enabled": true, "order": 1
             }
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
+        ]
+    }));
     let (_, got) = send_json(app, "GET", "/api/prompt-inject", json!({})).await;
     assert_eq!(got["config"]["mode"], "complex");
     assert_eq!(got["config"]["floors"].as_array().unwrap().len(), 2);
@@ -166,78 +146,87 @@ async fn prompt_inject_crud_roundtrip() {
     assert_eq!(got["config"]["floors"][0]["position"], "before");
     assert_eq!(got["config"]["floors"][1]["depth"], 2);
     assert_eq!(got["config"]["floors"][1]["role"], "assistant");
-    let _ = saved;
 }
 
 #[tokio::test]
-async fn simple_mode_injects_all_four_items_into_system() {
+async fn retired_simple_mode_never_adds_writing_instructions() {
     let _guard = test_lock().await;
     let app = test_app();
 
-    let (status, _) = send_json(
-        app,
-        "PUT",
-        "/api/prompt-inject",
-        json!({ "config": simple_cfg(120, "第二人称") }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
+    common::seed_archived_prompts(json!(simple_cfg(120, "第二人称")));
 
     let (sid, cid) = new_session(app).await;
     let reply = floors_reply(app, &sid, &cid).await;
-    // mock 回显 `[system] ...`;四项注入文本按启用项全部拼入系统提示词
-    assert!(
-        reply.contains("请输出篇幅约为 120 字"),
-        "缺字数注入:\n{reply}"
-    );
-    assert!(
-        reply.contains("请以概括转述的方式承接用户输入"),
-        "缺转述注入:\n{reply}"
-    );
-    assert!(reply.contains("请只以对话形式回复"), "缺对话注入:\n{reply}");
-    assert!(
-        reply.contains("请以第二人称视角进行叙述"),
-        "缺视角注入:\n{reply}"
-    );
+    for old in [
+        "请输出篇幅约为 120 字",
+        "请以概括转述的方式承接用户输入",
+        "请只以对话形式回复",
+        "请以第二人称视角进行叙述",
+    ] {
+        assert!(!reply.contains(old), "不应带入已停用的写作指令");
+    }
 }
 
-#[tokio::test]
-async fn complex_floors_inject_positions_and_macros() {
-    let _guard = test_lock().await;
-    let app = test_app();
+async fn activate_native_item(app: &axum::Router, id: &str) -> Value {
+    let route = format!("/api/presets/{id}/activate");
+    let (status, body) = send_json(app, "POST", &route, json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["config"]["active_preset_id"], id);
+    body
+}
 
-    // 楼层1:user 角色 + before(对话开头);楼层2:system 角色 + 变量宏;
-    // 楼层3:assistant 角色 + after(最新消息后);宏 {{char}} 应展开为角色名「测试角色」
-    let (status, _) = send_json(
+/// 使用实际预设导入和顺序表作为探针。保留原有宏展开、会话隔离和角色顺序断言。
+async fn select_native_items(app: &axum::Router, items: &[(&str, &str, &str)]) {
+    let prompts: Vec<_> = items
+        .iter()
+        .map(|(id, role, content)| {
+            json!({
+                "identifier":id, "name":id, "role":role, "content":content, "enabled":true
+            })
+        })
+        .collect();
+    let mut order: Vec<_> = items
+        .iter()
+        .map(|(id, _, _)| {
+            json!({
+                "identifier":id,"enabled":true
+            })
+        })
+        .collect();
+    order.push(json!({"identifier":"chatHistory","enabled":true}));
+    let (status, imported) = send_json(
         app,
-        "PUT",
-        "/api/prompt-inject",
+        "POST",
+        "/api/presets/import",
         json!({
-            "config": {
-                "mode": "complex",
-                "simple": { "word_count_enabled": false },
-                "floors": [
-                    {
-                        "id": "f1", "name": "开场引导", "content": "{{char}}的开场引导",
-                        "role": "user", "position": "before", "depth": 0,
-                        "enabled": true, "order": 0
-                    },
-                    {
-                        "id": "f2", "name": "世界变量", "content": "{{setvar::地点::酒馆}}\n当前地点={{getvar::地点}}",
-                        "role": "system", "position": "system", "depth": 0,
-                        "enabled": true, "order": 1
-                    },
-                    {
-                        "id": "f3", "name": "收尾提醒", "content": "记住:{{char}}在{{getvar::地点}}",
-                        "role": "assistant", "position": "after", "depth": 0,
-                        "enabled": true, "order": 2
-                    }
-                ]
-            }
+            "name":"顺序测试",
+            "prompts":prompts,
+            "prompt_order":[{"character_id":100001,"order":order}]
         }),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
+    activate_native_item(app, imported["preset"]["id"].as_str().unwrap()).await;
+}
+
+#[tokio::test]
+async fn native_preset_preserves_roles_positions_and_macros() {
+    let _guard = test_lock().await;
+    let app = test_app();
+
+    select_native_items(
+        app,
+        &[
+            ("f1", "user", "{{char}}的开场引导"),
+            (
+                "f2",
+                "system",
+                "{{setvar::地点::酒馆}}\n当前地点={{getvar::地点}}",
+            ),
+            ("f3", "assistant", "记住:{{char}}在{{getvar::地点}}"),
+        ],
+    )
+    .await;
 
     let (sid, cid) = new_session(app).await;
     let reply = floors_reply(app, &sid, &cid).await;
@@ -290,57 +279,21 @@ async fn session_vars_persist_across_rounds() {
     let app = test_app();
 
     // 第一轮:setvar 楼层写入 计数=7
-    let (status, _) = send_json(
+    select_native_items(
         app,
-        "PUT",
-        "/api/prompt-inject",
-        json!({
-            "config": {
-                "mode": "complex",
-                "simple": { "word_count_enabled": false },
-                "floors": [
-                    {
-                        "id": "s1", "name": "写", "content": "{{setvar::计数::7}}",
-                        "role": "system", "position": "system", "depth": 0,
-                        "enabled": true, "order": 0
-                    },
-                    {
-                        "id": "s2", "name": "读", "content": "计数={{getvar::计数}}",
-                        "role": "system", "position": "system", "depth": 0,
-                        "enabled": true, "order": 1
-                    }
-                ]
-            }
-        }),
+        &[
+            ("s1", "system", "{{setvar::计数::7}}"),
+            ("s2", "system", "计数={{getvar::计数}}"),
+        ],
     )
     .await;
-    assert_eq!(status, StatusCode::OK);
 
     let (sid, cid) = new_session(app).await;
     let r1 = floors_reply(app, &sid, &cid).await;
     assert!(r1.contains("计数=7"), "第一轮 setvar/getvar 未生效:\n{r1}");
 
     // 第二轮:移除 setvar 楼层,仅保留 getvar —— 应从 session_vars 持久化读取
-    let (status, _) = send_json(
-        app,
-        "PUT",
-        "/api/prompt-inject",
-        json!({
-            "config": {
-                "mode": "complex",
-                "simple": { "word_count_enabled": false },
-                "floors": [
-                    {
-                        "id": "s2", "name": "读", "content": "计数={{getvar::计数}}",
-                        "role": "system", "position": "system", "depth": 0,
-                        "enabled": true, "order": 0
-                    }
-                ]
-            }
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
+    select_native_items(app, &[("s2", "system", "计数={{getvar::计数}}")]).await;
 
     let r2 = floors_reply(app, &sid, &cid).await;
     assert!(r2.contains("计数=7"), "会话变量未跨轮次持久化:\n{r2}");
@@ -371,13 +324,21 @@ const ST_PRESET: &str = r#"{
 
 /// 手拼 multipart 上传预设(仿 upload_character)
 async fn import_preset(app: &axum::Router, preset_json: &str) -> (StatusCode, Value) {
+    import_preset_with_flag(app, preset_json, "false").await
+}
+
+async fn import_preset_with_flag(
+    app: &axum::Router,
+    preset_json: &str,
+    flag: &str,
+) -> (StatusCode, Value) {
     let body = format!(
-        "--BOUND\r\nContent-Disposition: form-data; name=\"file\"; filename=\"preset.json\"\r\nContent-Type: application/json\r\n\r\n{}\r\n--BOUND--\r\n",
+        "--BOUND\r\nContent-Disposition: form-data; name=\"activate\"\r\n\r\n{flag}\r\n--BOUND\r\nContent-Disposition: form-data; name=\"file\"; filename=\"preset.json\"\r\nContent-Type: application/json\r\n\r\n{}\r\n--BOUND--\r\n",
         preset_json
     );
     let req = Request::builder()
         .method("POST")
-        .uri("/api/prompt-inject/import")
+        .uri("/api/presets/import")
         .header("content-type", "multipart/form-data; boundary=BOUND")
         .body(Body::from(body))
         .unwrap();
@@ -389,67 +350,77 @@ async fn import_preset(app: &axum::Router, preset_json: &str) -> (StatusCode, Va
 }
 
 #[tokio::test]
-async fn import_preset_replaces_floors() {
+async fn only_explicit_activation_can_switch_presets_during_import() {
+    let _guard = test_lock().await;
+    let app = test_app();
+    let (status, initial) = import_preset_with_flag(app, ST_PRESET, "true").await;
+    assert_eq!(status, StatusCode::OK);
+    let selected = initial["preset"]["id"].as_str().unwrap();
+    assert_eq!(initial["active_id"], selected);
+
+    let mut document: Value = serde_json::from_str(ST_PRESET).unwrap();
+    document["activate"] = json!(true);
+    let raw = send_json(app, "POST", "/api/presets/import", document).await;
+    for (status, imported) in [
+        raw,
+        import_preset_with_flag(app, ST_PRESET, "").await,
+        import_preset_with_flag(app, ST_PRESET, "unknown").await,
+    ] {
+        assert_eq!(status, StatusCode::OK);
+        assert_ne!(imported["preset"]["id"].as_str().unwrap(), selected);
+        assert_eq!(imported["active_id"], selected);
+        assert!(imported["config"].is_null());
+    }
+    let (_, list) = send_json(app, "GET", "/api/presets", json!({})).await;
+    assert_eq!(list["active_id"], selected);
+    let (_, snapshot) = send_json(app, "GET", "/api/prompt-inject", json!({})).await;
+    assert_eq!(snapshot["config"]["active_preset_id"], selected);
+}
+
+#[tokio::test]
+async fn import_preset_preserves_archived_floors_and_native_order() {
     let _guard = test_lock().await;
     let app = test_app();
 
-    // 先 PUT 旧配置(2 个楼层)
-    let (status, _) = send_json(
-        app,
-        "PUT",
-        "/api/prompt-inject",
-        json!({
-            "config": {
-                "mode": "complex",
-                "simple": { "word_count_enabled": false },
-                "floors": [
-                    { "id": "old1", "name": "旧1", "content": "旧内容", "role": "system", "position": "system", "depth": 0, "enabled": true, "order": 0 },
-                    { "id": "old2", "name": "旧2", "content": "旧内容2", "role": "user", "position": "after", "depth": 0, "enabled": true, "order": 1 }
-                ]
-            }
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
+    // 模拟旧安装配置(2 个楼层)
+    common::seed_archived_prompts(json!({
+        "mode": "complex",
+        "simple": { "word_count_enabled": false },
+        "floors": [
+            { "id": "old1", "name": "旧1", "content": "旧内容", "role": "system", "position": "system", "depth": 0, "enabled": true, "order": 0 },
+            { "id": "old2", "name": "旧2", "content": "旧内容2", "role": "user", "position": "after", "depth": 0, "enabled": true, "order": 1 }
+        ]
+    }));
 
-    // 导入预设 → 替换现有楼层
+    let (_, before) = send_json(app, "GET", "/api/prompt-inject", json!({})).await;
     let (status, resp) = import_preset(app, ST_PRESET).await;
-    assert_eq!(status, StatusCode::OK, "resp: {resp}");
-    assert_eq!(resp["imported"], 3);
-    assert_eq!(resp["config"]["mode"], "complex");
-    let floors = resp["config"]["floors"].as_array().unwrap();
-    assert_eq!(floors.len(), 3);
-    // 旧楼层被替换
-    assert!(
-        floors.iter().all(|f| f["id"] != "old1"),
-        "旧楼层应被替换: {floors:?}"
-    );
-    // 顺序按 prompt_order:b1 → sys → a1;position/role/enabled 映射正确
-    assert_eq!(floors[0]["id"], "b1");
-    assert_eq!(floors[0]["position"], "before");
-    assert_eq!(floors[0]["role"], "user");
-    assert_eq!(floors[1]["id"], "sys");
-    assert_eq!(floors[1]["position"], "system");
-    assert_eq!(
-        floors[1]["content"], "{{setvar::地点::酒馆}}",
-        "宏应原样保留"
-    );
-    assert_eq!(floors[2]["id"], "a1");
-    assert_eq!(
-        floors[2]["position"], "after",
-        "attach_* 条目应映射为 after"
-    );
-    assert_eq!(floors[2]["role"], "assistant");
-    assert_eq!(
-        floors[2]["enabled"], false,
-        "预设禁用条目保留 enabled=false"
-    );
-
-    // 持久化:GET 回读一致
+    assert_eq!(status, StatusCode::OK);
+    let doc = &resp["preset"]["document"];
+    let items = doc["prompts"].as_array().unwrap();
+    let item = |id: &str| items.iter().find(|p| p["identifier"] == id).unwrap();
+    assert_eq!(item("b1")["role"], "user");
+    assert_eq!(item("b1")["injection_position"], 1);
+    assert_eq!(item("sys")["system_prompt"], true);
+    assert_eq!(item("sys")["content"], "{{setvar::地点::酒馆}}");
+    assert_eq!(item("a1")["role"], "assistant");
+    assert_eq!(item("a1")["extra"]["attach_side"], "end");
+    let order: Vec<_> = doc["prompt_order"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| ["b1", "sys", "a1"].contains(&p["identifier"].as_str().unwrap()))
+        .collect();
+    assert_eq!(order.len(), 3);
+    assert_eq!(order[0]["identifier"], "b1");
+    assert_eq!(order[1]["identifier"], "sys");
+    assert_eq!(order[2]["identifier"], "a1");
+    assert_eq!(order[2]["enabled"], false);
+    assert!(resp["config"].is_null());
     let (_, got) = send_json(app, "GET", "/api/prompt-inject", json!({})).await;
-    let got_floors = got["config"]["floors"].as_array().unwrap();
-    assert_eq!(got_floors.len(), 3);
-    assert_eq!(got_floors[0]["id"], "b1");
+    assert_eq!(got, before);
+    let id = resp["preset"]["id"].as_str().unwrap();
+    let (_, persisted) = send_json(app, "GET", &format!("/api/presets/{id}"), json!({})).await;
+    assert_eq!(&persisted["preset"]["document"], doc);
 }
 
 /// STIMP-L1:两处 `enabled` 冲突时以 `prompt_order[]` 为准(ST 的真实语义,
@@ -475,8 +446,10 @@ async fn import_preset_prefers_prompt_order_enabled() {
     }"#;
     let (status, resp) = import_preset(app, preset).await;
     assert_eq!(status, StatusCode::OK, "resp: {resp}");
-    let floors = resp["config"]["floors"].as_array().unwrap();
-    let by_id = |id: &str| floors.iter().find(|f| f["id"] == id).unwrap();
+    let floors = resp["preset"]["document"]["prompt_order"]
+        .as_array()
+        .unwrap();
+    let by_id = |id: &str| floors.iter().find(|f| f["identifier"] == id).unwrap();
     assert_eq!(
         by_id("off_to_on")["enabled"],
         true,
@@ -516,7 +489,7 @@ async fn import_preset_invalid_inputs_400() {
             .to_string();
     let req = Request::builder()
         .method("POST")
-        .uri("/api/prompt-inject/import")
+        .uri("/api/presets/import")
         .header("content-type", "multipart/form-data; boundary=BOUND")
         .body(Body::from(body))
         .unwrap();
@@ -530,33 +503,23 @@ async fn prompt_inject_banned_words_roundtrip() {
     let _guard = test_lock().await;
     let app = test_app();
 
-    let (status, saved) = send_json(
-        app,
-        "PUT",
-        "/api/prompt-inject",
-        json!({
-            "config": {
-                "mode": "simple",
-                "simple": {
-                    "word_count_enabled": false,
-                    "word_count": 200,
-                    "paraphrase_enabled": false,
-                    "dialogue_enabled": false,
-                    "perspective_enabled": false,
-                    "perspective": "第三人称",
-                    "banned_words_enabled": true,
-                    "banned_words": [
-                        { "word": "笨蛋", "replacement": "傻瓜" },
-                        { "word": "脏话", "replacement": "" }
-                    ]
-                },
-                "floors": []
-            }
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "saved: {saved}");
-    assert_eq!(saved["config"]["simple"]["banned_words_enabled"], true);
+    common::seed_archived_prompts(json!({
+        "mode": "simple",
+        "simple": {
+            "word_count_enabled": false,
+            "word_count": 200,
+            "paraphrase_enabled": false,
+            "dialogue_enabled": false,
+            "perspective_enabled": false,
+            "perspective": "第三人称",
+            "banned_words_enabled": true,
+            "banned_words": [
+                { "word": "笨蛋", "replacement": "傻瓜" },
+                { "word": "脏话", "replacement": "" }
+            ]
+        },
+        "floors": []
+    }));
 
     let (_, got) = send_json(app, "GET", "/api/prompt-inject", json!({})).await;
     let simple = &got["config"]["simple"];
@@ -575,20 +538,11 @@ async fn prompt_inject_banned_words_absent_defaults() {
     let _guard = test_lock().await;
     let app = test_app();
 
-    let (status, _) = send_json(
-        app,
-        "PUT",
-        "/api/prompt-inject",
-        json!({
-            "config": {
-                "mode": "simple",
-                "simple": { "word_count_enabled": false },
-                "floors": []
-            }
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
+    common::seed_archived_prompts(json!({
+        "mode": "simple",
+        "simple": { "word_count_enabled": false },
+        "floors": []
+    }));
 
     let (_, got) = send_json(app, "GET", "/api/prompt-inject", json!({})).await;
     assert_eq!(got["config"]["simple"]["banned_words_enabled"], false);
@@ -625,14 +579,7 @@ async fn history_expands_macros_in_content_display() {
     let _guard = test_lock().await;
     let app = test_app();
     // 恢复默认注入配置,避免楼层干扰
-    let (status, _) = send_json(
-        app,
-        "PUT",
-        "/api/prompt-inject",
-        json!({ "config": simple_cfg(0, "第三人称") }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
+    common::seed_archived_prompts(json!(simple_cfg(0, "第三人称")));
 
     let (sid, cid) = new_session(app).await;
     // 发送含宏的用户消息(存储原文,不展开)
@@ -666,23 +613,7 @@ async fn history_display_setvar_does_not_persist() {
     // 探针楼层:生成侧会展开 {{getvar}}(从 DB 读)。
     // 用户消息含 {{addvar}} 时:生成侧不展开历史(避免副作用重复)→ 不落库;
     // 若显示层(GET history)把 addvar 写库,探针楼层会读到污染值。
-    let (status, _) = send_json(
-        app,
-        "PUT",
-        "/api/prompt-inject",
-        json!({
-            "config": {
-                "mode": "complex",
-                "simple": { "word_count_enabled": false },
-                "floors": [
-                    { "id": "probe", "name": "探针", "content": "计数=[{{getvar::计数}}]",
-                      "role": "system", "position": "system", "depth": 0, "enabled": true, "order": 0 }
-                ]
-            }
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
+    select_native_items(app, &[("probe", "system", "计数=[{{getvar::计数}}]")]).await;
 
     let (sid, cid) = new_session(app).await;
     // 用户消息含 addvar(生成侧不展开历史,DB 计数保持空)
@@ -746,7 +677,9 @@ async fn st_preset_library_activate_on_demand_sampling_author_note_and_preview()
     let (st_imp, imp_body) = send_json(app, "POST", "/api/presets/import", preset_json).await;
     assert_eq!(st_imp, StatusCode::OK, "import body: {imp_body}");
     let preset_id = imp_body["preset"]["id"].as_str().unwrap().to_string();
-    assert_eq!(imp_body["config"]["mode"], "st_preset");
+    assert!(imp_body["config"].is_null());
+    let selected = activate_native_item(app, &preset_id).await;
+    assert_eq!(selected["config"]["mode"], "st_preset");
 
     // 3) 断言切换/导入未覆盖用户采样参数
     let (_, after_imp_settings) = send_json(app, "GET", "/api/settings", json!({})).await;
@@ -814,4 +747,245 @@ async fn st_preset_library_activate_on_demand_sampling_author_note_and_preview()
         Some(&"prefill"),
         "prefill 应在数组末尾: {ids:?}"
     );
+}
+
+#[tokio::test]
+async fn preview_respects_bound_preset_and_explicit_override() {
+    let _guard = test_lock().await;
+    let app = test_app();
+    let (sid, cid) = new_session(app).await;
+    let mut ids = Vec::new();
+    for name in ["单卡样例", "全局样例"] {
+        let (status, body) = send_json(app, "POST", "/api/presets/import", json!({
+            "name": name,
+            "prompts": [{"identifier":"main","name":"提示","role":"system","content":name,"system_prompt":true}],
+            "prompt_order":[{"character_id":100001,"order":[{"identifier":"main","enabled":true}]}]
+        })).await;
+        assert_eq!(status, StatusCode::OK);
+        ids.push(body["preset"]["id"].as_str().unwrap().to_owned());
+    }
+    activate_native_item(app, &ids[1]).await;
+    let route = format!("/api/presets/character-binding/{cid}");
+    let (status, _) = send_json(app, "PUT", &route, json!({"preset_id":ids[0]})).await;
+    assert_eq!(status, StatusCode::OK);
+    for (query, name) in [
+        (format!("character_id={cid}"), "单卡样例"),
+        (format!("session_id={sid}"), "单卡样例"),
+        (
+            format!("session_id={sid}&character_id={cid}&preset_id={}", ids[1]),
+            "全局样例",
+        ),
+    ] {
+        let (status, view) = send_json(
+            app,
+            "GET",
+            &format!("/api/presets/preview?{query}"),
+            json!({}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(view["preset_name"], name);
+    }
+    let (status, _) = send_json(app, "PUT", &route, json!({"preset_id":null})).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, view) = send_json(
+        app,
+        "GET",
+        &format!("/api/presets/preview?session_id={sid}"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(view["preset_name"], "全局样例");
+}
+
+/// 退役设置留在原文件中。预览、真实消息组装和角色绑定均不能混入旧编辑器的附加文本。
+#[tokio::test]
+async fn retired_writing_hints_do_not_change_tavern_presets() {
+    let _guard = test_lock().await;
+    let app = test_app();
+    let (sid, cid) = new_session(app).await;
+    let (_, before) = send_json(app, "GET", "/api/prompt-inject", json!({})).await;
+    let mut config = simple_cfg(3819, "第二人称");
+    config["simple"]["banned_words_enabled"] = json!(true);
+    config["simple"]["banned_prompt"] = json!("OLD_GLOBAL_RULE_82");
+    common::seed_archived_prompts(json!(config));
+    let mut ids = Vec::new();
+    for name in ["ROLE_ST_82", "GLOBAL_ST_82"] {
+        let (status, result) = send_json(app, "POST", "/api/presets/import", json!({
+            "name": name,
+            "prompts": [{"identifier":"main", "name":"原文", "role":"system",
+                "content":format!("{name} / 保留此句：禁词、字数和视角。"), "system_prompt":true}],
+            "prompt_order":[{"character_id":100001,"order":[{"identifier":"main","enabled":true},
+                {"identifier":"chatHistory","enabled":true}]}]
+        })).await;
+        assert_eq!(status, StatusCode::OK);
+        ids.push(result["preset"]["id"].as_str().unwrap().to_owned());
+    }
+    activate_native_item(app, &ids[1]).await;
+    let route = format!("/api/presets/character-binding/{cid}");
+    let (_, saved) = send_json(app, "GET", "/api/prompt-inject", json!({})).await;
+    assert_eq!(
+        saved["config"]["simple"]["banned_prompt"],
+        "OLD_GLOBAL_RULE_82"
+    );
+    for (bound, name) in [(Value::Null, "GLOBAL_ST_82"), (json!(ids[0]), "ROLE_ST_82")] {
+        let (status, _) = send_json(app, "PUT", &route, json!({"preset_id":bound})).await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, view) = send_json(
+            app,
+            "GET",
+            &format!("/api/presets/preview?session_id={sid}"),
+            json!({}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let reply = floors_reply(app, &sid, &cid).await;
+        for text in [view["messages"].to_string(), reply] {
+            assert!(text.contains(&format!("{name} / 保留此句：禁词、字数和视角。")));
+            assert!(!text.contains("OLD_GLOBAL_RULE_82"));
+            assert!(!text.contains("请输出篇幅约为 3819 字"));
+        }
+    }
+    let (_, after) = send_json(app, "GET", "/api/prompt-inject", json!({})).await;
+    assert_eq!(after["config"], saved["config"]);
+    let _ = send_json(app, "PUT", &route, json!({"preset_id":null})).await;
+    common::seed_archived_prompts(json!(before["config"]));
+}
+
+#[tokio::test]
+async fn retired_layers_do_not_reappear_in_default_preset() {
+    let _guard = test_lock().await;
+    let app = test_app();
+    let (sid, cid) = new_session(app).await;
+    let (_, before) = send_json(app, "GET", "/api/prompt-inject", json!({})).await;
+    let (_, settings) = send_json(app, "GET", "/api/settings", json!({})).await;
+    let changes = json!({
+        "agent_system_prompt": "USER_TEMPLATE_记得保留这个词 {{world_info}}",
+        "literary_bundle_enabled": true,
+        "literary_style_preset": "hardboiled",
+        "preset_tail_prompt": "OLD_TAIL_82",
+        "reflect_advice_prompt": "OLD_ADVICE_82",
+    });
+    let (status, _) = send_json(app, "PUT", "/api/settings", changes.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    for mode in ["simple", "complex", "st_preset"] {
+        let mut config = simple_cfg(3819, "第二人称");
+        config["mode"] = json!(mode);
+        config["simple"]["banned_words_enabled"] = json!(true);
+        config["simple"]["banned_prompt"] = json!("OLD_BAN_82");
+        config["floors"] = json!([{"id":"o", "name":"O", "role":"system",
+            "position":"system", "enabled":true, "order":0, "content":"OLD_FLOOR_82"}]);
+        common::seed_archived_prompts(json!(config));
+        let (status, preview) =
+            send_json(app, "GET", "/api/settings/prompt-preview", json!({})).await;
+        assert_eq!(status, StatusCode::OK);
+        let reply = floors_reply(app, &sid, &cid).await;
+        for text in [preview["layers"].to_string(), reply] {
+            assert!(text.contains("USER_TEMPLATE_记得保留这个词"));
+            for marker in [
+                "【本轮人称锚定",
+                "【文学增强段】",
+                "OLD_TAIL_82",
+                "OLD_ADVICE_82",
+                "OLD_BAN_82",
+                "OLD_FLOOR_82",
+                "请输出篇幅约为 3819 字",
+                "literary_enhancement",
+                "literary_style",
+                "literary_note",
+            ] {
+                assert!(!text.contains(marker), "{mode}: {marker}");
+            }
+        }
+        let (_, result) = send_json(app, "GET", "/api/prompt-inject", json!({})).await;
+        assert_eq!(result["config"]["floors"][0]["content"], "OLD_FLOOR_82");
+        assert_eq!(result["config"]["simple"]["banned_prompt"], "OLD_BAN_82");
+        assert_eq!(result["config"]["mode"], mode);
+    }
+    let (_, current) = send_json(app, "GET", "/api/settings", json!({})).await;
+    let mut restore = json!({});
+    for (key, expected) in changes.as_object().unwrap() {
+        assert_eq!(&current[key], expected);
+        restore[key] = settings[key].clone();
+    }
+    let _ = send_json(app, "PUT", "/api/settings", restore).await;
+    common::seed_archived_prompts(json!(before["config"]));
+}
+
+#[tokio::test]
+async fn retired_prompt_writers_are_unavailable() {
+    let _guard = test_lock().await;
+    let app = test_app();
+    let (_, before) = send_json(app, "GET", "/api/prompt-inject", json!({})).await;
+    let (status, _) = send_json(
+        app,
+        "PUT",
+        "/api/prompt-inject",
+        json!({"config":simple_cfg(464,"第一人称")}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+    let (status, _) = send_json(app, "POST", "/api/prompt-inject/import", json!({})).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (_, after) = send_json(app, "GET", "/api/prompt-inject", json!({})).await;
+    assert_eq!(before, after);
+}
+
+#[tokio::test]
+async fn switching_and_restarting_never_rewrite_archived_or_native_prompt_files() {
+    use mori_server::services::prompt_inject_service::PromptInjectService;
+    let _guard = test_lock().await;
+    let app = test_app();
+    let dir = std::env::temp_dir().join(format!("kedai-test-{}", std::process::id()));
+    let archived = dir.join("prompt_floors.json");
+    let old = std::fs::read(&archived).ok();
+    let raw = br#"{"mode":"simple","simple":{"banned_words":[{"word":"original"}]},"floors":[],"unknown":["keep"]}"#;
+    std::fs::write(&archived, raw).unwrap();
+    let restored = PromptInjectService::new(dir.clone());
+    assert_eq!(restored.get().simple.banned_words.len(), 1);
+    assert_eq!(restored.get().simple.banned_prompt, "");
+    let text = "  {{char}} 保留禁词和换行\r\n世界书\n  ";
+    let (status, imported) = send_json(
+        app,
+        "POST",
+        "/api/presets/import",
+        json!({
+            "name":"保留原文",
+            "prompts":[{"identifier":"main","content":text,"role":"system","custom":"unchanged"}],
+            "prompt_order":[{"character_id":100001,"order":[{"identifier":"main","enabled":true}]}]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let id = imported["preset"]["id"].as_str().unwrap();
+    let path = dir.join("presets").join(format!("{id}.json"));
+    let bytes = std::fs::read(&path).unwrap();
+    for select in [true, false, true, false] {
+        let route = if select {
+            format!("/api/presets/{id}/activate")
+        } else {
+            "/api/presets/default".to_string()
+        };
+        let (status, selected) = send_json(app, "POST", &route, json!({})).await;
+        assert_eq!(status, StatusCode::OK);
+        let (_, list) = send_json(app, "GET", "/api/presets", json!({})).await;
+        let expected = if select { Some(id) } else { None };
+        assert_eq!(list["active_id"].as_str(), expected);
+        assert_eq!(selected["config"]["active_preset_id"].as_str(), expected);
+        let after = PromptInjectService::new(dir.clone());
+        assert_eq!(after.get().active_preset_id.as_deref(), expected);
+        assert_eq!(after.get().st_preset.is_some(), select);
+        if let Some(doc) = &after.get().st_preset {
+            let p = doc.prompts.iter().find(|p| p.identifier == "main").unwrap();
+            assert_eq!(p.content, text);
+            assert_eq!(p.extra["custom"], "unchanged");
+        }
+        assert!(std::fs::read(&path).unwrap() == bytes);
+        assert!(std::fs::read(&archived).unwrap() == raw);
+    }
+    if let Some(original) = old {
+        std::fs::write(&archived, original).unwrap();
+    } else {
+        std::fs::remove_file(&archived).unwrap();
+    }
 }

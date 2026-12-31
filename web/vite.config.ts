@@ -138,20 +138,18 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
+          // 阅读页内嵌的纯文本资源。与 Volume 并行取得，样式仍在创建文档前同步写入。
+          // 各主题材质与正文一起发布，不把带依赖的组件或 store 强行拼入资源包。
+          const asset = id.replace(/\\/g, '/').split('/src/components/reader/')[1];
+          if (asset === 'original/icons.svg?raw') return 'reader-icons';
+          if (asset === 'original/style.css?inline' || asset === 'original/trial.css?inline') return 'reader-layout';
+          if (asset === 'reader.css?inline' || asset === 'motion.css?inline' || asset === 'pageTurn.css?inline') return 'reader-overlays';
           if (id.includes('node_modules')) {
-            // 画布库单列一块(2026-09-20 二维批次 3):`@vue-flow/*` 与它的传递依赖
-            // (`d3-*`、`@vueuse/core`、`vue-demi`)路径里都含 "vue",若不先拦,
-            // 会被下面的 vue 分支并进 **首屏预载** 的 vue-vendor —— 等于把整个画布库
-            // 塞进首屏,同时击穿 vue-vendor 与首屏的体积预算(见 tools/check-bundle.mjs)。
-            // 单列后本块只被执行流程编辑区里的画布异步组件引用,与首屏无关。
-            if (
-              id.includes('@vue-flow') ||
-              id.includes('@vueuse') ||
-              id.includes('vue-demi') ||
-              /[\\/]d3-[a-z]/.test(id)
-            ) {
-              return 'flow-vendor';
-            }
+            // 插件编辑器专用。合并进初始 vendor 会让未打开工作台的读者也下载并解析 Acorn。
+            if (/[\\/]node_modules[\\/]acorn[\\/]/.test(id)) return 'vendor-acorn';
+            // 导出和备份只需要平台探测，避免它们把 HTML 解析器、清理器等整包提前加载。
+            if (/[\\/]node_modules[\\/]@tauri-apps[\\/]/.test(id)) return 'vendor-native';
+            if (/[\\/]node_modules[\\/]@fontsource[\\/]/.test(id)) return undefined;
             if (id.includes('markdown-it') || id.includes('sanitize-html')) return 'content-rendering';
             if (id.includes('js-yaml')) return undefined;
             if (id.includes('vue') || id.includes('pinia')) return 'vue-vendor';

@@ -326,77 +326,58 @@ pub fn session_stats_for_character(db: &Db, character_id: &str) -> HashMap<Strin
 }
 
 /// 聚合所有角色卡的书架统计（会话数 / 消息数 / 总字数 / 最后游玩时间 / 卡片标签）。
-pub fn compute_bookshelf_stats(db: &Db) -> Vec<CharacterBookshelfStat> {
-    let mut out = Vec::new();
-    let Ok(conn) = db.read() else {
-        return out;
-    };
-    let mut tags_map: HashMap<String, Vec<String>> = HashMap::new();
-    if let Ok(mut stmt) = conn.prepare("SELECT id, data_raw FROM characters") {
-        if let Ok(rows) = stmt.query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        }) {
-            for (cid, raw) in rows.flatten() {
-                let mut tags = Vec::new();
-                if let Ok(v) = serde_json::from_str::<Value>(&raw) {
-                    let arr = v
-                        .get("tags")
-                        .and_then(|x| x.as_array())
-                        .or_else(|| v.pointer("/data/tags").and_then(|x| x.as_array()));
-                    if let Some(items) = arr {
-                        for it in items {
-                            if let Some(s) = it.as_str().map(str::trim).filter(|s| !s.is_empty()) {
-                                if !tags.iter().any(|e| e == s) {
-                                    tags.push(s.to_string());
-                                }
-                            }
-                        }
-                    }
-                }
-                tags_map.insert(cid, tags);
-            }
-        }
-    }
-
-    let Ok(mut stmt) = conn.prepare(
-        "SELECT c.id,
-                COUNT(DISTINCT s.id) AS sess_cnt,
-                COUNT(m.id) AS msg_cnt,
-                COALESCE(SUM(LENGTH(m.content)), 0) AS total_chars,
-                MAX(s.updated_at) AS last_played
+pub fn compute_bookshelf_stats(db: &Db) -> Result<Vec<CharacterBookshelfStat>, String> {
+    use crate::parsing::character_derived::{cached_tags, extract_card_tags, parse_derived_json};
+    let conn = db.read()?;
+    // 在关联原卡之前按角色聚合，排序器只处理会话统计列，整份书架共享读快照。
+    let problem = |e| format!("读取角色书架失败: {e}");
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT c.id, coalesce(v.sess_cnt,0), coalesce(v.msg_cnt,0), coalesce(v.chars,0),
+                v.last_played, c.derived_json, c.data_raw
          FROM characters c
-         LEFT JOIN sessions s ON s.character_id = c.id
-         LEFT JOIN messages m ON m.session_id = s.id AND m.role IN ('user', 'assistant')
-         GROUP BY c.id",
-    ) else {
-        return out;
-    };
-
-    if let Ok(rows) = stmt.query_map([], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, i64>(1)?.max(0) as usize,
-            row.get::<_, i64>(2)?.max(0) as usize,
-            row.get::<_, i64>(3)?.max(0) as usize,
-            row.get::<_, Option<String>>(4)?,
-        ))
-    }) {
-        for (cid, sess_cnt, msg_cnt, total_chars, last_played_at) in rows.flatten() {
-            let tags = tags_map.remove(&cid).unwrap_or_default();
-            out.push(CharacterBookshelfStat {
-                character_id: cid,
-                session_count: sess_cnt,
-                message_count: msg_cnt,
-                total_chars,
-                last_played_at,
+         LEFT JOIN (
+           SELECT s.character_id, COUNT(DISTINCT s.id) AS sess_cnt,
+                  COUNT(m.id) AS msg_cnt, SUM(LENGTH(m.content)) AS chars,
+                  MAX(s.updated_at) AS last_played
+           FROM sessions s LEFT JOIN messages m
+             ON m.session_id = s.id AND m.role IN ('user','assistant')
+           GROUP BY s.character_id
+         ) v ON v.character_id = c.id
+         ORDER BY c.id",
+        )
+        .map_err(problem)?;
+    let rows = stmt
+        .query_map([], |row| {
+            let cache: Option<String> = row.get(5)?;
+            let tags = match cache
+                .as_deref()
+                .and_then(parse_derived_json)
+                .as_ref()
+                .and_then(cached_tags)
+            {
+                Some(v) => v,
+                None => row
+                    .get::<_, Option<String>>(6)?
+                    .as_deref()
+                    .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                    .as_ref()
+                    .map(extract_card_tags)
+                    .unwrap_or_default(),
+            };
+            Ok(CharacterBookshelfStat {
+                character_id: row.get(0)?,
+                session_count: row.get::<_, i64>(1)?.max(0) as usize,
+                message_count: row.get::<_, i64>(2)?.max(0) as usize,
+                total_chars: row.get::<_, i64>(3)?.max(0) as usize,
+                last_played_at: row.get(4)?,
                 tags,
-            });
-        }
-    }
-    out
+            })
+        })
+        .map_err(problem)?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(problem)
 }
 
-/// 剥离 `<think>` 思维链、`<UpdateVariable>` MVU 脏标签、`<details>` 思考折叠与内联生图标签。
 pub fn strip_dirty_tags_for_reading(raw: &str) -> String {
     static RE_THINK: OnceLock<Regex> = OnceLock::new();
     static RE_UPDATE: OnceLock<Regex> = OnceLock::new();

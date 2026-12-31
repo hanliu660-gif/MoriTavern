@@ -39,7 +39,7 @@ beforeEach(() => {
  * uiPrefs 出现新的此类开关时必须显式归类:要么加进本白名单,要么进 modals.ts 注册表——
  * 不允许含糊地两不管(否则下一条集合相等断言会失败,提示需要归类)。
  */
-const NON_MODAL_OPEN_REFS = ['agentPanelOpen', 'sidebarOpen', 'audioOpen'];
+const NON_MODAL_OPEN_REFS = ['agentPanelOpen', 'settingsOpen', 'audioOpen'];
 
 /** 从 uiPrefs.ts 源码解析弹窗开关 ref 名。 */
 function parseUiPrefsModalFlags(): string[] {
@@ -95,6 +95,12 @@ describe('App.vue 渲染与单点表一致', () => {
     expect(appSource).toContain('v-for="modal in MODALS"');
     expect(appSource).toContain(':is="modal.component"');
     expect(appSource).toContain('v-if="isModalOpen(modal.flag)"');
+  });
+
+  it('设置由 Volume 承载，不会重复注册；系统返回保留分区退出保护', () => {
+    expect(MODAL_FLAGS).not.toContain('settingsOpen');
+    expect(appSource).toContain('store.requestSettingsClose()');
+    expect(appSource).not.toContain("if (flag === 'settingsOpen') return false");
   });
 
   it('Android 返回键顺序取 MODAL_FLAGS,不再手抄一份 flag 数组', () => {

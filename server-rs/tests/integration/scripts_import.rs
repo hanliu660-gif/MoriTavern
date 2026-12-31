@@ -176,22 +176,34 @@ async fn script_imports_preset_and_worldbook() {
         &cid,
         json!([
             { "type": "script", "enabled": true, "id": "imp-3", "name": "导入预设",
-              "content": "TavernHelper.importRawPreset(JSON.stringify({ prompts: [{ identifier: 'p1', content: '楼层一', system_prompt: true }], prompt_order: [{ order: [{ identifier: 'p1' }] }] }));" },
+              "content": "TavernHelper.importRawPreset(JSON.stringify({ name: '脚本原文', prompts: [{ identifier: 'p1', content: '楼层一', system_prompt: true }], prompt_order: [{ order: [{ identifier: 'p1' }] }] }));" },
             { "type": "script", "enabled": true, "id": "imp-4", "name": "导入世界书",
               "content": "TavernHelper.importRawWorldbook('书.json', JSON.stringify({ entries: [{ uid: 0, comment: '条目', keys: ['k'], content: '内容一' }] }));" }
         ]),
     )
     .await;
 
+    let (_, before) = send_json(app, "GET", "/api/prompt-inject", json!({})).await;
     send_chat_ok(app, &sid, &cid).await;
 
-    // 预设 → 楼层系统
+    // 脚本导入只新增原生预设，不替换模板或启用该预设。
     let (_, pi) = send_json(app, "GET", "/api/prompt-inject", json!({})).await;
-    let floors = pi["config"]["floors"].as_array().expect("应存在 floors");
-    assert!(
-        floors.iter().any(|f| f["content"] == json!("楼层一")),
-        "importRawPreset 应导入楼层,实际 {floors:?}"
-    );
+    assert_eq!(pi, before);
+    let (_, library) = send_json(app, "GET", "/api/presets", json!({})).await;
+    let item = library["presets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "脚本原文")
+        .unwrap();
+    assert_eq!(item["is_active"], false);
+    let id = item["id"].as_str().unwrap();
+    let (_, saved) = send_json(app, "GET", &format!("/api/presets/{id}"), json!({})).await;
+    assert!(saved["preset"]["document"]["prompts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|p| p["identifier"] == "p1" && p["content"] == "楼层一"));
 
     // 世界书 → 列表
     let (_, wb) = send_json(app, "GET", "/api/world-books", json!({})).await;

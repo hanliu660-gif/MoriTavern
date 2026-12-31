@@ -9,15 +9,23 @@
 pub use mori_image_gen::{
     config, nai_advanced, prompt_director, providers, route_policy, tags, zip_extract,
 };
+mod attachment;
+pub(crate) use attachment::validate_branch;
 pub mod gallery;
+mod inpaint;
+mod jobs;
+pub(crate) use jobs::ImageJob;
+mod spend;
+pub(crate) use spend::image_notice;
+pub use spend::GenerationError;
+use spend::{MessageTarget, PreparedImage, SpendConfirmations};
 
 #[cfg(test)]
 mod tests;
 
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
-use std::collections::HashMap;
+use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -33,7 +41,6 @@ use config::{
     CharacterDnaEntry, GeneratedImageItem, GeneratedImageSlot, ImageGenConfig, ImageGenProfile,
     ImageProviderKind, NaiReferenceItem, NaiVibeItem,
 };
-use nai_advanced::{estimate_anlas, AnlasEstimate};
 use prompt_director::{ComfyBindingProposal, DirectedScene};
 use providers::{dimensions_for_profile, dispatch_generate, random_seed, GenerateRequest};
 use route_policy::decide_profile;
@@ -44,14 +51,15 @@ use tags::{
 
 pub struct ImageGenService {
     data_dir: PathBuf,
-    config: Mutex<ImageGenConfig>,
+    config: Mutex<Arc<ImageGenConfig>>,
+    confirmations: SpendConfirmations,
     images: Arc<ImageService>,
     sessions: Arc<SessionService>,
     semaphore: Mutex<Arc<Semaphore>>,
-    jobs: Mutex<HashMap<String, watch::Sender<bool>>>,
+    jobs: jobs::JobRegistry,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GenerateMessageInput {
     pub session_id: String,
     pub message_id: i64,
@@ -77,7 +85,8 @@ pub struct GenerateMessageInput {
     pub seed_override: Option<u64>,
     #[serde(default)]
     pub position: Option<String>,
-    #[serde(default)]
+    // 兼容旧调用方的字段，不能通过请求体跳过本次确认。
+    #[serde(skip_deserializing)]
     pub confirmed_spend: bool,
     #[serde(default)]
     pub job_id: Option<String>,
@@ -101,7 +110,8 @@ pub struct DirectGenerateInput {
     pub seed: Option<u64>,
     #[serde(default)]
     pub caption: Option<String>,
-    #[serde(default)]
+    // 兼容旧调用方的字段，不能通过请求体跳过本次确认。
+    #[serde(skip_deserializing)]
     pub confirmed_spend: bool,
     #[serde(default)]
     pub job_id: Option<String>,
@@ -110,8 +120,10 @@ pub struct DirectGenerateInput {
     pub ignore_references: bool,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InpaintInput {
+    #[serde(default)]
+    pub job_id: Option<String>,
     pub session_id: String,
     pub message_id: i64,
     pub slot_id: String,
@@ -146,6 +158,17 @@ pub struct DirectGenerateResult {
 
 pub use gallery::GalleryEntry;
 
+pub(super) fn message_digest(msg: &crate::models::types::MessageRecord) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    hash.update(msg.created_at.as_bytes());
+    hash.update([0]);
+    hash.update(msg.content.as_bytes());
+    hash.update([0]);
+    hash.update(current_swipe_index(&msg.extra).to_be_bytes());
+    hash.finalize().into()
+}
+
 impl ImageGenService {
     pub fn new(
         data_dir: PathBuf,
@@ -156,15 +179,20 @@ impl ImageGenService {
         let permits = cfg.display.max_concurrency.max(1);
         Self {
             data_dir,
-            config: Mutex::new(cfg),
+            config: Mutex::new(Arc::new(cfg)),
+            confirmations: SpendConfirmations::default(),
             images,
             sessions,
             semaphore: Mutex::new(Arc::new(Semaphore::new(permits))),
-            jobs: Mutex::new(HashMap::new()),
+            jobs: jobs::JobRegistry::default(),
         }
     }
 
     pub fn get_config(&self) -> ImageGenConfig {
+        self.config_snapshot().as_ref().clone()
+    }
+
+    pub(crate) fn config_snapshot(&self) -> Arc<ImageGenConfig> {
         self.config
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -180,7 +208,8 @@ impl ImageGenService {
         let merged = ImageGenConfig::merge_from_client(incoming, &guard);
         merged.save(&self.data_dir)?;
         let permits = merged.display.max_concurrency.max(1);
-        *guard = merged.clone();
+        *guard = Arc::new(merged.clone());
+        self.confirmations.clear();
         drop(guard);
         *self.semaphore.lock().unwrap_or_else(|e| e.into_inner()) =
             Arc::new(Semaphore::new(permits));
@@ -201,28 +230,7 @@ impl ImageGenService {
     }
 
     pub fn cancel_job(&self, job_id: &str) -> bool {
-        let guard = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(tx) = guard.get(job_id) {
-            let _ = tx.send(true);
-            return true;
-        }
-        false
-    }
-
-    fn register_job(&self, job_id: &str) -> watch::Receiver<bool> {
-        let (tx, rx) = watch::channel(false);
-        self.jobs
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(job_id.to_string(), tx);
-        rx
-    }
-
-    fn finish_job(&self, job_id: &str) {
-        self.jobs
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(job_id);
+        self.jobs.cancel(job_id) | self.confirmations.cancel_job(job_id)
     }
 
     fn current_semaphore(&self) -> Arc<Semaphore> {
@@ -232,56 +240,43 @@ impl ImageGenService {
             .clone()
     }
 
-    /// 估算本次 NovelAI 请求的 Anlas 消耗（供前端弹窗或生成前闸门调用）。
-    pub fn estimate_spend(
-        &self,
-        profile: &ImageGenProfile,
-        width: u32,
-        height: u32,
-    ) -> AnlasEstimate {
-        if profile.provider != ImageProviderKind::Novelai {
-            return AnlasEstimate {
-                estimated_anlas: 0,
-                requires_confirmation: false,
-                reasons: Vec::new(),
-            };
-        }
-        let cfg = self.get_config();
-        let active_vibes = active_vibe_items(&cfg).len();
-        let active_refs = cfg
-            .nai_references
-            .iter()
-            .filter(|r| r.enabled && !r.image_id.is_empty())
-            .count();
-        estimate_anlas(
-            profile,
-            width,
-            height,
-            active_vibes,
-            active_refs,
-            cfg.display.confirm_anlas_spend,
-        )
-    }
-
     /// 探测指定 Profile 的后端连通性与元数据。
     pub async fn probe_profile(&self, profile_id: &str) -> Result<Value, String> {
         let cfg = self.get_config();
-        let profile = cfg
-            .profile_by_id(profile_id)
-            .cloned()
-            .ok_or_else(|| format!("未找到生图配置: {profile_id}"))?;
+        let (profile, _) = decide_profile(&cfg, Some(profile_id), None, "")?;
         providers::probe_provider(&profile).await
     }
 
-    /// 直接出图（供 /img、Agent generate_image 工具、设置工作台「一键试画」共用）。
+    /// 工具调用没有用户确认界面，不能代替用户同意消费。
     pub async fn generate_direct(
         &self,
         input: DirectGenerateInput,
     ) -> Result<DirectGenerateResult, String> {
-        let cfg = self.get_config();
+        match self.generate_direct_inner(input, false).await {
+            Ok(result) => Ok(result),
+            Err(GenerationError::Failed(reason)) => Err(reason),
+            Err(
+                GenerationError::Confirmation { .. } | GenerationError::ImageConfirmation { .. },
+            ) => Err("请前往生图工作台手动确认。".into()),
+        }
+    }
+
+    pub async fn generate_direct_for_ui(
+        &self,
+        input: DirectGenerateInput,
+    ) -> Result<DirectGenerateResult, GenerationError> {
+        self.generate_direct_inner(input, true).await
+    }
+
+    async fn generate_direct_inner(
+        &self,
+        input: DirectGenerateInput,
+        interactive: bool,
+    ) -> Result<DirectGenerateResult, GenerationError> {
+        let cfg = self.config_snapshot();
         let prompt_trimmed = input.prompt.trim();
         if prompt_trimmed.is_empty() {
-            return Err("生图提示词不能为空".to_string());
+            return Err("生图提示词不能为空".to_string().into());
         }
 
         let (profile, decision) =
@@ -310,71 +305,31 @@ impl ImageGenService {
         };
         let (width, height) = dimensions_for_profile(&aspect, &profile);
 
-        let spend = self.estimate_spend(&profile, width, height);
-        if spend.requires_confirmation && !input.confirmed_spend {
-            return Err(format!(
-                "ANLAS_CONFIRM_REQUIRED:{}|{}",
-                spend.estimated_anlas,
-                spend.reasons.join("；")
-            ));
-        }
-
-        let job_id = input
-            .job_id
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-        let cancel_rx = self.register_job(&job_id);
-        let sem = self.current_semaphore();
-        let _permit = sem
-            .acquire_owned()
-            .await
-            .map_err(|_| "生图并发队列已关闭".to_string())?;
-
-        let started = Instant::now();
-        let req = self.build_generate_request(
+        let request = self.build_generate_request(
             &cfg,
             &profile,
-            final_prompt.clone(),
-            final_neg.clone(),
+            final_prompt,
+            final_neg,
             width,
             height,
-            aspect.clone(),
+            aspect,
             input.seed.unwrap_or_else(random_seed),
             None,
             None,
             None,
             input.ignore_references,
         )?;
-
-        let out_res = dispatch_generate(&profile, &req, &cfg.display, cancel_rx).await;
-        self.finish_job(&job_id);
-        let out = out_res?;
-
-        let image_ref = self.images.save("generated", &out.mime, &out.bytes)?;
-
-        let item = GeneratedImageItem {
-            id: image_ref.id.clone(),
-            mime: out.mime,
-            width: out.width,
-            height: out.height,
-            aspect,
-            prompt: final_prompt,
-            negative_prompt: final_neg,
-            raw_scene: Some(prompt_trimmed.to_string()),
+        let image = PreparedImage {
+            config: Arc::downgrade(&cfg),
+            job: self.start_job(input.job_id.as_deref(), None)?,
+            request,
+            decision,
+            raw_scene: prompt_trimmed.to_string(),
             caption: input.caption.filter(|s| !s.trim().is_empty()),
-            provider: out.provider_label,
-            model: out.model_used,
-            seed: out.seed,
-            rating: Some(decision.rating),
-            elapsed_ms: started.elapsed().as_millis() as u64,
-            created_at: now_iso(),
+            target: None,
         };
-
-        Ok(DirectGenerateResult {
-            job_id,
-            item,
-            image_ref,
-        })
+        let ready = self.check_spend(&cfg, &profile, image, interactive)?;
+        Ok(self.render_direct(ready).await?)
     }
 
     /// 为指定会话消息生成插画（支持副 API 析图、社区标签提取、划词生图、改词重绘、Swipe 分支绑定）。
@@ -382,8 +337,22 @@ impl ImageGenService {
         &self,
         input: GenerateMessageInput,
         director_connector: Option<Connector>,
-    ) -> Result<GenerateResult, String> {
-        let cfg = self.get_config();
+    ) -> Result<GenerateResult, GenerationError> {
+        let job = self.start_job(input.job_id.as_deref(), None)?;
+        self.generate_for_message_at(self.config_snapshot(), input, director_connector, job)
+            .await
+    }
+
+    pub(crate) async fn generate_for_message_at(
+        &self,
+        cfg: Arc<ImageGenConfig>,
+        input: GenerateMessageInput,
+        director_connector: Option<Connector>,
+        job: ImageJob,
+    ) -> Result<GenerateResult, GenerationError> {
+        if !Arc::ptr_eq(&cfg, &self.config_snapshot()) {
+            return Err("生图配置已变更，请重新发起生成。".to_string().into());
+        }
         let msg = self
             .sessions
             .get_message(&input.session_id, input.message_id)
@@ -391,39 +360,24 @@ impl ImageGenService {
         let session = self.sessions.get(&input.session_id);
         let char_id = session.as_ref().map(|s| s.character_id.as_str());
 
-        let job_id = input
-            .job_id
-            .clone()
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-        let cancel_rx = self.register_job(&job_id);
-
+        job.check_message(&msg)?;
+        validate_branch(&msg, input.swipe_index, input.slot_id.as_deref())?;
         let res = self
-            .generate_for_message_inner(
-                &cfg,
-                &input,
-                &msg,
-                char_id,
-                director_connector,
-                job_id.clone(),
-                cancel_rx,
-            )
+            .generate_for_message_inner(&cfg, &input, &msg, char_id, director_connector, job)
             .await;
-        self.finish_job(&job_id);
-        res
+        Ok(self.render_message(res?).await?)
     }
 
     #[allow(clippy::too_many_arguments)]
     async fn generate_for_message_inner(
         &self,
-        cfg: &ImageGenConfig,
+        cfg: &Arc<ImageGenConfig>,
         input: &GenerateMessageInput,
         msg: &crate::models::types::MessageRecord,
         char_id: Option<&str>,
         director_connector: Option<Connector>,
-        job_id: String,
-        cancel_rx: watch::Receiver<bool>,
-    ) -> Result<GenerateResult, String> {
+        job: ImageJob,
+    ) -> Result<PreparedImage, GenerationError> {
         let target_text = input
             .anchor_text
             .as_deref()
@@ -432,9 +386,15 @@ impl ImageGenService {
             .unwrap_or(msg.content.as_str());
 
         // 1. 决定提示词来源：手动覆盖 > 内联标签 > 副 API 析图 > 原文摘录
-        let base_profile = cfg
-            .profile_by_id(input.profile_id_override.as_deref().unwrap_or(""))
-            .or_else(|| cfg.active_profile());
+        let base_profile = match input.profile_id_override.as_deref().map(str::trim) {
+            Some(id) if !id.is_empty() => Some(
+                cfg.profiles
+                    .iter()
+                    .find(|p| p.id == id)
+                    .ok_or_else(|| "所选生图引擎已不存在，请重新选择。".to_string())?,
+            ),
+            _ => cfg.active_profile(),
+        };
         let base_profile_kind = base_profile.map(|p| p.provider.clone()).unwrap_or_default();
         let base_model_name = base_profile.map(|p| p.model.as_str()).unwrap_or("");
 
@@ -482,7 +442,7 @@ impl ImageGenService {
                             target_text,
                             &dna_summary,
                             char_sheet,
-                            cancel_rx.clone(),
+                            job.receiver(),
                         )
                         .await?;
                         (
@@ -549,31 +509,14 @@ impl ImageGenService {
         };
         let (width, height) = dimensions_for_profile(&aspect, &profile);
 
-        let spend = self.estimate_spend(&profile, width, height);
-        if spend.requires_confirmation && !input.confirmed_spend {
-            return Err(format!(
-                "ANLAS_CONFIRM_REQUIRED:{}|{}",
-                spend.estimated_anlas,
-                spend.reasons.join("；")
-            ));
-        }
-
-        // 4. 获取并发槽位并调用生图后端
-        let sem = self.current_semaphore();
-        let _permit = sem
-            .acquire_owned()
-            .await
-            .map_err(|_| "生图并发队列已关闭".to_string())?;
-
-        let started = Instant::now();
-        let req = self.build_generate_request(
+        let request = self.build_generate_request(
             cfg,
             &profile,
-            final_prompt.clone(),
-            final_neg.clone(),
+            final_prompt,
+            final_neg,
             width,
             height,
-            aspect.clone(),
+            aspect,
             input.seed_override.unwrap_or_else(random_seed),
             None,
             None,
@@ -581,28 +524,7 @@ impl ImageGenService {
             false,
         )?;
 
-        let out = dispatch_generate(&profile, &req, &cfg.display, cancel_rx).await?;
-        let saved = self.images.save("illust", &out.mime, &out.bytes)?;
-
-        let item = GeneratedImageItem {
-            id: saved.id,
-            mime: out.mime,
-            width: out.width,
-            height: out.height,
-            aspect,
-            prompt: final_prompt,
-            negative_prompt: final_neg,
-            raw_scene: Some(target_text.chars().take(240).collect()),
-            caption: directed_caption,
-            provider: out.provider_label,
-            model: out.model_used,
-            seed: out.seed,
-            rating: Some(decision.rating),
-            elapsed_ms: started.elapsed().as_millis() as u64,
-            created_at: now_iso(),
-        };
-
-        // 5. 原子合并至消息 extra.generated_images（严格绑定当前 swipe_index）
+        // 在弹出费用确认前固定会话、消息、分支和插画位置。
         let swipe_index = input
             .swipe_index
             .unwrap_or_else(|| current_swipe_index(&msg.extra));
@@ -617,124 +539,107 @@ impl ImageGenService {
             .filter(|s| matches!(s.as_str(), "inline" | "bottom"))
             .unwrap_or_else(|| cfg.display.layout.clone());
 
-        let slots = self.append_item_to_message(
-            &input.session_id,
-            input.message_id,
-            &slot_id,
-            swipe_index,
-            input.anchor_text.clone(),
-            position,
-            item.clone(),
-        )?;
-
-        Ok(GenerateResult {
-            job_id,
-            slot_id,
-            item,
-            slots,
-            routed_by_policy: decision.routed_by_policy,
-        })
+        job.check()?;
+        let image = PreparedImage {
+            config: Arc::downgrade(cfg),
+            job,
+            request,
+            decision,
+            raw_scene: target_text.chars().take(240).collect(),
+            caption: directed_caption,
+            target: Some(MessageTarget {
+                session_id: input.session_id.clone(),
+                message_id: input.message_id,
+                created_at: msg.created_at.clone(),
+                content_digest: message_digest(msg),
+                slot_id,
+                swipe_index,
+                anchor_text: input.anchor_text.clone(),
+                position,
+            }),
+        };
+        self.check_spend(cfg, &profile, image, true)
     }
 
-    /// Milestone C：SD WebUI / ComfyUI 局部涂抹重绘（Inpaint），成图追加至原槽位新版本。
-    pub async fn inpaint_slot(&self, input: InpaintInput) -> Result<GenerateResult, String> {
-        let cfg = self.get_config();
+    /// 确认前后的输入完全一致，统一使用已组装好的请求。
+    async fn render_prepared(
+        &self,
+        image: &PreparedImage,
+    ) -> Result<(GeneratedImageItem, ImageRef), String> {
+        let _permit = image.job.acquire(self.current_semaphore()).await?;
+        let cfg = self.config_for_image(image)?;
         let profile = cfg
-            .profile_by_id(input.profile_id.as_deref().unwrap_or(""))
-            .cloned()
-            .ok_or_else(|| "未找到生图配置".to_string())?;
-        if !matches!(
-            profile.provider,
-            ImageProviderKind::SdWebui | ImageProviderKind::Comfyui
-        ) {
-            return Err(
-                "局部涂抹重绘 (Inpaint) 仅支持 SD WebUI / Forge 与 ComfyUI 引擎".to_string(),
-            );
+            .profiles
+            .iter()
+            .find(|p| p.id == image.decision.profile_id)
+            .ok_or_else(|| "所选生图引擎已不存在，请重新选择。".to_string())?;
+        if let Some(target) = &image.target {
+            let matches = self
+                .sessions
+                .get_message(&target.session_id, target.message_id)
+                .is_some_and(|msg| {
+                    msg.created_at == target.created_at
+                        && message_digest(&msg) == target.content_digest
+                        && validate_branch(&msg, Some(target.swipe_index), Some(&target.slot_id))
+                            .is_ok()
+                });
+            if !matches {
+                return Err("原消息已不存在，已停止生图。".into());
+            }
         }
 
-        let src_path = self
-            .images
-            .file_path(&input.source_image_id)
-            .ok_or_else(|| "非法源图像文件名".to_string())?;
-        let init_bytes = std::fs::read(&src_path).map_err(|e| format!("读取原图失败: {e}"))?;
-
-        let clean_mask = input
-            .mask_base64
-            .split_once(',')
-            .map(|(_, rhs)| rhs)
-            .unwrap_or(&input.mask_base64);
-        let mask_bytes = base64::engine::general_purpose::STANDARD
-            .decode(clean_mask.trim())
-            .map_err(|e| format!("蒙版 PNG base64 解码失败: {e}"))?;
-
-        let job_id = uuid::Uuid::new_v4().to_string();
-        let cancel_rx = self.register_job(&job_id);
-        let sem = self.current_semaphore();
-        let _permit = sem
-            .acquire_owned()
-            .await
-            .map_err(|_| "生图并发队列已关闭".to_string())?;
-
         let started = Instant::now();
-        let req = self.build_generate_request(
-            &cfg,
-            &profile,
-            input.prompt.clone(),
-            input.negative_prompt.clone(),
-            profile.width,
-            profile.height,
-            cfg.display.default_aspect.clone(),
-            input.seed.unwrap_or_else(random_seed),
-            Some(init_bytes),
-            Some(mask_bytes),
-            Some(input.denoising_strength.unwrap_or(0.65)),
-            false,
-        )?;
-
-        let out_res = dispatch_generate(&profile, &req, &cfg.display, cancel_rx).await;
-        self.finish_job(&job_id);
-        let out = out_res?;
-
-        let saved = self.images.save("inpaint", &out.mime, &out.bytes)?;
+        let req = &image.request;
+        image.job.check()?;
+        let out = dispatch_generate(profile, req, &cfg.display, image.job.receiver()).await?;
+        let saved = if image.target.is_some() {
+            self.images.save("illust", &out.mime, &out.bytes)
+        } else {
+            self.images.save_generated(&out.mime, &out.bytes)
+        }
+        .map_err(|_| "图片已生成，但本地保存失败。请核对服务商记录和费用。")?;
         let item = GeneratedImageItem {
-            id: saved.id,
+            id: saved.id.clone(),
             mime: out.mime,
             width: out.width,
             height: out.height,
-            aspect: cfg.display.default_aspect.clone(),
-            prompt: input.prompt,
-            negative_prompt: input.negative_prompt,
-            raw_scene: Some("局部重绘 (Inpaint)".to_string()),
-            caption: Some("局部重绘版本".to_string()),
+            aspect: req.aspect.clone(),
+            prompt: req.prompt.clone(),
+            negative_prompt: req.negative_prompt.clone(),
+            raw_scene: Some(image.raw_scene.clone()),
+            caption: image.caption.clone(),
             provider: out.provider_label,
             model: out.model_used,
             seed: out.seed,
-            rating: Some("sfw".to_string()),
+            rating: Some(image.decision.rating.clone()),
             elapsed_ms: started.elapsed().as_millis() as u64,
             created_at: now_iso(),
         };
+        Ok((item, saved))
+    }
 
-        let msg = self
-            .sessions
-            .get_message(&input.session_id, input.message_id)
-            .ok_or_else(|| "未找到目标消息".to_string())?;
-        let swipe_index = current_swipe_index(&msg.extra);
-        let slots = self.append_item_to_message(
-            &input.session_id,
-            input.message_id,
-            &input.slot_id,
-            swipe_index,
-            None,
-            cfg.display.layout.clone(),
-            item.clone(),
-        )?;
+    async fn render_direct(&self, image: PreparedImage) -> Result<DirectGenerateResult, String> {
+        let (item, image_ref) = self.render_prepared(&image).await?;
+        Ok(DirectGenerateResult {
+            job_id: image.job.id.clone(),
+            item,
+            image_ref,
+        })
+    }
 
+    async fn render_message(&self, image: PreparedImage) -> Result<GenerateResult, String> {
+        let target = image
+            .target
+            .as_ref()
+            .ok_or_else(|| "缺少生图目标消息".to_string())?;
+        let (item, _) = self.render_prepared(&image).await?;
+        let slots = self.append_item_to_message(target, &item)?;
         Ok(GenerateResult {
-            job_id,
-            slot_id: input.slot_id,
+            job_id: image.job.id.clone(),
+            slot_id: target.slot_id.clone(),
             item,
             slots,
-            routed_by_policy: false,
+            routed_by_policy: image.decision.routed_by_policy,
         })
     }
 
@@ -747,44 +652,45 @@ impl ImageGenService {
         action: &str,
         index: Option<usize>,
     ) -> Result<Vec<GeneratedImageSlot>, String> {
-        let msg = self
-            .sessions
-            .get_message(session_id, message_id)
-            .ok_or_else(|| "未找到目标消息".to_string())?;
-        let mut slots = read_slots_from_extra(&msg.extra);
-
-        match action {
-            "select" => {
-                if let Some(slot) = slots.iter_mut().find(|s| s.slot_id == slot_id) {
-                    if let Some(i) = index {
-                        if i < slot.items.len() {
-                            slot.active_index = i;
+        self.edit_image_slots(session_id, message_id, |_, slots| {
+            match action {
+                "select" => {
+                    if let Some(slot) = slots.iter_mut().find(|s| s.slot_id == slot_id) {
+                        if let Some(i) = index {
+                            if i < slot.items.len() {
+                                slot.active_index = i;
+                            }
                         }
                     }
                 }
-            }
-            "delete_item" => {
-                if let Some(slot) = slots.iter_mut().find(|s| s.slot_id == slot_id) {
-                    let target_idx = index.unwrap_or(slot.active_index);
-                    if target_idx < slot.items.len() {
-                        slot.items.remove(target_idx);
-                        if slot.active_index >= slot.items.len() && !slot.items.is_empty() {
-                            slot.active_index = slot.items.len() - 1;
+                "delete_item" => {
+                    if let Some(slot) = slots.iter_mut().find(|s| s.slot_id == slot_id) {
+                        let target_idx = index.unwrap_or(slot.active_index);
+                        if target_idx < slot.items.len() {
+                            slot.items.remove(target_idx);
+                            if slot.active_index >= slot.items.len() && !slot.items.is_empty() {
+                                slot.active_index = slot.items.len() - 1;
+                            }
                         }
                     }
+                    slots.retain(|s| !s.items.is_empty());
                 }
-                slots.retain(|s| !s.items.is_empty());
+                "delete_slot" => {
+                    slots.retain(|s| s.slot_id != slot_id);
+                }
+                other => return Err(format!("不支持的槽位操作: {other}")),
             }
-            "delete_slot" => {
-                slots.retain(|s| s.slot_id != slot_id);
-            }
-            other => return Err(format!("不支持的槽位操作: {other}")),
-        }
 
-        self.sessions
-            .merge_message_extra(session_id, message_id, json!({ "generated_images": slots }))
-            .ok_or_else(|| "更新消息插画数据失败".to_string())?;
-        Ok(slots)
+            Ok(())
+        })
+    }
+
+    pub(crate) fn local_history(
+        &self,
+        offset: usize,
+        limit: usize,
+    ) -> Result<(Vec<GalleryEntry>, usize), String> {
+        gallery::local_history(&self.sessions, &self.images, offset, limit)
     }
 
     /// Milestone B：全会话艺术画廊聚合检索（支持按 session_id / character_id / rating 筛选）。
@@ -929,42 +835,7 @@ impl ImageGenService {
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn append_item_to_message(
-        &self,
-        session_id: &str,
-        message_id: i64,
-        slot_id: &str,
-        swipe_index: usize,
-        anchor_text: Option<String>,
-        position: String,
-        item: GeneratedImageItem,
-    ) -> Result<Vec<GeneratedImageSlot>, String> {
-        let msg = self
-            .sessions
-            .get_message(session_id, message_id)
-            .ok_or_else(|| "未找到目标消息".to_string())?;
-        let mut slots = read_slots_from_extra(&msg.extra);
-        if let Some(existing) = slots.iter_mut().find(|s| s.slot_id == slot_id) {
-            existing.items.push(item);
-            existing.active_index = existing.items.len() - 1;
-        } else {
-            slots.push(GeneratedImageSlot {
-                slot_id: slot_id.to_string(),
-                swipe_index,
-                anchor_text,
-                position,
-                active_index: 0,
-                items: vec![item],
-            });
-        }
-        self.sessions
-            .merge_message_extra(session_id, message_id, json!({ "generated_images": slots }))
-            .ok_or_else(|| "保存消息插画失败".to_string())?;
-        Ok(slots)
-    }
-
-    fn collect_recent_context(&self, session_id: &str, target_msg_id: i64) -> String {
+    pub(crate) fn collect_recent_context(&self, session_id: &str, target_msg_id: i64) -> String {
         let msgs = self.sessions.get_messages(session_id);
         let cfg = self.get_config();
         let before: Vec<String> = msgs

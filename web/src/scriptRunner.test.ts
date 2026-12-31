@@ -70,6 +70,7 @@ function sandboxHarness() {
   };
   return {
     environment,
+    listenerCount: () => listeners.size,
     childWindow,
     postMessage,
     iframe: () => iframe!,
@@ -499,4 +500,73 @@ describe('executeSandboxedCharacterScript(inline 事件桥宿主半)', () => {
     const cleanup = await execution;
     cleanup();
   });
+});
+
+describe('消息沙箱取消', () => {
+  it.each([false,true])('启动前后取消只清理一次，不保留监听、超时或错误提示，已启动=%s', async done => {
+    vi.useFakeTimers();
+    const harness = sandboxHarness();
+    const controller = new AbortController();
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const pending = executeSandboxedCharacterScript('void 0',{
+      ...context, container: fakeElement({}), variables: context.mvuVariables, signal: controller.signal,
+    },harness.environment);
+    try {
+      const boot = harness.boot();
+      expect(boot).toBeTruthy();
+      expect(boot).not.toHaveProperty('signal');
+      if (done) harness.dispatch({ channel:'kedai-character-script-v1', nonce:boot?.nonce, type:'done' });
+      controller.abort();
+      expect(harness.iframe().remove).toHaveBeenCalledOnce();
+      expect(harness.listenerCount()).toBe(0);
+      expect(vi.getTimerCount()).toBe(0);
+      const cleanup = await pending;
+      cleanup();
+      expect(harness.iframe().remove).toHaveBeenCalledOnce();
+      expect(error).not.toHaveBeenCalled();
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+      error.mockRestore();
+    }
+  });
+
+  it('执行前已取消时不创建帧，也不等超时', async () => {
+    const harness = sandboxHarness();
+    const controller = new AbortController();
+    controller.abort();
+    const pending = executeSandboxedCharacterScript('void 0',{
+      ...context, container: fakeElement({}), variables: context.mvuVariables, signal:controller.signal,
+    },harness.environment);
+    pending.catch(() => {});
+    expect(harness.iframe()).toBeUndefined();
+    const cleanup = await pending;
+    cleanup();
+    expect(harness.listenerCount()).toBe(0);
+  });
+});
+
+it('脚本尚在等待首帧时卸载对应消息，立即取消宿主等待，其他楼退出不影响该帧', async () => {
+  vi.useFakeTimers();
+  const harness = sandboxHarness();
+  const execute = vi.fn((code: string, scope: Parameters<typeof executeSandboxedCharacterScript>[1]) =>
+    executeSandboxedCharacterScript(code, scope, harness.environment));
+  const runner = new ScriptRunner(execute);
+  const pending = runner.runMessageScripts(rootWithScope('s1'),42,[{scopeId:'s1',scripts:['a','b']}],context);
+  try {
+    runner.releaseMessage(43);
+    expect(harness.iframe().remove).not.toHaveBeenCalled();
+    expect(harness.listenerCount()).toBeGreaterThan(0);
+    runner.releaseMessage(42);
+    expect(harness.iframe().remove).toHaveBeenCalledOnce();
+    expect(harness.listenerCount()).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+    await pending;
+    expect(execute).toHaveBeenCalledOnce();
+    expect(runner.cleanup()).toBe(0);
+  } finally {
+    runner.cleanup();
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  }
 });

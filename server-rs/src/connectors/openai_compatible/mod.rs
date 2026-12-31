@@ -88,7 +88,7 @@ pub fn normalize_api_style(s: &str) -> &'static str {
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// 构造带超时与 TCP Keep-Alive 的 HTTP 客户端（30s 保活防代理空闲掐线）
-fn make_client() -> Client {
+fn client_builder() -> reqwest::ClientBuilder {
     Client::builder()
         .connect_timeout(CONNECT_TIMEOUT)
         .tcp_keepalive(Duration::from_secs(30))
@@ -97,8 +97,10 @@ fn make_client() -> Client {
         // reqwest 默认不发 User-Agent;部分上游 CDN/WAF 会对空 UA 拦 412
         // (2026-10-03 实测某公益站如此,表现为模型列表/生成全部不可用)
         .user_agent(concat!("mori-server/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .unwrap_or_else(|_| Client::new())
+}
+
+fn make_client() -> Client {
+    client_builder().build().unwrap_or_else(|_| Client::new())
 }
 
 /// reqwest 错误 → 传输失败形态(L1 不感知 reqwest 类型,折算在边界处完成)。
@@ -134,6 +136,7 @@ pub struct OpenAiCompatibleConnector {
     /// 连接能力位(视觉能力包 D1):序列化层据此决定图像 parts 是否发送 / 大图是否拆分
     capabilities: crate::connectors::ConnectorCapabilities,
     client: Client,
+    single_request: bool,
 }
 
 impl OpenAiCompatibleConnector {
@@ -150,6 +153,7 @@ impl OpenAiCompatibleConnector {
             style,
             capabilities: crate::connectors::ConnectorCapabilities::default(),
             client: make_client(),
+            single_request: false,
         }
     }
 
@@ -179,14 +183,23 @@ impl OpenAiCompatibleConnector {
 
     /// 切换模型(保留 base_url / api_key / 方言 / 能力位)
     pub fn with_model(&self, model: &str) -> Self {
-        OpenAiCompatibleConnector {
-            base_url: self.base_url.clone(),
-            api_key: self.api_key.clone(),
+        Self {
             model: model.to_string(),
-            style: self.style,
-            capabilities: self.capabilities,
-            client: make_client(),
+            ..self.clone()
         }
+    }
+
+    // 仅在本次调用的副本上禁用传输重试、镜像切换和 POST 重定向。
+    pub(super) fn into_single_request(mut self) -> Result<Self, LlmError> {
+        if !self.single_request {
+            self.client = client_builder()
+                .retry(reqwest::retry::never())
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .map_err(|_| LlmError::generation("无法准备单次生成请求"))?;
+            self.single_request = true;
+        }
+        Ok(self)
     }
 
     /// 鉴权头。Chat / Responses 用 Bearer;Anthropic 官方用 `x-api-key` + `anthropic-version`,
@@ -426,7 +439,11 @@ impl OpenAiCompatibleConnector {
         let body = self.build_request_body(messages, &params);
         let (req_timeout, idle_timeout) = self.effective_timeouts(&params);
         let urls = self.candidate_generate_urls();
-        let max_attempts = MAX_ATTEMPTS.max(urls.len());
+        let max_attempts = if self.single_request {
+            1
+        } else {
+            MAX_ATTEMPTS.max(urls.len())
+        };
         let mut url_idx = 0usize;
 
         // 请求 + 读响应头阶段:可重试并支持备用镜像域名自动故障转移。一旦进入 SSE 读取阶段即不再重试。

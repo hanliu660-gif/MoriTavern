@@ -1,13 +1,13 @@
 [package]
-name = "kedai-launcher"
-version = "0.5.3"
+name = "mori-launcher"
+version = "0.5.5"
 edition = "2021"
-description = "Kedai 图形启动器:双击即用,失败弹窗给出可读原因"
-license = "MIT"
+description = "森屿酒馆桌面启动器"
+license-file = "../LICENSE"
 
-# 产物即用户双击的 Kedai.exe
+# 产物即用户双击的 MoriTavernLauncher.exe
 [[bin]]
-name = "Kedai"
+name = "MoriTavernLauncher"
 path = "src/main.rs"
 
 # 零第三方依赖:仅用 std + 手工声明的 user32/shell32 符号。

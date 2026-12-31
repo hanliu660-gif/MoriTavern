@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useDraftExit } from '../composables/useDraftExit';
+import ToolWindowHead from './reader/ToolWindowHead.vue';
 // 会话级作者注(Author's Note)设置弹窗:支持启停、位置(聊天流深度 / 主提示词槽位)、深度、角色、频率与正文。
 import { ref, watch } from 'vue';
 import * as api from '../api';
@@ -14,8 +16,6 @@ const emit = defineEmits<{
 }>();
 
 const modalMask = ref<HTMLElement | null>(null);
-const close = (): void => emit('close');
-useDialogFocus(modalMask, close);
 
 const loading = ref(false);
 const saving = ref(false);
@@ -30,12 +30,18 @@ const draft = ref<api.AuthorNoteConfig>({
   position: 'in_chat',
 });
 
+let saved = JSON.stringify(draft.value);
+const leave = useDraftExit('作者注', () => saving.value, () => saved !== JSON.stringify(draft.value));
+const close = () => { void leave(() => emit('close')); };
+useDialogFocus(modalMask, close);
+
 async function loadNote(): Promise<void> {
   if (!props.sessionId) return;
   loading.value = true;
   feedback.value = '';
   try {
     draft.value = await api.getAuthorNote(props.sessionId);
+    saved = JSON.stringify(draft.value);
   } catch (e) {
     feedback.value = `加载作者注失败：${(e as Error).message}`;
     feedbackErr.value = true;
@@ -50,7 +56,10 @@ async function saveNow(): Promise<void> {
   feedback.value = '';
   feedbackErr.value = false;
   try {
-    draft.value = await api.saveAuthorNote(props.sessionId, draft.value);
+    const submitted = JSON.stringify(draft.value);
+    const result = await api.saveAuthorNote(props.sessionId, draft.value);
+    saved = JSON.stringify(result);
+    if (JSON.stringify(draft.value) === submitted) draft.value = result;
     feedback.value = '作者注已保存';
     setTimeout(() => {
       if (feedback.value === '作者注已保存') feedback.value = '';
@@ -77,10 +86,7 @@ watch(
 <template>
   <div v-if="props.open" ref="modalMask" class="sv-modal-mask" role="dialog" aria-modal="true" aria-label="作者注设置" @click.self="close">
     <div class="sv-modal an-modal">
-      <div class="sv-modal-head">
-        <h3>会话作者注（Author's Note）</h3>
-        <button type="button" class="sv-icon-btn" aria-label="关闭" @click="close">✕</button>
-      </div>
+      <ToolWindowHead title="会话作者注（Author's Note）" icon="feather" reader-title="作者注" :disabled="saving" @close="close" />
       <div class="sv-modal-body sv-stack">
         <p class="sv-note">仅对当前会话生效，支持酒馆宏与条件分支。适合控制本场戏的文风、伏笔与节奏。</p>
         <div class="sv-inp-row">

@@ -320,3 +320,49 @@ fn compaction_prompt_covers_roleplay_and_coding_state_conditionally() {
         "必须是条件式措辞,否则纯角色扮演会话会被伪造出待办:{p}"
     );
 }
+
+#[test]
+fn compaction_repeated_increment_and_filtered_only_messages() {
+    assert_eq!(
+        merge_incremental_summary("第一段\n\n相同", "相同"),
+        "第一段\n\n相同"
+    );
+    let msgs = [msg(1, "user", "<details>不应回传</details>")];
+    assert!(!compaction_user_text_named(&msgs, "甲", "乙", true).contains("不应回传"));
+    assert!(compaction_user_text_named(&msgs, "甲", "乙", false).contains("不应回传"));
+}
+
+#[test]
+fn story_progress_blocks_duplicate_until_drop() {
+    let tasks = super::progress::Tasks::default();
+    {
+        let job = tasks.begin("s").unwrap();
+        assert!(tasks.begin("s").is_err());
+        job.set("summarizing", 1, 3);
+        assert_eq!(tasks.get("s")["done"], 1);
+        assert_eq!(tasks.get("other")["phase"], "idle");
+    }
+    assert_eq!(tasks.get("s")["phase"], "idle");
+    assert!(tasks.begin("s").is_ok());
+}
+
+#[test]
+fn story_summary_skips_hidden_and_private_content_even_with_tag_cleanup_off() {
+    let visible = msg(1, "assistant", "公开消息");
+    for extra in [
+        json!({"hidden": true}),
+        json!({"is_hidden": true}),
+        json!({"private": true}),
+        json!({"is_private": true}),
+        json!({"visibility": "hidden"}),
+        json!({"whisper_to": "other"}),
+    ] {
+        let mut hidden = msg(2, "user", "不应进入摘要的部分");
+        hidden.extra = extra;
+        for strip in [true, false] {
+            let text =
+                compaction_user_text_named(&[visible.clone(), hidden.clone()], "甲", "乙", strip);
+            assert_eq!(text, "乙: 公开消息");
+        }
+    }
+}

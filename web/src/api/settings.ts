@@ -1,5 +1,7 @@
 // 设置 / 连接 / 模型 / Token 与提示词注入 API
-import { request } from './client';
+import { ApiError, request } from './client';
+import { checkedRegexScripts } from './regexResponse';
+import { takeHistoryCount, type CountedMessage } from './historyCount';
 import {
   requireArrayField,
   requireNumberField,
@@ -34,7 +36,15 @@ export interface ConnectionProbeParams {
 
 export async function testConnect(
   probe?: ConnectionProbeParams,
-): Promise<{ ok: boolean; message: string; models: string[] }> {
+): Promise<{
+  ok: boolean;
+  message: string;
+  models: string[];
+  fallback_used?: boolean;
+  http_status?: number | null;
+  endpoint_reachable?: boolean;
+  authenticated?: boolean;
+}> {
   return request('/settings/connect', { method: 'POST', body: JSON.stringify(probe ?? {}) });
 }
 
@@ -68,10 +78,19 @@ export async function listModels(): Promise<string[]> {
   return requireArrayField<string>(data, 'models', '模型列表');
 }
 
-/** GET /api/settings:读取运行期设置(API Key 脱敏);mode 指定读取哪个模式的合并值 */
-export async function getSettings(mode?: 'roleplay' | 'task'): Promise<RuntimeSettings> {
-  const q = mode ? `?mode=${mode}` : '';
-  return request(`/settings${q}`);
+function checkedSettings(value: unknown): RuntimeSettings {
+  const s = requireObject<RuntimeSettings>(value, '设置');
+  if (typeof s.model !== 'string' || !Array.isArray(s.connections) ||
+      !s.connections.every(c => c && typeof c.id === 'string' && typeof c.name === 'string' &&
+        typeof c.model === 'string' && typeof c.enabled === 'boolean' && typeof c.base_url === 'string') ||
+      ![s.default_temperature, s.default_top_p, s.default_max_tokens, s.max_context_tokens].every(Number.isFinite)) {
+    throw new Error('设置响应格式异常，保留当前配置。');
+  }
+  return s;
+}
+
+export async function getSettings(): Promise<RuntimeSettings> {
+  return checkedSettings(await request('/settings'));
 }
 
 /** POST /api/settings/refresh-models:向已保存的 API 请求可用模型列表;带探测参数时按连接探测 */
@@ -88,60 +107,28 @@ export async function refreshModels(
   return { models, message: typeof message === 'string' ? message : null };
 }
 
-/** PUT /api/settings:保存运行期设置(部分字段;Base URL/Key 变更立即重建连接器);mode 指定写入哪个模式 */
-export async function saveSettings(patch: RuntimeSettingsPatch, mode?: 'roleplay' | 'task'): Promise<{ ok: boolean; settings: RuntimeSettings }> {
-  const q = mode ? `?mode=${mode}` : '';
-  return request(`/settings${q}`, { method: 'PUT', body: JSON.stringify(patch) });
-}
-
-/** GET /api/settings/agent-prompt:读取运行时主 Agent 提示词。
- *  mode 决定读哪份文件(RTSPLIT-1):roleplay → `AGENTS_RUNTIME.md`(缺省),
- *  task → `AGENTS_RUNTIME.task.md`(缺省为空 = 任务侧不额外注入)。 */
-export async function getAgentPromptMd(
-  mode?: 'roleplay' | 'task',
-): Promise<{ path: string; content: string; mode?: 'roleplay' | 'task' }> {
-  const q = mode ? `?mode=${mode}` : '';
-  return request(`/settings/agent-prompt${q}`);
-}
-
-/** PUT /api/settings/agent-prompt:保存运行时主 Agent 提示词(写回对应模式的文件) */
-export async function saveAgentPromptMd(
-  content: string,
-  mode?: 'roleplay' | 'task',
-): Promise<{ ok: boolean; path: string; mode?: 'roleplay' | 'task' }> {
-  const q = mode ? `?mode=${mode}` : '';
-  return request(`/settings/agent-prompt${q}`, {
-    method: 'PUT',
-    body: JSON.stringify({ content }),
+export async function saveSettings(
+  patch: RuntimeSettingsPatch,
+): Promise<{ ok: boolean; settings: RuntimeSettings }> {
+  const result = await request<{ ok: boolean; settings: unknown }>('/settings', {
+    method: 'PUT', body: JSON.stringify(patch),
   });
+  if (result?.ok !== true) throw new Error('服务未确认设置已保存，请重试。');
+  return { ok: true, settings: checkedSettings(result.settings) };
 }
 
-/** GET /api/settings/prompt-preview：按来源、角色、层级与顺序查看最终提示词；历史正文已脱敏。
- *  mode 指定按哪个模式的合并设置预览(task 走 for_mode 覆盖层并追加三层固定提示词)。 */
-export async function getPromptPreview(sessionId?: string, characterId?: string, mode?: 'roleplay' | 'task'): Promise<PromptPreview> {
+/** 按顺序预览当前角色与会话使用的提示词层。 */
+export async function getPromptPreview(sessionId?: string, characterId?: string): Promise<PromptPreview> {
   const query = new URLSearchParams();
   if (sessionId) query.set('session_id', sessionId);
   if (characterId) query.set('character_id', characterId);
-  if (mode) query.set('mode', mode);
   return request(`/settings/prompt-preview${query.size ? `?${query}` : ''}`);
 }
 
-// ===== 提示词注入(简单模式 + 楼层系统) =====
-
-/** GET /api/prompt-inject:读取注入配置 */
-export async function getPromptInject(): Promise<PromptInjectConfig> {
-  const data = await request<unknown>('/prompt-inject');
-  // 形状闸门:PromptManager 直接渲染 config.mode/floors,空对象会让面板白屏
-  return requireObjectField<PromptInjectConfig>(data, 'config', '提示词注入配置');
-}
-
-/** PUT /api/prompt-inject:全量保存注入配置 */
-export async function savePromptInject(config: PromptInjectConfig): Promise<PromptInjectConfig> {
-  const data = await request<unknown>('/prompt-inject', {
-    method: 'PUT',
-    body: JSON.stringify({ config }),
-  });
-  return requireObjectField<PromptInjectConfig>(data, 'config', '提示词注入配置');
+/** 仅读取当前生效的酒馆预设。 */
+export async function getPromptInject(characterId?: string | null): Promise<PromptInjectConfig> {
+  const data = await request<unknown>(characterId ? `/prompt-inject?character_id=${encodeURIComponent(characterId)}` : '/prompt-inject');
+  return requireObjectField<PromptInjectConfig>(data, 'config', '预设配置');
 }
 
 // ===== 用户设定(USERPERSONA-1;角色扮演专属) =====
@@ -178,7 +165,7 @@ export async function setUserPersonaBinding(
 /** GET /api/regex-scripts:读取全局正则库(整体;跨角色生效的显示层正则) */
 export async function getRegexScripts(): Promise<RegexScript[]> {
   const data = await request<{ ok: boolean; scripts: RegexScript[] }>('/regex-scripts');
-  return data.scripts;
+  return checkedRegexScripts(data);
 }
 
 /** PUT /api/regex-scripts:全量替换全局正则库(启停/删除/导入都走整体写)。
@@ -190,27 +177,47 @@ export async function saveRegexScripts(
     '/regex-scripts',
     { method: 'PUT', body: JSON.stringify({ scripts }) },
   );
-  return { count: data.count, skipped: data.skipped, scripts: data.scripts };
+  const saved = checkedRegexScripts(data);
+  if (data.count !== saved.length || !Number.isInteger(data.skipped) || data.skipped < 0 ||
+      data.count + data.skipped !== scripts.length) {
+    throw new Error('服务返回的正则数量与提交内容不符，请重新读取后核对。');
+  }
+  return { count: data.count, skipped: data.skipped, scripts: saved };
 }
 
-/** GET /api/export/bundle?mode=…:综合导出件(bundle v1;段序与归一由后端锁定)。
- *  `warnings` = 插件目录里解析失败、未导出的文件(不影响其余段)。 */
-export async function exportBundle(
-  mode: 'roleplay' | 'task',
-): Promise<{ bundle: KedaiImportBundle; warnings: string[] }> {
+export async function exportBundle(): Promise<{ bundle: KedaiImportBundle; warnings: string[] }> {
   const data = await request<{ ok: boolean; bundle: KedaiImportBundle; warnings: string[] }>(
-    `/export/bundle?mode=${mode}`,
+    '/export/bundle',
   );
   return { bundle: data.bundle, warnings: data.warnings ?? [] };
 }
 
 // ===== Token 计数 =====
 
-export async function countTokens(messages: Array<{ role: string; content: string }>, model?: string): Promise<number> {
+export async function countTokens(messages: CountedMessage[], model?: string): Promise<number> {
   if (!messages.length) return 0;
+  const history = takeHistoryCount(messages);
+  if (history) {
+    try {
+      const data = await request<unknown>('/token/count', {
+        method: 'POST',
+        body: JSON.stringify({ history, model }),
+      });
+      return requireNumberField(data, 'total', 'Token 计数');
+    } catch (error) {
+      // 另一窗口改过消息，或切到了旧服务。仍以当前页面的原文精确计数。
+      if (!(error instanceof ApiError) || ![400, 409, 422].includes(error.status)) throw error;
+    }
+  }
   const data = await request<unknown>('/token/count', {
     method: 'POST',
-    body: JSON.stringify({ messages, model }),
+    // 只发送计数服务实际读取的消息字段。历史记录还带有显示副本、图片和滑动版本。
+    body: JSON.stringify({
+      messages: messages.map(({ role, content, reasoning_content, tool_calls }) => ({
+        role, content, reasoning_content, tool_calls,
+      })),
+      model,
+    }),
   });
   // 形状闸门:token 计数直接参与上下文水位计算,undefined 会污染后续算术
   return requireNumberField(data, 'total', 'Token 计数');

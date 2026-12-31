@@ -2,7 +2,7 @@
 //   主路径 1：POST {base}/images/generations（支持 b64_json 与 url 二次拉取，支持可调长超时最高 900s）
 //   主路径 2：当启用参考图模式 (openai_use_edits_with_refs) 且存在激活参考图时，走 POST {base}/images/edits
 //             携带标准 JSON images[] data URL 与 <image1>/<image2> 标记（适配支持图生图编辑的 OpenAI 兼容公益站）
-//   智能熔断回退：仅当 /images/generations 明确不支持该端点（404/405/501 或结构不兼容）时，
+//   智能熔断回退：仅当 /images/generations 明确不支持该端点（404/405）时，
 //                 才可选回退 /chat/completions；遇到超时、429 限流、401/403 鉴权或 5xx 队列错误时绝不重复提交。
 use base64::Engine as _;
 use regex::Regex;
@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use std::sync::OnceLock;
 use tokio::sync::watch;
 
-use super::{build_http_client, GenerateOutput, GenerateRequest};
+use super::{build_http_client, merge_extra, GenerateOutput, GenerateRequest};
 use crate::services::image_gen::config::{ImageGenProfile, NaiReferenceItem};
 use crate::utils::image_sniff::sniff_image_mime;
 
@@ -180,16 +180,6 @@ async fn call_images_endpoint(
     send_openai_image_post(client, &url, profile, model, req, &body, cancel).await
 }
 
-fn merge_extra(body: &mut Value, extra: &Value) {
-    if let Some(extra_obj) = extra.as_object() {
-        if let Some(body_obj) = body.as_object_mut() {
-            for (k, v) in extra_obj {
-                body_obj.insert(k.clone(), v.clone());
-            }
-        }
-    }
-}
-
 async fn send_openai_image_post(
     client: &reqwest::Client,
     url: &str,
@@ -205,8 +195,8 @@ async fn send_openai_image_post(
     }
 
     let resp = tokio::select! {
-        r = request.send() => r.map_err(|e| PrimaryError {
-            message: format!("请求 {url} 失败: {e}"),
+        r = request.send() => r.map_err(|_| PrimaryError {
+            message: "生图连接中断，请先核对生成记录与额度，再决定是否重试。".into(),
             allow_chat_fallback: false, // 超时或网络断开绝不重复提交占队
         })?,
         _ = cancel.changed() => return Err(PrimaryError {
@@ -222,34 +212,30 @@ async fn send_openai_image_post(
     })?;
     if !status.is_success() {
         let code = status.as_u16();
-        // 仅 404 / 405 / 501 视为「端点不支持」，401/403/429/500/502/503/504 一律不重复提交
-        let allow_fb = matches!(code, 404 | 405 | 501);
+        // 仅 404 / 405 视为「端点不支持」，401/403/429/500/502/503/504 一律不重复提交
+        let allow_fb = matches!(code, 404 | 405);
         return Err(PrimaryError {
-            message: format!("HTTP {code}：{}", truncate_err(&text, 320)),
+            message: format!("生图接口返回 HTTP {code}。请检查模型、地址与调用记录。"),
             allow_chat_fallback: allow_fb,
         });
     }
 
-    let parsed: Value = serde_json::from_str(&text).map_err(|e| PrimaryError {
-        message: format!("解析响应 JSON 失败: {e}"),
-        allow_chat_fallback: true,
-    })?;
+    // 服务商可能已受理。缺少有效图片时不重复提交，也不把上游正文写入界面。
+    let missing_image = || PrimaryError {
+        message: "服务商已响应，但没有返回可用图片。请先核对生成记录与额度，再决定是否重试。"
+            .into(),
+        allow_chat_fallback: false,
+    };
+    let parsed: Value = serde_json::from_str(&text).map_err(|_| missing_image())?;
     let first = parsed
         .get("data")
         .and_then(|d| d.as_array())
         .and_then(|a| a.first())
-        .ok_or_else(|| PrimaryError {
-            message: "响应 JSON 缺少 data[0] 图像项".to_string(),
-            allow_chat_fallback: true,
-        })?;
-
+        .ok_or_else(missing_image)?;
     let bytes = if let Some(b64) = first.get("b64_json").and_then(|v| v.as_str()) {
         base64::engine::general_purpose::STANDARD
             .decode(b64.trim())
-            .map_err(|e| PrimaryError {
-                message: format!("base64 图像解码失败: {e}"),
-                allow_chat_fallback: false,
-            })?
+            .map_err(|_| missing_image())?
     } else if let Some(img_url) = first.get("url").and_then(|v| v.as_str()) {
         download_image(client, img_url, cancel)
             .await
@@ -258,10 +244,7 @@ async fn send_openai_image_post(
                 allow_chat_fallback: false,
             })?
     } else {
-        return Err(PrimaryError {
-            message: "data[0] 既无 b64_json 也无 url".to_string(),
-            allow_chat_fallback: true,
-        });
+        return Err(missing_image());
     };
 
     Ok(GenerateOutput {
@@ -417,6 +400,19 @@ fn truncate_err(s: &str, max_chars: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extra_settings_never_replace_confirmed_fields() {
+        let mut body = json!({"n":1,"model":"first","size":"512x512","prompt":"sea"});
+        merge_extra(
+            &mut body,
+            &json!({"n":7,"model":"second","size":"99x77","prompt":"cloud","quality":"high"}),
+        );
+        assert_eq!(
+            body,
+            json!({"n":1,"model":"first","size":"512x512","prompt":"sea","quality":"high"})
+        );
+    }
 
     fn mk_ref(ref_type: &str) -> (NaiReferenceItem, Vec<u8>) {
         (

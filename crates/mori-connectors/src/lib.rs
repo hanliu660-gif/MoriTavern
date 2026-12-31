@@ -61,10 +61,6 @@ pub(crate) mod services {
     pub(crate) mod connection_fallback_service {
         pub(crate) use crate::fallbacks_for_base_url;
     }
-    #[cfg(test)]
-    pub(crate) mod settings_service {
-        pub(crate) use mori_core::models::types::TASK_DEFAULT_OUTPUT_TOKENS;
-    }
 }
 
 #[path = "../../../server-rs/src/connectors/mod.rs"]

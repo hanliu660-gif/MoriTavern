@@ -31,9 +31,7 @@ android {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
         // MoriTavern 独立派生包名(与上游 com.kedai.app 共存不冲突;保留 namespace=com.kedai.app 以保持 JNI/ProGuard 类名不变)
         applicationId = "io.moritavern.client"
-        // Kedai:2026-10-02 由 24 抬到 30(Android 11)——移动端视觉能力包需要
-        // AccessibilityService.takeScreenshot(API 30+);低于 30 的设备不再可安装,
-        // 详见 docs/功能-变更史.md 移动端视觉能力包章。
+        // 保持与已发布安装包相同的支持范围，Android 11 及以上。
         minSdk = 30
         targetSdk = 36
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()

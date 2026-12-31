@@ -1,26 +1,21 @@
 // 数据管理:聊天导入/导出/清空 + 界面项(Agent 面板开关、安全 HTML 渲染、脚本授权)。
-import { computed, ref } from 'vue';
+import { computed, ref, toRef } from 'vue';
 import { useAppStore } from '../store';
 import { storeToRefs } from 'pinia';
 import * as api from '../api';
-import { askConfirm, showToast } from './useFeedback';
+import { useSettingsDraft } from './useSettingsDraft';
+import { askConfirm } from './useFeedback';
 import { reportExportSuccess } from './useExportFeedback';
-import {
-  buildTaskParamTierPatch,
-  identifyTaskParamTier,
-  normalizeTaskTeamBudgetSecs,
-  TASK_PARAM_TIER_LABELS,
-  type TaskParamTier,
-  type TaskParamTierValues,
-} from '../stores/genSettings';
 
 export function useDataManager() {
   const store = useAppStore();
-  const { currentSessionId, undoEnabled } = storeToRefs(store);
+  const { currentSessionId } = storeToRefs(store);
+  const undo = useSettingsDraft(() => ({ undoEnabled: store.undoEnabled }));
+  const undoEnabled = toRef(undo.draft, 'undoEnabled');
+  const undoSaving = ref(false);
+  let undoRevision = 0;
 
-  const importInput = ref<HTMLInputElement | null>(null);
   const importError = ref('');
-  const clearMsg = ref('');
   /** 导出成功提示(成功 3 秒后自动清除) */
   const exportMsg = ref('');
   /** 回退快照(undo)开关保存反馈(成功/失败,3 秒后自动清除) */
@@ -28,16 +23,21 @@ export function useDataManager() {
 
   /** 切换回退快照(undo)开关:立即保存到服务端设置(批次 6.1b) */
   async function saveUndoEnabled(): Promise<void> {
+    if (undoSaving.value) return;
+    undoSaving.value = true;
+    const revision = ++undoRevision;
+    const sent = { ...undo.draft };
     undoMsg.value = '';
     try {
-      await store.saveSettings({ undo_enabled: undoEnabled.value });
-      undoMsg.value = undoEnabled.value ? '已开启回退快照' : '已关闭回退快照';
+      await store.saveSettings({ undo_enabled: sent.undoEnabled });
+      undo.markSaved(sent);
+      undoMsg.value = store.undoEnabled ? '已开启回退快照' : '已关闭回退快照';
     } catch (e) {
-      // 保存失败:回滚本地开关,避免 UI 与服务端状态分叉
-      undoEnabled.value = !undoEnabled.value;
+      undoEnabled.value = store.undoEnabled;
       undoMsg.value = `保存失败:${(e as Error).message}`;
     } finally {
-      setTimeout(() => (undoMsg.value = ''), 3000);
+      undoSaving.value = false;
+      setTimeout(() => { if (undoRevision === revision) undoMsg.value = ''; }, 3000);
     }
   }
 
@@ -55,54 +55,6 @@ export function useDataManager() {
     });
     if (ok) {
       store.revokeCharacterScripts(characterId);
-    }
-  }
-
-  async function onImportFile(e: Event): Promise<void> {
-    const input = e.target as HTMLInputElement;
-    const file = input.files?.[0];
-    input.value = '';
-    if (!file) return;
-    importError.value = '';
-    try {
-      const sid = currentSessionId.value;
-      if (!sid) {
-        importError.value = '请先选择一个角色会话';
-        return;
-      }
-      const text = await file.text();
-      if (api.isJsonlChatText(text, file.name)) {
-        const res = await api.importChatJsonl(sid, text);
-        await store.loadHistory(sid);
-        showToast(`已导入酒馆 .jsonl 记录，共 ${res.imported} 条消息`, 'success');
-        return;
-      }
-      const parsed = JSON.parse(text) as unknown;
-      const messages = Array.isArray(parsed) ? parsed : (parsed as { messages?: unknown[] })?.messages;
-      if (!Array.isArray(messages)) throw new Error('文件须为 SillyTavern .jsonl 或消息 JSON 数组');
-      await api.importChat(sid, messages as api.StMessage[]);
-      await store.loadHistory(sid);
-      showToast(`导入成功，共 ${messages.length} 条消息`, 'success');
-    } catch (err) {
-      importError.value = (err as Error).message;
-    }
-  }
-
-  async function clearAllData(): Promise<void> {
-    if (!currentSessionId.value) return;
-    const ok = await askConfirm({
-      title: '清空当前会话',
-      message: '确定清空当前会话全部消息？（角色定义保留）',
-      confirmText: '清空',
-      danger: true,
-    });
-    if (!ok) return;
-    try {
-      await store.clearCurrentChat();
-      clearMsg.value = '已清空当前会话';
-      setTimeout(() => (clearMsg.value = ''), 2500);
-    } catch (err) {
-      importError.value = (err as Error).message;
     }
   }
 
@@ -143,87 +95,119 @@ export function useDataManager() {
   }
 
   return {
-    importInput, importError, exportMsg, clearMsg, characterLabel, confirmRevokeScriptAuthorization,
-    onImportFile, clearAllData, exportChat, exportChatJsonl,
-    undoEnabled, undoMsg, saveUndoEnabled,
+    importError, exportMsg, characterLabel, confirmRevokeScriptAuthorization,
+    exportChat, exportChatJsonl,
+    undoEnabled, undoSaving, undoMsg, saveUndoEnabled,
   };
 }
 
-export function useGenerationParams() {
+export function useGenerationParams({ onlyChanged = false } = {}) {
   const store = useAppStore();
-  const {
-    temperature, topP, maxTokens, maxContextTokens, maxToolRounds,
-    maxFlowCallDepth, maxFlowCallsPerTask, defaultNodeMaxContext,
-    toolHistoryKeepRounds, toolHistoryBudgetTokens,
-    sessionTokenBudget, sessionBudgetAction,
-    loopGuardSemanticWindow, loopGuardSemanticMinCalls, loopGuardSemanticMaxDistinct,
-    taskStepBudgetSecs, taskTotalBudgetSecs, taskTeamBudgetSecs, taskIdleTimeoutSecs,
-    compactionMode, compactionThreshold, compactionKeepRecent, compactionSnipBytes,
-    memoryDistillEnabled, memoryInjectLimit, memoryInjectCharBudget, memoryMaxEntries,
-    worldbookSyncCharacterEnabled, worldbookSyncGlobalEnabled,
-    subagentMaxDepth, subagentMaxConcurrency, subagentResultMaxChars,
-    undoEnabled,
-  } = storeToRefs(store);
+  const read = () => ({
+    temperature: store.temperature,
+    topP: store.topP,
+    maxTokens: store.maxTokens,
+    maxContextTokens: store.maxContextTokens,
+    mvuVarsPosition: store.mvuVarsPosition,
+    mvuModel: store.mvuModel,
+    mvuTemperatureInput: store.mvuTemperatureInput,
+    maxToolRounds: store.maxToolRounds,
+    toolHistoryKeepRounds: store.toolHistoryKeepRounds,
+    toolHistoryBudgetTokens: store.toolHistoryBudgetTokens,
+    sessionTokenBudget: store.sessionTokenBudget,
+    sessionBudgetAction: store.sessionBudgetAction,
+    loopGuardSemanticWindow: store.loopGuardSemanticWindow,
+    loopGuardSemanticMinCalls: store.loopGuardSemanticMinCalls,
+    loopGuardSemanticMaxDistinct: store.loopGuardSemanticMaxDistinct,
+    compactionMode: store.compactionMode,
+    compactionThreshold: store.compactionThreshold,
+    compactionKeepRecent: store.compactionKeepRecent,
+    compactionSnipBytes: store.compactionSnipBytes,
+    memoryDistillEnabled: store.memoryDistillEnabled,
+    memoryInjectLimit: store.memoryInjectLimit,
+    memoryInjectCharBudget: store.memoryInjectCharBudget,
+    memoryMaxEntries: store.memoryMaxEntries,
+    worldbookSyncCharacterEnabled: store.worldbookSyncCharacterEnabled,
+    worldbookSyncGlobalEnabled: store.worldbookSyncGlobalEnabled,
+  });
+  const { draft, markSaved } = useSettingsDraft(read);
+  const dirty = computed(() => {
+    const current = read();
+    return (Object.keys(current) as (keyof typeof draft)[]).some(key => !Object.is(draft[key], current[key]));
+  });
+  let revision = 0;
 
-  const tempLabel = computed(() => `${Math.round(temperature.value * 100)}%`);
-  const topPLabel = computed(() => `${Math.round(topP.value * 100)}%`);
+  const tempLabel = computed(() => `${Math.round(draft.temperature * 100)}%`);
+  const topPLabel = computed(() => `${Math.round(draft.topP * 100)}%`);
   const ctxLabel = computed(() =>
-    maxContextTokens.value >= 1000 ? `${(maxContextTokens.value / 1000).toFixed(1)}k` : String(maxContextTokens.value),
+    draft.maxContextTokens >= 1000 ? `${(draft.maxContextTokens / 1000).toFixed(1)}k` : String(draft.maxContextTokens),
   );
+
+  const fields = (value: typeof draft) => ({
+    default_temperature: value.temperature,
+    default_top_p: value.topP,
+    default_max_tokens: value.maxTokens,
+    tool_history_budget_tokens: value.toolHistoryBudgetTokens,
+    session_token_budget: value.sessionTokenBudget,
+    session_budget_action: value.sessionBudgetAction,
+    loop_guard_semantic_window: value.loopGuardSemanticWindow,
+    loop_guard_semantic_min_calls: value.loopGuardSemanticMinCalls,
+    loop_guard_semantic_max_distinct: value.loopGuardSemanticMaxDistinct,
+    max_tool_rounds: value.maxToolRounds,
+    tool_history_keep_rounds: value.toolHistoryKeepRounds,
+    max_context_tokens: value.maxContextTokens,
+    compaction_mode: value.compactionMode,
+    compaction_threshold: value.compactionThreshold,
+    compaction_keep_recent: value.compactionKeepRecent,
+    compaction_snip_bytes: value.compactionSnipBytes,
+    memory_distill_enabled: value.memoryDistillEnabled,
+    memory_inject_limit: value.memoryInjectLimit,
+    memory_inject_char_budget: value.memoryInjectCharBudget,
+    memory_max_entries: value.memoryMaxEntries,
+    worldbook_sync_character_enabled: value.worldbookSyncCharacterEnabled,
+    worldbook_sync_global_enabled: value.worldbookSyncGlobalEnabled,
+  });
 
   const saveParams = ref(false);
   const paramsMsg = ref('');
 
   async function saveParamsNow(): Promise<void> {
+    if (saveParams.value) return;
+    const current = ++revision;
+    const sent = { ...draft };
     saveParams.value = true;
     paramsMsg.value = '';
     try {
-      // 模式过滤(TM-SET-3 / P1-2):单侧专属字段按当前模式双向隔离，不往对方覆盖层写死值；
-      // 子代理三参数、工具历史预算、单次 token 预算、空转熔断与回退快照为全局共享字段。
-      const isTask = store.appMode === 'task';
-      await store.queueSettingsSave({
-        default_temperature: temperature.value,
-        default_top_p: topP.value,
-        default_max_tokens: maxTokens.value,
-        tool_history_budget_tokens: toolHistoryBudgetTokens.value,
-        session_token_budget: sessionTokenBudget.value,
-        session_budget_action: sessionBudgetAction.value,
-        loop_guard_semantic_window: loopGuardSemanticWindow.value,
-        loop_guard_semantic_min_calls: loopGuardSemanticMinCalls.value,
-        loop_guard_semantic_max_distinct: loopGuardSemanticMaxDistinct.value,
-        subagent_max_depth: subagentMaxDepth.value,
-        subagent_max_concurrency: subagentMaxConcurrency.value,
-        subagent_result_max_chars: subagentResultMaxChars.value,
-        undo_enabled: undoEnabled.value,
-        ...(isTask
-          ? {
-              max_flow_call_depth: maxFlowCallDepth.value,
-              max_flow_calls_per_task: maxFlowCallsPerTask.value,
-              default_node_max_context: defaultNodeMaxContext.value,
-              task_step_budget_secs: taskStepBudgetSecs.value,
-              task_total_budget_secs: taskTotalBudgetSecs.value,
-              task_team_budget_secs: normalizeTaskTeamBudgetSecs(taskTeamBudgetSecs.value),
-              task_idle_timeout_secs: taskIdleTimeoutSecs.value,
-            }
-          : {
-              max_tool_rounds: maxToolRounds.value,
-              tool_history_keep_rounds: toolHistoryKeepRounds.value,
-              max_context_tokens: maxContextTokens.value,
-              compaction_mode: compactionMode.value,
-              compaction_threshold: compactionThreshold.value,
-              compaction_keep_recent: compactionKeepRecent.value,
-              compaction_snip_bytes: compactionSnipBytes.value,
-              memory_distill_enabled: memoryDistillEnabled.value,
-              memory_inject_limit: memoryInjectLimit.value,
-              memory_inject_char_budget: memoryInjectCharBudget.value,
-              memory_max_entries: memoryMaxEntries.value,
-              // 剧情推演词条同步两档(RPFLOW-2):deep/agent 流程专属(聊天侧),同随记忆组过滤
-              worldbook_sync_character_enabled: worldbookSyncCharacterEnabled.value,
-              worldbook_sync_global_enabled: worldbookSyncGlobalEnabled.value,
-            }),
+      const { mvuTemperatureInput, mvuModel, ...numbers } = sent;
+      const temp = String(mvuTemperatureInput).trim();
+      const mvuTemperature = temp ? Number(temp) : -1;
+      if (temp && (!Number.isFinite(mvuTemperature) || mvuTemperature < 0 || mvuTemperature > 2)) {
+        throw new Error('变量生成温度须为 0 到 2 的数值，留空可恢复默认。');
+      }
+      if (Object.values(numbers).some((value: unknown) => value === '' || (typeof value === 'number' && !Number.isFinite(value)))) {
+        throw new Error('请完整填写生成参数中的数值。');
+      }
+      // 回复页与快捷入口共用一份草稿。只调整回复长度时，不回写其他分区的设置。
+      const patch: Partial<ReturnType<typeof fields>> = fields(sent);
+      if (onlyChanged) {
+        const current = fields(read());
+        for (const key of Object.keys(current) as (keyof typeof current)[]) {
+          if (Object.is(current[key], patch[key])) delete patch[key];
+        }
+      }
+      const payload = {
+        ...patch,
+        ...(sent.mvuVarsPosition !== store.mvuVarsPosition && { mvu_vars_position: sent.mvuVarsPosition }),
+        ...(mvuModel.trim() !== store.mvuModel && { mvu_model: mvuModel.trim() }),
+        ...(temp !== store.mvuTemperatureInput && { mvu_temperature: mvuTemperature }),
+      };
+      // 全量保存等到队列实际发送时才读独立开关，局部保存不接触该开关。
+      await store.queueSettingsSave(onlyChanged ? payload : {
+        ...payload, get undo_enabled() { return store.undoEnabled; },
       });
+      markSaved(sent);
       paramsMsg.value = '已保存为默认生成参数';
-      setTimeout(() => (paramsMsg.value = ''), 2500);
+      setTimeout(() => { if (revision === current) paramsMsg.value = ''; }, 2500);
     } catch (e) {
       paramsMsg.value = `保存失败:${(e as Error).message}`;
     } finally {
@@ -231,51 +215,8 @@ export function useGenerationParams() {
     }
   }
 
-  /** 当前任务参数(字段与档位定义一一对应;团队预算先按服务端语义归一) */
-  const taskTierValues = computed<TaskParamTierValues>(() => ({
-    temperature: temperature.value,
-    topP: topP.value,
-    maxTokens: maxTokens.value,
-    maxFlowCallDepth: maxFlowCallDepth.value,
-    maxFlowCallsPerTask: maxFlowCallsPerTask.value,
-    defaultNodeMaxContext: defaultNodeMaxContext.value,
-    toolHistoryBudgetTokens: toolHistoryBudgetTokens.value,
-    subagentMaxDepth: subagentMaxDepth.value,
-    subagentMaxConcurrency: subagentMaxConcurrency.value,
-    subagentResultMaxChars: subagentResultMaxChars.value,
-    taskStepBudgetSecs: taskStepBudgetSecs.value,
-    taskTotalBudgetSecs: taskTotalBudgetSecs.value,
-    taskTeamBudgetSecs: normalizeTaskTeamBudgetSecs(taskTeamBudgetSecs.value),
-    taskIdleTimeoutSecs: taskIdleTimeoutSecs.value,
-  }));
-
-  /** 当前识别到的档位;手动改过任一项即 custom(不猜、不自动写回) */
-  const currentTaskTier = computed(() => identifyTaskParamTier(taskTierValues.value));
-
-  /** 应用任务参数档位(TPROF-2):一次整批写 task 覆盖层 + 全局扁平字段。
-   *  走 `queueSettingsSave` 与自动保存串行,避免响应交错回填旧值。 */
-  const taskRecSaving = ref(false);
-  const taskRecMsg = ref('');
-  async function applyTaskTier(tier: TaskParamTier): Promise<void> {
-    if (store.appMode !== 'task') {
-      taskRecMsg.value = '仅任务模式可应用任务参数档位';
-      return;
-    }
-    taskRecSaving.value = true;
-    taskRecMsg.value = '';
-    try {
-      await store.queueSettingsSave(buildTaskParamTierPatch(tier));
-      taskRecMsg.value = `已应用${TASK_PARAM_TIER_LABELS[tier]}`;
-      setTimeout(() => (taskRecMsg.value = ''), 3000);
-    } catch (e) {
-      taskRecMsg.value = `应用失败:${(e as Error).message}`;
-    } finally {
-      taskRecSaving.value = false;
-    }
-  }
-
   return {
-    tempLabel, topPLabel, ctxLabel, saveParams, paramsMsg, saveParamsNow,
-    taskRecSaving, taskRecMsg, currentTaskTier, applyTaskTier,
+    draft,
+    dirty, tempLabel, topPLabel, ctxLabel, saveParams, paramsMsg, saveParamsNow,
   };
 }

@@ -4,6 +4,9 @@
 //   缺失回退该消息 extra.mvu.stat_data;其余作用域读 scope_variables 表。
 // - PUT:整树覆写(scope=chat 内部走 save_assistant_vars,保持既有路径)。
 // - PATCH:对指定作用域应用 JSON Patch 子集(复用 AssistantVars::apply_patches 校验)。
+//   只有带 expected 的 chat 请求走带旧值校验的事务，缺席保留原 JSON Patch 路径。
+mod atomic;
+
 use crate::api::app_state::AppState;
 use crate::api::{db_err, internal, not_found, validation};
 use crate::parsing::scopes::Scope;
@@ -22,6 +25,9 @@ pub struct VariablesQuery {
     pub scope: Option<String>,
     #[serde(default)]
     pub scope_id: Option<String>,
+    /// 聊天变量读失败时禁止回退空对象，供后续需要核对旧值的操作使用。
+    #[serde(default)]
+    pub strict: bool,
 }
 
 #[derive(Deserialize)]
@@ -31,8 +37,15 @@ pub struct VariablesWriteBody {
     pub scope: Option<String>,
     #[serde(default)]
     pub scope_id: Option<String>,
-    /// 整树数据(PUT);PATCH 时为 JSON Patch 数组
+    /// 整树数据(PUT)，PATCH 时为 JSON Patch 数组或确认后的聊天变量快照。
     pub data: Value,
+    #[serde(default, deserialize_with = "present")]
+    pub expected: Option<Value>,
+}
+
+// 显式 null 是格式错误，不得与缺席混为一谈而意外进入旧的无条件写入分支。
+fn present<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(de).map(Some)
 }
 
 /// 解析作用域参数:缺省 = chat(保持既有语义);非法值返回 None
@@ -57,6 +70,12 @@ pub async fn get_variables(
     };
     let sid_owned = sid.to_string();
     let scope_id = q.scope_id.clone().unwrap_or_default();
+    if q.strict {
+        if !matches!(scope, Scope::Chat) {
+            return validation("仅聊天变量支持严格读取");
+        }
+        return atomic::read(state, sid_owned, scope_id).await;
+    }
     // 三个分支均为同步 SQLite 读取,整体挪进阻塞线程池(DB 并发改造)
     let svc = state.sessions.clone();
     let sid_c = sid_owned.clone();
@@ -149,6 +168,19 @@ pub async fn patch_variables(
     State(state): State<Arc<AppState>>,
     Json(body): Json<VariablesWriteBody>,
 ) -> Response {
+    if let Some(expected) = body.expected {
+        if body.scope.as_deref() != Some("chat") {
+            return validation("只有聊天变量支持同步保存消息快照");
+        }
+        return atomic::write(
+            state,
+            body.session_id,
+            body.scope_id.unwrap_or_default(),
+            expected,
+            body.data,
+        )
+        .await;
+    }
     let scope = match body.scope.as_deref().and_then(Scope::from_str) {
         Some(s) => s,
         None => {

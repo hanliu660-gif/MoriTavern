@@ -7,7 +7,12 @@
 // 本模块上半为纯函数与提示词文本;引擎侧 LLM 调用与落库方法
 // (clear_compaction/compact_session/maybe_compact)自 engine/mod.rs 拆分迁入文件尾 impl 块。
 use super::*;
+#[path = "compaction_chunks.rs"]
+mod chunks;
+#[path = "compaction_progress.rs"]
+pub(crate) mod progress;
 use crate::models::types::{ImageRef, MessageRecord};
+use chunks::{SummaryJob, SummaryTarget};
 
 /// 压缩后保留的最近消息条数默认值(约等于最近 2 轮对话),避免摘要后模型丢失当前语境。
 /// 可经设置项 compaction_keep_recent 覆盖(默认 4)。
@@ -153,6 +158,7 @@ pub(super) fn compaction_system_prompt() -> &'static str {
      用第三人称平实叙述,不要编号、\
      不要复述原文、不要添加评论或「摘要如下」等元文本。\
      摘要只记事实,不要模仿正文的叙述人称;摘要中的第三人称只是摘要体,不代表本轮正文的人称。\
+     区分角色亲历、旁白、内心活动和他人转述，保留信息来源和知情范围，不能把未获知的信息写成角色已知。\
      只输出摘要正文。"
 }
 
@@ -181,6 +187,7 @@ pub(super) fn compaction_user_text_named(
     };
     history_segment
         .iter()
+        .filter(|m| crate::services::compaction_prefs::is_public_history(&m.extra))
         .map(|m| {
             let speaker = match m.role.as_str() {
                 "user" => u,
@@ -188,7 +195,7 @@ pub(super) fn compaction_user_text_named(
                 other => other,
             };
             let body = if strip_tags {
-                crate::services::compaction_prefs::clean_message_for_compaction(&m.content)
+                crate::services::compaction_prefs::filtered_message(&m.content)
             } else {
                 m.content.clone()
             };
@@ -228,6 +235,14 @@ pub(super) fn merge_incremental_summary(old_summary: &str, increment: &str) -> S
     match (old.is_empty(), inc.is_empty()) {
         (true, _) => inc.to_string(),
         (_, true) => old.to_string(),
+        (false, false)
+            if old == inc
+                || old
+                    .strip_suffix(inc)
+                    .is_some_and(|prefix| prefix.ends_with("\n\n")) =>
+        {
+            old.to_string()
+        }
         (false, false) => format!("{old}\n\n{inc}"),
     }
 }
@@ -279,11 +294,7 @@ fn looks_like_error(content: &str) -> bool {
 // 可见范围与拆分前一致;clear_compaction/compact_session 本就 pub,未变。
 impl AgentEngine {
     pub(super) fn compaction_data_dir(&self) -> std::path::PathBuf {
-        self.runtime_prompt
-            .path()
-            .parent()
-            .map(std::path::Path::to_path_buf)
-            .unwrap_or_else(|| self.images.dir().to_path_buf())
+        self.data_dir.clone()
     }
 
     pub fn load_compaction_prefs(&self) -> crate::services::compaction_prefs::CompactionPrefs {
@@ -326,51 +337,45 @@ impl AgentEngine {
         (user_name, chara_name)
     }
 
-    /// 按压缩偏好解析副 API 连接器（支持独立 connection_id 与 model_override；留空回退主连接）。
+    /// 只有未指定连接和模型时才沿用当前主连接。显式选择与全局继承的连接都必须有效。
     async fn resolve_compaction_connector(
         &self,
         prefs: &crate::services::compaction_prefs::CompactionPrefs,
-    ) -> (Connector, String) {
-        let (cid_owned, m_ov_owned) = crate::services::aux_api_service::effective_aux_target(
+    ) -> Result<(Connector, String), String> {
+        let (cid, model) = crate::services::aux_api_service::checked_aux_target(
             &self.compaction_data_dir(),
             &prefs.connection_id,
             &prefs.model_override,
-        );
-        let cid = cid_owned.as_str();
-        let m_ov = m_ov_owned.as_str();
-        let profile = {
-            let s = self.settings.lock().unwrap_or_else(|e| e.into_inner());
-            if !cid.is_empty() {
-                s.connections.iter().find(|c| c.id == cid).cloned()
-            } else if !m_ov.is_empty() {
-                let active_id = s.active_connection_id.as_deref().unwrap_or("");
-                s.connections
-                    .iter()
-                    .find(|c| c.id == active_id)
-                    .or_else(|| s.connections.iter().find(|c| c.enabled))
-                    .or_else(|| s.connections.first())
-                    .cloned()
-            } else {
-                None
-            }
-        };
-        if let Some(mut p) = profile {
-            if !m_ov.is_empty() {
-                p.id = format!("{}::compact::{}", p.id, m_ov);
-                p.model = m_ov.to_string();
-            }
-            let model_name = p.model.clone();
-            let conn = self.connector_pool.connector_for(&p);
-            return (conn, model_name);
+        )?;
+        if cid.is_empty() && model.is_empty() {
+            return Ok((self.connector.read().await.clone(), self.model()));
         }
-        let conn = self.connector.read().await.clone();
-        let model_name = self.model();
-        (conn, model_name)
+        let mut profile = {
+            let s = self.settings.lock().unwrap_or_else(|e| e.into_inner());
+            if cid.is_empty() {
+                s.active_connection()
+            } else {
+                s.connections.iter().find(|c| c.id == cid && c.enabled)
+            }
+            .cloned()
+        }
+        .ok_or("压缩连接不存在或已停用，请在压缩面板或全局副 API 设置中重新选择连接")?;
+        if !model.is_empty() {
+            profile.id = format!("{}::compact::{}", profile.id, model);
+            profile.model = model;
+        }
+        if profile.connector_type != crate::services::settings_service::CONNECTOR_TYPE_MOCK
+            && (profile.base_url.trim().is_empty() || profile.model.trim().is_empty())
+        {
+            return Err("压缩连接缺少地址或模型，请检查连接设置".into());
+        }
+        Ok((self.connector_pool.connector_for(&profile), profile.model))
     }
 
     /// 清除会话的压缩摘要(撤销压缩,恢复完整原文历史)。返回是否确有摘要被清除。
     pub fn clear_compaction(&self, session_id: &str) -> Result<bool, String> {
-        let had = self.sessions.get_compaction(session_id).is_some();
+        let had = self.sessions.get_compaction(session_id).is_some()
+            || !self.sessions.compaction_edit_backups(session_id).is_empty();
         self.sessions.delete_compaction(session_id)?;
         Ok(had)
     }
@@ -385,6 +390,7 @@ impl AgentEngine {
         &self,
         session_id: &str,
         summary: &str,
+        expected: Option<&crate::services::session_service::CompactionRecord>,
     ) -> Result<crate::services::session_service::CompactionRecord, String> {
         let cleaned = summary.trim();
         if cleaned.is_empty() {
@@ -393,18 +399,18 @@ impl AgentEngine {
         let Some(cur) = self.sessions.get_compaction_detail(session_id) else {
             return Err("当前会话尚未生成压缩摘要".into());
         };
+        if expected.is_some_and(|old| old != &cur) {
+            return Err("摘要已在其他窗口变更，请先复制当前草稿，刷新后再核对".into());
+        }
         let tag = if cur.model.ends_with("(已编辑)") {
-            cur.model
+            cur.model.clone()
         } else if cur.model.is_empty() {
             "手动编辑".to_string()
         } else {
             format!("{} (已编辑)", cur.model)
         };
         self.sessions
-            .save_compaction(session_id, cur.upto_message_id, cleaned, &tag)?;
-        self.sessions
-            .get_compaction_detail(session_id)
-            .ok_or_else(|| "保存摘要后读取失败".to_string())
+            .commit_compaction(session_id, Some(&cur), &[], cleaned, &tag)
     }
 
     /// 手动压缩(独立端点 /api/chat/compact 调用):对会话较早历史做一次增量摘要压缩。
@@ -418,60 +424,155 @@ impl AgentEngine {
         session_id: &str,
         keep_recent_override: Option<usize>,
     ) -> Result<bool, String> {
+        self.compact_with_sources(session_id, keep_recent_override)
+            .await
+            .map(|(done, _)| done)
+    }
+
+    pub(crate) fn compaction_progress(&self, sid: &str) -> Value {
+        self.compaction_tasks.get(sid)
+    }
+
+    pub(crate) async fn compact_with_sources(
+        &self,
+        session_id: &str,
+        keep_recent_override: Option<usize>,
+    ) -> Result<(bool, usize), String> {
+        let progress = self.compaction_tasks.begin(session_id)?;
         let keep_recent = match keep_recent_override {
             Some(k) => k.clamp(2, 200),
             None => (self.settings_snapshot().compaction_keep_recent as usize).max(2),
         };
-        let prefs = self.load_compaction_prefs();
-        let (history, compaction, (user_name, chara_name)) = {
-            let sessions = self.sessions.clone();
-            let sid = session_id.to_string();
-            let names = self.resolve_compaction_names(session_id);
-            let (h, c) = crate::models::data_activity::spawn_blocking(move || {
-                (sessions.get_messages(&sid), sessions.get_compaction(&sid))
-            })
-            .await
-            .map_err(|e| format!("读取会话历史失败: {e}"))?;
-            (h, c, names)
+        let source = self.read_compaction_source(session_id, None).await?;
+        let (abort, abort_rx) = AbortFlag::new();
+        let mut usage = TokenUsage::default();
+        let result = self
+            .compact_source(
+                session_id,
+                &source,
+                keep_recent,
+                abort_rx,
+                &mut usage,
+                Some(&progress),
+            )
+            .await;
+        self.record_usage(session_id, &usage).await;
+        drop(abort);
+        result
+    }
+
+    async fn read_compaction_source(
+        &self,
+        session_id: &str,
+        before: Option<i64>,
+    ) -> Result<crate::services::session_service::CompactionSource, String> {
+        let sessions = self.sessions.clone();
+        let sid = session_id.to_string();
+        crate::models::data_activity::spawn_blocking(move || {
+            sessions.compaction_source(&sid, before)
+        })
+        .await
+        .map_err(|_| "读取会话历史失败，请重试".to_string())?
+    }
+
+    async fn compact_source(
+        &self,
+        session_id: &str,
+        source: &crate::services::session_service::CompactionSource,
+        keep_recent: usize,
+        abort_rx: watch::Receiver<bool>,
+        total_usage: &mut TokenUsage,
+        progress: Option<&progress::Job<'_>>,
+    ) -> Result<(bool, usize), String> {
+        let history = &source.history;
+        let upto = compaction_split(history, keep_recent)
+            .and_then(|n| upto_message_id(history, n))
+            .unwrap_or(0);
+        let report = |phase, done, total| {
+            if let Some(job) = progress {
+                job.set(phase, done, total);
+            }
         };
-        let Some(to_compact) = compaction_split(&history, keep_recent) else {
-            return Ok(false);
-        };
-        let Some(upto) = upto_message_id(&history, to_compact) else {
-            return Ok(false);
-        };
-        let (upto_old, old_summary) = compaction.unwrap_or((0, String::new()));
+        let (upto_old, old_summary) = source
+            .previous
+            .as_ref()
+            .map_or((0, ""), |r| (r.upto_message_id, r.summary.as_str()));
         if upto_old >= upto {
-            return Ok(false);
+            // 旧快照没有出处时，只读原文建立索引，不将旧正文重新发给摘要模型。
+            if progress.is_some() && upto_old > 0 && !source.indexed {
+                let count = crate::utils::blocking::park_worker(|| {
+                    self.sessions
+                        .commit_story(session_id, source, upto_old, None, report)
+                })?;
+                return Ok((false, count));
+            }
+            return Ok((false, 0));
         }
-        let segment = incremental_segment(&history, upto_old, upto);
+        let segment = incremental_segment(history, upto_old, upto);
         if segment.is_empty() {
-            return Ok(false);
+            return Ok((false, 0));
         }
+        report("summarizing", 0, 0);
+        let prefs = crate::services::compaction_prefs::CompactionPrefs::try_load(
+            &self.compaction_data_dir(),
+        )?;
+        let (user_name, chara_name) = self.resolve_compaction_names(session_id);
         let sys_prompt = if prefs.custom_prompt.trim().is_empty() {
             compaction_system_prompt()
         } else {
             prefs.custom_prompt.trim()
         };
-        let (abort, abort_rx) = AbortFlag::new();
-        let messages = self.build_compaction_msgs(
-            sys_prompt,
-            &self.apply_compaction_regex(segment, &user_name, &chara_name, prefs.strip_tags),
-            &chara_name,
-            &user_name,
-        );
-        let (increment, usage, used_model) = self
-            .generate_compaction_summary(&messages, &prefs, abort_rx)
-            .await?;
-        self.record_usage(session_id, &usage).await;
-        if increment.is_empty() {
-            return Err("摘要生成返回空内容".into());
+        let text = self.apply_compaction_regex(segment, &user_name, &chara_name, prefs.strip_tags);
+        if text.trim().is_empty() {
+            return Ok((false, 0));
         }
-        let merged = merge_incremental_summary(&old_summary, &increment);
-        self.sessions
-            .save_compaction(session_id, upto, &merged, &used_model)?;
-        drop(abort);
-        Ok(true)
+        let target = self.compaction_target(&prefs).await?;
+        let mut job = SummaryJob {
+            progress,
+            engine: self,
+            prefs: &prefs,
+            target,
+            user: &user_name,
+            character: &chara_name,
+            abort: abort_rx,
+            usage: total_usage,
+        };
+        let increment = job.summarize(sys_prompt, &text).await?;
+        let mut merged = merge_incremental_summary(old_summary, &increment);
+        // 摘要过长会反复挤占新剧情。只提交最终结果，中间任何一段失败都保留原快照。
+        let limit = (self.settings_snapshot().max_context_tokens / 4).clamp(1024, 8192) as i64;
+        if self.count_tokens(&merged, &self.model()) > limit {
+            merged = job.archive(&merged).await?;
+            if self.count_tokens(&merged, &self.model()) > limit {
+                return Err("合并后摘要仍超过可用空间，原摘要已保留，请手动精简后重试".into());
+            }
+        }
+        if *job.abort.borrow() {
+            return Err("压缩已取消".into());
+        }
+        let used_model = job.target.model;
+        let count = crate::utils::blocking::park_worker(|| {
+            if progress.is_some() || source.indexed {
+                self.sessions.commit_story(
+                    session_id,
+                    source,
+                    upto,
+                    Some((&merged, &used_model)),
+                    report,
+                )
+            } else {
+                self.sessions
+                    .commit_compaction(
+                        session_id,
+                        source.previous.as_ref(),
+                        segment,
+                        &merged,
+                        &used_model,
+                    )
+                    .map(|_| 0)
+            }
+        })?;
+        Ok((true, count))
     }
 
     /// 大总结归档（Summaryception 风格）：把已累积的多段小总结合并提炼成更紧凑的章节档案。
@@ -482,40 +583,49 @@ impl AgentEngine {
         let Some(cur) = self.sessions.get_compaction_detail(session_id) else {
             return Err("当前会话尚无压缩摘要，无法执行大总结归档".into());
         };
-        let prefs = self.load_compaction_prefs();
-        let sys_prompt = if prefs.consolidate_prompt.trim().is_empty() {
-            crate::services::compaction_prefs::default_consolidate_prompt()
-        } else {
-            prefs.consolidate_prompt.trim()
-        };
-        let (user_name, chara_name) = self.resolve_compaction_names(session_id);
-        let (abort, abort_rx) = AbortFlag::new();
-        let messages =
-            self.build_compaction_msgs(sys_prompt, &cur.summary, &chara_name, &user_name);
-        let (archived, usage, used_model) = self
-            .generate_compaction_summary(&messages, &prefs, abort_rx)
-            .await?;
-        self.record_usage(session_id, &usage).await;
-        drop(abort);
-        if archived.is_empty() {
-            return Err("大总结归档返回空内容".into());
+        let prefs = crate::services::compaction_prefs::CompactionPrefs::try_load(
+            &self.compaction_data_dir(),
+        )?;
+        let (user, character) = self.resolve_compaction_names(session_id);
+        let (_abort, abort) = AbortFlag::new();
+        let mut usage = TokenUsage::default();
+        let target = self.compaction_target(&prefs).await?;
+        let label = format!("{} (归档)", target.model);
+        let result = SummaryJob {
+            progress: None,
+            engine: self,
+            prefs: &prefs,
+            target,
+            user: &user,
+            character: &character,
+            abort,
+            usage: &mut usage,
         }
-        let label = format!("{used_model} (归档)");
+        .archive(&cur.summary)
+        .await;
+        self.record_usage(session_id, &usage).await;
+        let archived = result?;
         self.sessions
-            .save_compaction(session_id, cur.upto_message_id, &archived, &label)?;
-        self.sessions
-            .get_compaction_detail(session_id)
-            .ok_or_else(|| "归档摘要读取失败".to_string())
+            .commit_compaction(session_id, Some(&cur), &[], &archived, &label)
     }
 
     /// 摘要生成专用调用:支持独立副 API 与模型覆盖;若思考模型耗尽预算返回空正文则翻倍重试一次。
     async fn generate_compaction_summary(
         &self,
         messages: &[LlmMessage],
-        prefs: &crate::services::compaction_prefs::CompactionPrefs,
+        target: &SummaryTarget,
         abort: watch::Receiver<bool>,
-    ) -> Result<(String, TokenUsage, String), String> {
-        let (conn, used_model) = self.resolve_compaction_connector(prefs).await;
+    ) -> Result<(String, TokenUsage), String> {
+        let conn = &target.conn;
+        let measured = target.measure(self, messages);
+        let max_tokens = target.first_output();
+        let available = target
+            .window
+            .saturating_sub(target.padding())
+            .saturating_sub(measured);
+        if available < max_tokens {
+            return Err("压缩输入超过副模型窗口，本轮已停止".into());
+        }
         let run_once = |max_toks: u32, ab: watch::Receiver<bool>| {
             let c = conn.clone();
             let msgs = messages.to_vec();
@@ -530,10 +640,7 @@ impl AgentEngine {
                     tool_choice: crate::models::types::ToolChoice::Auto,
                     connection_id: None,
                     parallel_tool_calls: None,
-                    step_budget: None,
-                    semantic_guard: None,
                     response_format: None,
-                    focused_action: false,
                     reasoning_effort: None,
                 };
                 let chunks = c
@@ -566,24 +673,24 @@ impl AgentEngine {
             }
         };
         use crate::services::background_llm as bg;
-        let (trimmed, mut usage) = run_once(COMPACTION_MAX_TOKENS, abort.clone()).await?;
+        let (trimmed, mut usage) = run_once(max_tokens, abort.clone()).await?;
         if let Some(r) = bg::detect_upstream_refusal(&trimmed) {
             return Err(r.to_string());
         }
         let clean_first = bg::sanitize_background_output(&trimmed);
         if !clean_first.is_empty() || usage.completion_tokens <= 0 {
-            return Ok((clean_first, usage, used_model));
+            return Ok((clean_first, usage));
         }
-        let (retry_text, retry_usage) = run_once(COMPACTION_HEAL_MAX_TOKENS, abort).await?;
+        let retry_max = available.min(COMPACTION_HEAL_MAX_TOKENS);
+        if retry_max <= max_tokens || *abort.borrow() {
+            return Err("副模型返回空摘要，当前窗口无法增加回复上限，原摘要已保留".into());
+        }
+        let (retry_text, retry_usage) = run_once(retry_max, abort).await?;
         add_usage(&mut usage, &retry_usage);
         if let Some(r) = bg::detect_upstream_refusal(&retry_text) {
             return Err(r.to_string());
         }
-        Ok((
-            bg::sanitize_background_output(&retry_text),
-            usage,
-            used_model,
-        ))
+        Ok((bg::sanitize_background_output(&retry_text), usage))
     }
 
     fn apply_compaction_regex(
@@ -637,12 +744,11 @@ impl AgentEngine {
     /// auto 压缩决策(生成主流程内):mode=auto 且投影后历史 token 达到阈值时触发摘要。
     pub(super) async fn maybe_compact(
         &self,
-        session_id: &str,
+        req: &super::AgentRunRequest,
         tx: &mpsc::Sender<SseEvent>,
         abort: &watch::Receiver<bool>,
-        regenerate_assistant_id: Option<i64>,
         total_usage: &mut TokenUsage,
-    ) {
+    ) -> Result<bool, String> {
         let (mode, threshold, max_context, keep_recent) = {
             let s = self.settings_snapshot();
             (
@@ -653,56 +759,50 @@ impl AgentEngine {
             )
         };
         if mode != "auto" {
-            return;
+            return Ok(false);
         }
-        let prefs = self.load_compaction_prefs();
-        let (mut history, mut compaction) = {
-            let sessions = self.sessions.clone();
-            let sid = session_id.to_string();
-            match crate::models::data_activity::spawn_blocking(move || {
-                (sessions.get_messages(&sid), sessions.get_compaction(&sid))
-            })
-            .await
-            {
-                Ok(v) => v,
-                Err(_) => return,
+        let session_id = req.session_id.as_str();
+        let source = self
+            .read_compaction_source(session_id, req.regenerate_assistant_id)
+            .await?;
+        let projected = project_history(
+            &source.history,
+            source
+                .previous
+                .as_ref()
+                .map(|r| (r.upto_message_id, r.summary.clone())),
+        );
+        if projected.tuples.len() <= keep_recent {
+            return Ok(false);
+        }
+        let (tokens, window) = if matches!(req.mode.as_str(), "fast" | "deep") {
+            // 用只读组装计入角色、预设、记忆和本轮输入。禁止先裁剪再判断水位。
+            let mut probe = req.clone();
+            probe.max_context_tokens = None;
+            let prepared = self.prepare_outbound(&probe, None).await?;
+            let output = req
+                .outbound_override
+                .as_ref()
+                .and_then(|o| o.max_tokens)
+                .unwrap_or(req.params.max_tokens);
+            let window = super::messages::input_budget(max_context, output)?;
+            let mut n = prepared.input_tokens;
+            if let Some(ov) = &req.outbound_override {
+                let msgs = ov.validate_and_convert()?;
+                let mut ts = self.token_service.lock().unwrap_or_else(|e| e.into_inner());
+                n = n.max(ts.count_message_tokens(&msgs, &prepared.model));
             }
-        };
-        if let Some(regen_id) = regenerate_assistant_id {
-            history.retain(|m| m.id < regen_id);
-            compaction = compaction.filter(|(upto, _)| *upto < regen_id);
-        }
-        if history.is_empty() {
-            return;
-        }
-        let projected = project_history(&history, compaction.clone());
-        let tokens = {
-            let mut ts = self.token_service.lock().unwrap_or_else(|e| e.into_inner());
-            count_projected_tokens(&projected, &mut ts, &self.model())
-        };
-        if !should_auto_compact(tokens, max_context, threshold) {
-            return;
-        }
-        let Some(to_compact) = compaction_split(&history, keep_recent) else {
-            return;
-        };
-        let Some(upto) = upto_message_id(&history, to_compact) else {
-            return;
-        };
-        let (upto_old, old_summary) = compaction.unwrap_or((0, String::new()));
-        if upto_old >= upto {
-            return;
-        }
-        let segment = incremental_segment(&history, upto_old, upto);
-        if segment.is_empty() {
-            return;
-        }
-        let (user_name, chara_name) = self.resolve_compaction_names(session_id);
-        let sys_prompt = if prefs.custom_prompt.trim().is_empty() {
-            compaction_system_prompt()
+            (n, window)
         } else {
-            prefs.custom_prompt.trim()
+            let mut ts = self.token_service.lock().unwrap_or_else(|e| e.into_inner());
+            (
+                count_projected_tokens(&projected, &mut ts, &self.model()),
+                max_context,
+            )
         };
+        if !should_auto_compact(tokens, window, threshold) {
+            return Ok(false);
+        }
         let _ = tx
             .send(step_evt(
                 "压缩历史中…",
@@ -711,32 +811,16 @@ impl AgentEngine {
                 None,
             ))
             .await;
-        let messages = self.build_compaction_msgs(
-            sys_prompt,
-            &self.apply_compaction_regex(segment, &user_name, &chara_name, prefs.strip_tags),
-            &chara_name,
-            &user_name,
-        );
-        match self
-            .generate_compaction_summary(&messages, &prefs, abort.clone())
-            .await
-        {
-            Ok((increment, usage, used_model)) => {
-                add_usage(total_usage, &usage);
-                if !increment.is_empty() {
-                    let merged = merge_incremental_summary(&old_summary, &increment);
-                    if let Err(e) =
-                        self.sessions
-                            .save_compaction(session_id, upto, &merged, &used_model)
-                    {
-                        tracing::warn!(error = e, "压缩摘要落库失败");
-                    }
-                }
-            }
-            Err(e) => {
-                tracing::warn!(error = e, "压缩摘要生成失败,本轮跳过压缩");
-            }
-        }
+        self.compact_source(
+            session_id,
+            &source,
+            keep_recent,
+            abort.clone(),
+            total_usage,
+            None,
+        )
+        .await
+        .map(|(done, _)| done)
     }
 }
 

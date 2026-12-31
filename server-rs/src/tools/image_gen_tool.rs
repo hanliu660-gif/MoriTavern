@@ -45,45 +45,11 @@ pub fn register_image_gen_tool(registry: &ToolRegistry, deps: Arc<ToolDeps>) {
                 if !deps.image_gen.is_enabled() {
                     return Err("生图功能当前未开启，请先在「综合设置 → 酒馆与创作 → 生图工作台」中开启并配置引擎。".to_string());
                 }
-                let prompt = args
-                    .get("prompt")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .trim()
-                    .to_string();
-                if prompt.is_empty() {
-                    return Err("缺少 prompt（生图画面描述）".to_string());
-                }
-                let negative_prompt = args
-                    .get("negative_prompt")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                let aspect = args
-                    .get("aspect")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                let caption = args
-                    .get("caption")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty());
-
+                let input = illustration_request(&args)?;
+                let caption = input.caption.clone();
                 let res = deps
                     .image_gen
-                    .generate_direct(DirectGenerateInput {
-                        prompt,
-                        negative_prompt,
-                        aspect,
-                        profile_id: None,
-                        style_id: None,
-                        seed: None,
-                        caption: caption.clone(),
-                        confirmed_spend: true,
-                        job_id: None,
-                        ignore_references: false,
-                    })
+                    .generate_direct(input)
                     .await?;
 
                 let text = format!(
@@ -103,4 +69,59 @@ pub fn register_image_gen_tool(registry: &ToolRegistry, deps: Arc<ToolDeps>) {
             })
         }),
     );
+}
+
+fn illustration_request(args: &serde_json::Value) -> Result<DirectGenerateInput, String> {
+    let prompt = args
+        .get("prompt")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if prompt.is_empty() {
+        return Err("缺少 prompt（生图画面描述）".to_string());
+    }
+    let negative_prompt = args
+        .get("negative_prompt")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let aspect = args
+        .get("aspect")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let caption = args
+        .get("caption")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    Ok(DirectGenerateInput {
+        prompt,
+        negative_prompt,
+        aspect,
+        profile_id: None,
+        style_id: None,
+        seed: None,
+        caption,
+        // 模型没有代替用户确认消费的权限。
+        confirmed_spend: false,
+        job_id: None,
+        ignore_references: false,
+    })
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn model_never_confirms_paid_generation() {
+        for supplied in [true, false] {
+            let input =
+                illustration_request(&json!({"prompt":"forest", "confirmed_spend":supplied}))
+                    .unwrap();
+            assert!(!input.confirmed_spend);
+        }
+    }
 }

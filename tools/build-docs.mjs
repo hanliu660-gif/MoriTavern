@@ -2,6 +2,7 @@
 // MoriTavern 静态文档站生成器（零外部依赖，将 docs-site/content/*.md 构建为 site/docs/*.html 与 site/docs/raw/*.md）。
 // 生成的静态站同时供 Huyasi OTA（ota.huyasi.top/mori/docs/）与 GitHub Pages 直接托管。
 import { execFileSync } from 'node:child_process';
+import { header, footer, scheme } from './site-frame.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,13 +13,12 @@ const SRC_DIR = path.join(ROOT, 'docs-site', 'content');
 const OUT_DIR = path.join(ROOT, 'site', 'docs');
 const RAW_DIR = path.join(OUT_DIR, 'raw');
 const REPO_URL = 'https://github.com/hanliu660-gif/MoriTavern';
-const APP_VER = (() => {
-  try {
-    const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'web', 'package.json'), 'utf8'));
-    if (pkg && typeof pkg.version === 'string' && pkg.version.trim()) return `v${pkg.version.trim()}`;
-  } catch (_) {}
-  return 'v0.4.13';
-})();
+// 兼容历史书签，只生成跳转，不进入侧栏、搜索索引或前后翻页。
+const HISTORIC_PATHS = new Map([
+  ['agent-workspace', 'reader'],
+  ['theme-sdk', 'appearance'],
+  ['widget-plugin-sdk', 'extensions'],
+]);
 
 function escHtml(s) {
   return String(s)
@@ -82,6 +82,11 @@ function renderInline(md) {
   out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
   out = out.replace(/\*([^*]+)\*/g, '<em>$1</em>');
   out = out.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, label, href) => {
+    // Markdown 使用仓库内相对路径。站点文章、原文副本与下载页处在不同层级。
+    href = href
+      .replace(/^\.\.\/\.\.\/LICENSE$/, './license.txt')
+      .replace(/^\.\/([a-z0-9-]+)\.md(?=[?#]|$)/, './$1.html')
+      .replace(/^\.\.\/\.\.\/site\/(?=(?:downloads|platforms)\.html(?:[?#]|$))/, '../');
     const isExt = /^https?:\/\//i.test(href);
     const extra = isExt ? ' target="_blank" rel="noopener"' : '';
     return `<a href="${href}"${extra}>${label}</a>`;
@@ -216,15 +221,36 @@ function renderMarkdown(md) {
   return { html: html.join('\n'), toc };
 }
 
-function getActiveTopNav(slug) {
-  if (slug === 'agent-workspace') return 'agent';
-  if (slug === 'sync-server') return 'sync';
-  if (slug === 'widget-plugin-sdk') return 'api';
-  if (slug === 'changelog') return 'changelog';
-  return 'docs';
+function writeHistoricLinks(pages) {
+  for (const [oldSlug, currentSlug] of HISTORIC_PATHS) {
+    const destination = pages.find(p => p.slug === currentSlug);
+    if (!destination || pages.some(p => p.slug === oldSlug)) {
+      throw new Error('Invalid documentation redirect: ' + oldSlug + ' → ' + currentSlug);
+    }
+    const title = escHtml(destination.title);
+    const href = './' + currentSlug + '.html';
+    const html = `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex" />
+  <link rel="canonical" href="${href}" />
+  <meta http-equiv="refresh" content="0;url=${href}" />
+  <title>${title} · 森屿酒馆</title>
+</head>
+<body>
+  <main><p>本页已迁移。请打开<a href="${href}">${title}</a>。</p></main>
+</body>
+</html>
+`;
+    fs.writeFileSync(path.join(OUT_DIR, oldSlug + '.html'), html, 'utf8');
+    const raw = `本页已迁移。请阅读[${destination.title}](./${currentSlug}.md)。\n`;
+    fs.writeFileSync(path.join(RAW_DIR, oldSlug + '.md'), raw, 'utf8');
+  }
 }
 
-function buildHtml(page, pages, searchIndexJson) {
+function buildHtml(page, pages) {
   const sections = [];
   const bySec = new Map();
   for (const p of pages) {
@@ -260,117 +286,56 @@ function buildHtml(page, pages, searchIndexJson) {
   const next = curIdx >= 0 && curIdx + 1 < pages.length ? pages[curIdx + 1] : null;
   const pagerHtml = `<nav class="pager" aria-label="文档翻页">${
     prev
-      ? `<a class="pager-card" href="./${prev.slug}.html"><small>← 上一篇</small><strong>${escHtml(prev.title)}</strong></a>`
+      ? `<a class="pager-card" href="./${prev.slug}.html"><small>上一篇</small><strong>${escHtml(prev.title)}</strong></a>`
       : '<span></span>'
   }${
     next
-      ? `<a class="pager-card next" href="./${next.slug}.html"><small>下一篇 →</small><strong>${escHtml(next.title)}</strong></a>`
+      ? `<a class="pager-card next" href="./${next.slug}.html"><small>下一篇</small><strong>${escHtml(next.title)}</strong></a>`
       : '<span></span>'
   }</nav>`;
 
-  const topKey = getActiveTopNav(page.slug);
-  const navCurrent = (key) => (topKey === key ? ' aria-current="page"' : '');
+  const sectionLabel = page.slug === 'changelog' ? '历史版本' : page.section;
   const safeRawMd = page.rawBody.replace(/<\/script>/gi, '<\\/script>');
-  const editUrl = `${REPO_URL}/blob/main/docs-site/content/${page.slug}.md`;
 
   return `<!DOCTYPE html>
-<html lang="zh-CN" data-palette="mori">
+<html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="color-scheme" content="light dark" />
-  <script>
-    (function () {
-      try {
-        var r = document.documentElement;
-        var p = localStorage.getItem('mori_site_palette');
-        if (p && ['mori','synth','clay','aqua','glass'].indexOf(p) !== -1) r.setAttribute('data-palette', p);
-        var s = localStorage.getItem('mori_site_color_scheme');
-        if (s !== 'dark' && s !== 'light') {
-          var leg = localStorage.getItem('mori_site_dark');
-          if (leg === '1') s = 'dark';
-          else if (leg === '0') s = 'light';
-        }
-        var m = document.querySelector('meta[name="color-scheme"]');
-        if (m) m.content = s || 'light dark';
-        var dark = s === 'dark' || (!s && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
-        if (dark) r.setAttribute('data-theme', 'dark');
-        else r.removeAttribute('data-theme');
-      } catch (_) {}
-    })();
-  </script>
-  <title>${escHtml(page.title)} — MoriTavern 官方文档</title>
+  ${scheme}
+  <title>${escHtml(page.title)} · 森屿酒馆使用指南</title>
   <meta name="description" content="${escHtml(page.description)}" />
-  <link rel="icon" href="../favicon.ico" />
+  <link rel="icon" href="../assets/sail.svg" />
   <link rel="stylesheet" href="../assets/site-common.css" />
   <link rel="stylesheet" href="../assets/docs-page.css" data-page-css="docs" />
 </head>
 <body data-mori-page="docs">
-  <header class="site-header">
-    <div class="site-header-inner">
-      <a class="site-brand" href="../index.html">
-        <img src="../logo.png" alt="MoriTavern 图标" width="32" height="32" />
-        <span class="site-brand-name">
-          <span>MoriTavern<span class="site-brand-extra"> · 森屿酒馆</span></span>
-          <span id="nav-ver" class="ver-pill">${escHtml(APP_VER)}</span>
-        </span>
-      </a>
-
-      <nav class="site-nav" aria-label="主导航">
-        <button type="button" class="site-menu-btn" popovertarget="site-menu" popovertargetaction="toggle" aria-controls="site-menu">
-          <span aria-hidden="true">☰</span>
-          <span>菜单</span>
-        </button>
-        <ul id="site-menu" class="site-menu" popover="auto">
-          <li><a href="../index.html">首页</a></li>
-          <li><a href="../downloads.html">下载</a></li>
-          <li><a href="./index.html"${navCurrent('docs')}>文档</a></li>
-          <li><a href="./agent-workspace.html"${navCurrent('agent')}>Agent</a></li>
-          <li><a href="./sync-server.html"${navCurrent('sync')}>多端同步</a></li>
-          <li><a href="./widget-plugin-sdk.html"${navCurrent('api')}>API</a></li>
-          <li><a href="./changelog.html"${navCurrent('changelog')}>更新日志</a></li>
-          <li class="menu-mobile-only"><a href="${REPO_URL}" target="_blank" rel="noopener">GitHub ↗</a></li>
-        </ul>
-      </nav>
-
-      <div class="site-tools">
-        <div class="palette-dots" role="group" aria-label="切换站点皮肤">
-          <button type="button" class="palette-dot active" data-set-palette="mori" title="森屿木屋" aria-label="森屿木屋皮肤" style="background:#c69638"></button>
-          <button type="button" class="palette-dot" data-set-palette="synth" title="实体合成器" aria-label="实体合成器皮肤" style="background:#ef5a08"></button>
-          <button type="button" class="palette-dot" data-set-palette="clay" title="重浮雕陶瓷" aria-label="重浮雕陶瓷皮肤" style="background:#24614b"></button>
-          <button type="button" class="palette-dot" data-set-palette="aqua" title="晨露晶透" aria-label="晨露晶透皮肤" style="background:#33b07f"></button>
-          <button type="button" class="palette-dot" data-set-palette="glass" title="深海液态玻璃" aria-label="深海液态玻璃皮肤" style="background:#38bdf8"></button>
-        </div>
-        <button type="button" class="t-pill" data-theme-toggle aria-pressed="false">🌙 黑夜</button>
-        <a class="t-pill nav-gh-desktop" href="${REPO_URL}" target="_blank" rel="noopener">GitHub ↗</a>
-      </div>
-    </div>
-  </header>
-
+  ${header(page.slug === 'changelog' ? 'changelog' : 'docs', '../')}
   <div class="docs-layout">
     <aside class="sidebar" aria-label="文档导航">
       <div class="search-box">
-        <input id="doc-search" class="search-input" type="search" placeholder="搜索文档与 API…" autocomplete="off" aria-label="搜索全部文档" />
+        <input id="doc-search" class="search-input" type="search" placeholder="搜索使用指南…" autocomplete="off" aria-label="搜索全部文档" />
         <span class="search-kbd" aria-hidden="true">/</span>
         <div id="search-results" class="search-results" role="region" aria-label="搜索结果"></div>
       </div>
-      ${sidebarHtml}
+      <details id="guide-directory" open><summary>文档目录</summary>${sidebarHtml}</details>
     </aside>
 
     <main class="article">
       <div class="article-toolbar">
-        <span class="article-sec-pill">${escHtml(page.section)}</span>
+        <span class="article-sec-pill">${escHtml(sectionLabel)}</span>
         <div class="md-actions">
-          <button type="button" id="copy-page-md" class="md-btn">📋 复制 Markdown</button>
-          <a class="md-btn" href="./raw/${page.slug}.md" target="_blank" rel="noopener">查看 .md 原文 ↗</a>
+          <button type="button" id="copy-page-md" class="md-btn">复制 Markdown</button>
+          <a class="md-btn" href="./raw/${page.slug}.md" target="_blank" rel="noopener">查看原文</a>
         </div>
       </div>
 
       ${page.html}
 
       <div class="doc-meta-bar">
-        <span>最后更新于 ${escHtml(page.updatedAt)} · MIT 开源文档</span>
-        <a href="${editUrl}" target="_blank" rel="noopener">在 GitHub 上编辑此页 ↗</a>
+        <span>最后更新于 ${escHtml(page.updatedAt)} · <a href="license.txt">许可与上游声明（MITNC-1.0）</a></span>
+        <a href="${REPO_URL}/issues" target="_blank" rel="noopener">反馈文档问题</a>
       </div>
       ${pagerHtml}
     </main>
@@ -381,6 +346,7 @@ function buildHtml(page, pages, searchIndexJson) {
     </aside>
   </div>
 
+  ${footer('../')}
   <script type="text/plain" id="raw-md">${safeRawMd}</script>
   <script src="../assets/site-pages.js"></script>
   <script src="../assets/site-shell.js"></script>
@@ -394,6 +360,7 @@ function main() {
   }
   fs.mkdirSync(OUT_DIR, { recursive: true });
   fs.mkdirSync(RAW_DIR, { recursive: true });
+  fs.copyFileSync(path.join(ROOT, 'LICENSE'), path.join(OUT_DIR, 'license.txt'));
 
   const files = fs.readdirSync(SRC_DIR).filter((f) => f.endsWith('.md'));
   const pages = files.map((file) => {
@@ -411,7 +378,7 @@ function main() {
       updatedAt: meta.updated || getLastUpdated(filePath),
       html,
       toc,
-      rawBody: body.trim() + '\n',
+      rawBody: body.trim().replace(/\]\(\.\.\/\.\.\/LICENSE\)/g, '](../license.txt)').replace(/\]\(\.\.\/\.\.\/site\/(?=(?:downloads|platforms)\.html[?#)])/g, '](../../') + '\n',
       plainText: body.replace(/[#`>*_[\]()|]/g, ' ').replace(/\s+/g, ' ').trim(),
     };
   });
@@ -420,7 +387,7 @@ function main() {
   const searchIndexJson = JSON.stringify(
     pages.map((p) => ({
       slug: p.slug,
-      section: p.section,
+      section: p.slug === 'changelog' ? '历史版本' : p.section,
       title: p.title,
       description: p.description,
       text: p.plainText,
@@ -434,6 +401,7 @@ function main() {
     const rawOutPath = path.join(RAW_DIR, `${page.slug}.md`);
     fs.writeFileSync(rawOutPath, page.rawBody, 'utf8');
   }
+  writeHistoricLinks(pages);
   console.log(`Built ${pages.length} docs pages (+ raw .md) into ${OUT_DIR}`);
 }
 

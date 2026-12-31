@@ -19,6 +19,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
+pub(crate) mod closing;
+
 pub const GROUP_CHATS_FILE: &str = "group_chats.json";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -82,6 +84,8 @@ pub struct GroupSpeakerChoice {
 struct GroupChatStore {
     #[serde(default)]
     groups: BTreeMap<String, GroupChatConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pending_close: Option<closing::PendingClose>,
 }
 
 pub struct GroupChatService {
@@ -176,10 +180,20 @@ impl GroupChatService {
         }
         cfg.stage_prompt = cfg.stage_prompt.trim().chars().take(1200).collect();
         cfg.updated_at = chrono::Utc::now().to_rfc3339();
-        self.store
-            .groups
-            .insert(cfg.session_id.clone(), cfg.clone());
-        self.save()?;
+        self.put(cfg)
+    }
+
+    fn put(&mut self, cfg: GroupChatConfig) -> Result<GroupChatConfig, String> {
+        let id = cfg.session_id.clone();
+        let previous = self.store.groups.insert(id.clone(), cfg.clone());
+        if let Err(error) = self.save() {
+            if let Some(old) = previous {
+                self.store.groups.insert(id, old);
+            } else {
+                self.store.groups.remove(&id);
+            }
+            return Err(error);
+        }
         Ok(cfg)
     }
 
@@ -188,33 +202,36 @@ impl GroupChatService {
         session_id: &str,
         speaker_id: Option<String>,
     ) -> Result<GroupChatConfig, String> {
-        let Some(cfg) = self.store.groups.get_mut(session_id) else {
+        let Some(mut cfg) = self.get(session_id) else {
             return Err("当前会话不是群聊".into());
         };
         cfg.next_speaker_id = speaker_id.filter(|id| cfg.member_ids.contains(id));
         cfg.updated_at = chrono::Utc::now().to_rfc3339();
-        let cloned = cfg.clone();
-        self.save()?;
-        Ok(cloned)
+        self.put(cfg)
     }
 
     pub fn record_spoken(&mut self, session_id: &str, speaker_id: &str) {
-        if let Some(cfg) = self.store.groups.get_mut(session_id) {
+        if let Some(mut cfg) = self.get(session_id) {
             cfg.last_speaker_id = Some(speaker_id.to_string());
             if cfg.strategy != "manual" {
                 cfg.next_speaker_id = None;
             }
             cfg.updated_at = chrono::Utc::now().to_rfc3339();
-            let _ = self.save();
+            if self.put(cfg).is_err() {
+                tracing::warn!("未能更新群聊发言顺序");
+            }
         }
     }
 
     pub fn remove(&mut self, session_id: &str) -> Result<bool, String> {
-        let existed = self.store.groups.remove(session_id).is_some();
-        if existed {
-            self.save()?;
+        let Some(cfg) = self.store.groups.remove(session_id) else {
+            return Ok(false);
+        };
+        if let Err(e) = self.save() {
+            self.store.groups.insert(session_id.to_string(), cfg);
+            return Err(e);
         }
-        Ok(existed)
+        Ok(true)
     }
 }
 
@@ -737,6 +754,7 @@ mod tests {
 
     fn sample_char(id: &str, name: &str, desc: &str) -> CharacterRecord {
         CharacterRecord {
+            tags: vec![],
             id: id.into(),
             name: name.into(),
             chara_name: name.into(),

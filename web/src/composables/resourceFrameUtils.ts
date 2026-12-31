@@ -1,5 +1,6 @@
 // 远程资源卡片宿主共享类型、限流常量与纯辅助函数（自 composables/useResourceFrames.ts 拆分）。
 import type { Ref } from 'vue';
+import { libraryScopedKey } from '../libraryScope';
 import { authorizedFetch, BASE } from '../api/client';
 import type { CharacterRecord, RegexScript } from '../api/types';
 import type { TavernRuntimeSnapshot } from '../utils/tavernRuntimeTypes';
@@ -33,6 +34,7 @@ export interface UseResourceFramesOptions {
   onSaveCharacterRegex?: (scripts: RegexScript[]) => Promise<void> | void;
   onSavePresetRegex?: (scripts: RegexScript[]) => Promise<void> | void;
   /** 脚本通过 TavernHelper.replacePreset / loadPreset 修改预设并落库后刷新宿主状态 */
+  onPresetSwitches?: (entry: ResourceEntry, request: unknown) => Promise<boolean>;
   onPresetChanged?: () => Promise<void> | void;
 }
 
@@ -51,6 +53,8 @@ export interface ResourceEntry {
   frame: HTMLIFrameElement;
   inlineNonce?: string;
   pendingCardTexts?: string[];
+  /** 绑定到挂载时的角色和会话。切换、卸载后不可恢复。 */
+  isCurrent?: () => boolean;
   booted: boolean;
   attempts: number;
   repairs: number;
@@ -63,12 +67,22 @@ export function escapeAttr(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
+const CALL_LOG_KEY = libraryScopedKey('kedai.tavern-call-log');
+export function readTavernCalls(): unknown[] {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(CALL_LOG_KEY) ?? '[]');
+    return Array.isArray(value) ? value : [];
+  } catch {
+    return [];
+  }
+}
+
 /** 资源页 RPC 诊断日志(环形保留 20 条,localStorage) */
 export function logTavernCall(entry: Record<string, unknown>): void {
   try {
-    const log = JSON.parse(localStorage.getItem('kedai.tavern-call-log') ?? '[]') as unknown[];
+    const log = readTavernCalls();
     log.push({ t: Date.now(), ...entry });
-    localStorage.setItem('kedai.tavern-call-log', JSON.stringify(log.slice(-20)));
+    localStorage.setItem(CALL_LOG_KEY, JSON.stringify(log.slice(-20)));
   } catch {
     /* 忽略(隐私模式/配额满) */
   }

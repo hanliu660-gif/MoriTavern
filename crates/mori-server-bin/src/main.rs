@@ -32,17 +32,63 @@ async fn probe_existing(config: &config::AppConfig) -> Option<String> {
         .timeout(std::time::Duration::from_millis(1200))
         .build()
         .ok()?;
-    for _ in 0..3 {
-        if let Ok(resp) = client.get(&url).send().await {
-            if resp.status().is_success() {
+    for attempt in 0..3 {
+        match client.get(&url).send().await {
+            Ok(resp) if resp.status().is_success() => {
                 if let Ok(body) = resp.json::<serde_json::Value>().await {
                     if body.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
                         return Some(url);
                     }
                 }
             }
+            // 未监听的本地端口会直接拒绝 TCP 连接。已有进程正在初始化、超时和
+            // 其他错误仍按原策略重试。并发启动最终由 run_server 的 bind 裁决。
+            Err(e) if e.is_connect() && local_refusal(&config.host, &e) => return None,
+            _ => {}
         }
-        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        if attempt < 2 {
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        }
     }
     None
+}
+
+fn local_refusal(host: &str, error: &(dyn std::error::Error + 'static)) -> bool {
+    if !host
+        .parse::<std::net::IpAddr>()
+        .is_ok_and(|ip| ip.is_loopback())
+    {
+        return false;
+    }
+    let mut cause = Some(error);
+    while let Some(e) = cause {
+        if e.downcast_ref::<std::io::Error>()
+            .is_some_and(|io| io.kind() == std::io::ErrorKind::ConnectionRefused)
+        {
+            return true;
+        }
+        cause = e.source();
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Error, ErrorKind};
+
+    #[test]
+    fn only_definitive_local_refusal_skips_retry() {
+        let refused = Error::from(ErrorKind::ConnectionRefused);
+        assert!(local_refusal("127.0.0.1", &refused));
+        assert!(local_refusal("::1", &refused));
+        assert!(!local_refusal("0.0.0.0", &refused));
+        for kind in [
+            ErrorKind::TimedOut,
+            ErrorKind::ConnectionReset,
+            ErrorKind::Interrupted,
+        ] {
+            assert!(!local_refusal("127.0.0.1", &Error::from(kind)));
+        }
+    }
 }

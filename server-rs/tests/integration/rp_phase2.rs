@@ -7,7 +7,6 @@
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
-use mori_server::models::types::ToolContext;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex, OnceLock};
 use tower::ServiceExt;
@@ -275,106 +274,6 @@ async fn deferred_archive_runs_after_finish_and_worldbook_update_is_undoable() {
         1,
         "回退新建的世界书条目后应被删除"
     );
-}
-
-/// Phase 2 Block 2:大纲.md / 人物关系.md 在平行会话间自动隔离,互不覆写。
-#[tokio::test]
-async fn outline_and_relations_files_are_isolated_per_session() {
-    let _g = test_lock().await;
-    let (app, handles) = app_with_handles();
-    let cid = upload_card(
-        app,
-        json!({ "name": "双线角色", "description": "隔离测试", "first_mes": "你好" }),
-    )
-    .await;
-    let (_, s1) = send_json(
-        app,
-        "POST",
-        "/api/chat/sessions",
-        json!({ "character_id": cid }),
-    )
-    .await;
-    let (_, s2) = send_json(
-        app,
-        "POST",
-        "/api/chat/sessions",
-        json!({ "character_id": cid }),
-    )
-    .await;
-    let sid1 = s1["id"].as_str().unwrap().to_string();
-    let sid2 = s2["id"].as_str().unwrap().to_string();
-
-    let ctx1 = ToolContext {
-        session_id: sid1.clone(),
-        character_id: cid.clone(),
-        agent_depth: 0,
-        scope: None,
-        budget: None,
-    };
-    let ctx2 = ToolContext {
-        session_id: sid2.clone(),
-        character_id: cid.clone(),
-        agent_depth: 0,
-        scope: None,
-        budget: None,
-    };
-
-    // 授权两个会话执行 write 工具(write 为危险工具,默认需显式会话授权)
-    for sid in [&sid1, &sid2] {
-        let (st, _) = send_json(
-            app,
-            "POST",
-            "/api/agent/tool-permissions",
-            json!({ "session_id": sid, "tool": "write", "scope": "session" }),
-        )
-        .await;
-        assert_eq!(st, StatusCode::OK);
-    }
-
-    // 会话 1 写入 大纲.md
-    let out1 = handles
-        .tools
-        .execute(
-            "write",
-            &json!({ "target": "file", "path": "大纲.md", "content": "会话一主线" }).to_string(),
-            ctx1.clone(),
-        )
-        .await
-        .unwrap();
-    assert!(out1.contains(&format!("sessions/{sid1}/大纲.md")));
-
-    // 会话 2 写入自己的 大纲.md,不会覆写会话 1
-    let _ = handles
-        .tools
-        .execute(
-            "write",
-            &json!({ "target": "file", "path": "大纲.md", "content": "会话二主线" }).to_string(),
-            ctx2.clone(),
-        )
-        .await
-        .unwrap();
-
-    let r1 = handles
-        .tools
-        .execute(
-            "read",
-            &json!({ "queries": [{ "type": "file", "name": "大纲.md" }] }).to_string(),
-            ctx1,
-        )
-        .await
-        .unwrap();
-    let r2 = handles
-        .tools
-        .execute(
-            "read",
-            &json!({ "queries": [{ "type": "file", "name": "大纲.md" }] }).to_string(),
-            ctx2,
-        )
-        .await
-        .unwrap();
-    assert!(r1.contains("会话一主线") && !r1.contains("会话二主线"));
-    assert!(r2.contains("会话二主线") && !r2.contains("会话一主线"));
-    let _ = &handles.sessions;
 }
 
 /// Phase 2 Block 4:swipe 切换准确还原 thinking 并返回 extra。

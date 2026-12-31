@@ -49,9 +49,6 @@ export type CharacterIdProvider = () => string | null;
 /** 队列化保存运行期设置(genSettings.queueSettingsSave)。 */
 export type SettingsSaver = (patch: api.RuntimeSettingsPatch) => Promise<void>;
 
-/** 重新加载运行期设置(genSettings.loadSettings)。 */
-export type SettingsLoader = () => Promise<void>;
-
 /**
  * 「全局 render_html 默认值已变更」的通知口。
  * 由 uiPrefs 注册:收到后写 defaultRenderHtml 并按角色卡记忆重算生效值。
@@ -59,79 +56,16 @@ export type SettingsLoader = () => Promise<void>;
 export type RenderHtmlDefaultSink = (renderHtmlDefault: boolean) => void;
 
 /** 聊天侧 SSE 事件上报口(chat.onSseEvent):任务事件原样透传事件监控面板。 */
-export type ChatEventSink = (ev: api.SseEvent) => void;
-
-/**
- * uiPrefs 侧能力(task store 需要的三个界面操作)。
- * 以整体注册而非三组函数,便于 uiPrefs 一处声明、语义集中。
- */
-export type UiPrefsSink = {
-  /** 用户显式收起 Agent 面板(记抑制标记) */
-  collapseAgentPanel: () => void;
-  /** 程序性收起 Agent 面板(切换模式等退让动作,不置抑制标记) */
-  hideAgentPanel: () => void;
-  /** 新建/切换任务时自动展开 Agent 面板(受用户抑制标记约束) */
-  autoOpenAgentPanel: () => void;
-  /** 复位自动展开抑制(切换任务时恢复自动展开语义) */
-  resetAgentPanelAutoSuppress: () => void;
-  /** 调用追踪面板是否展开(决定 llm_call 事件是否触发重拉) */
-  isCallTraceOpen: () => boolean;
-};
-
-/**
- * 任务附件侧的缓存失效口(ATTFIX-12,2026-11-04)。
- *
- * 为什么需要:`useTaskAttachments` 的清单缓存在模块级单例里,任务被删除后不会自动
- * 离开。留着的后果是孤儿数据长期驻留(每个任务一份清单,进程生命周期内不复用 id 时
- * 永不命中但也永不释放)。`forgetTask` 一直存在却**零调用**,本批把它接上。
- *
- * 为什么走桥而不是直接在 store 里 import composable:`stores/task.ts` 已经在文件
- * 大小基线里只降不升,且 store 依赖 composable 会破坏既有单向分层(composable 是
- * 消费 store 的那一侧)。桥的形态与 `uiPrefs` 同款:composable 注册,store 调用。
- */
-export type TaskAttachmentSink = {
-  /** 丢弃某任务的附件清单缓存 */
-  forgetTask: (taskId: string) => void;
-};
-
-/**
- * 六条桥(owner 与降级行为集中登记;业务调用点走下方具名包装,owner 已固定)。
- *
- * 降级语义一览(未注册时 get() 的行为):
- *   - characterId → () => null(等同「未选角色」);
- *   - settingsSaver → reject(调用方本就有 catch,走既有「保存失败回滚」分支,
- *     与网络失败同路径,不会静默丢数据);
- *   - settingsLoader → no-op;
- *   - renderHtmlDefault → no-op(仅影响该展示值);
- *   - chatEvent → no-op;
- *   - uiPrefs → 安全空实现(不崩、不误展开面板,isCallTraceOpen 恒 false);
- *   - taskAttachment → no-op(只是少释放几份内存,不影响任何可见行为)。
- */
 export const storeBridges = {
   /** 读当前角色 id(owner:character store;读取方:chat / uiPrefs) */
   characterId: createBridge<CharacterIdProvider>('characterId', () => null),
-  /** 设置保存(owner:genSettings;调用方:uiPrefs / task) */
+  /** 设置保存(owner:genSettings;调用方:uiPrefs) */
   settingsSaver: createBridge<SettingsSaver>('settingsSaver', () =>
     Promise.reject(new Error('设置服务尚未就绪(genSettings store 未初始化),已跳过保存')),
   ),
-  /** 设置重载(owner:genSettings;调用方:task 切换顶层模式后) */
-  settingsLoader: createBridge<SettingsLoader>('settingsLoader', async () => {}),
+  /** 设置重载(owner:genSettings;调用方:连接更新后) */
   /** 全局 render_html 默认值通知(owner:uiPrefs;通知方:genSettings) */
   renderHtmlDefault: createBridge<RenderHtmlDefaultSink>('renderHtmlDefault', () => {}),
-  /** 聊天事件上报(owner:chat;调用方:task 的 SSE 分发) */
-  chatEvent: createBridge<ChatEventSink>('chatEvent', () => {}),
-  /** 界面偏好能力(owner:uiPrefs;调用方:task) */
-  uiPrefs: createBridge<UiPrefsSink>('uiPrefs', {
-    collapseAgentPanel: () => {},
-    hideAgentPanel: () => {},
-    autoOpenAgentPanel: () => {},
-    resetAgentPanelAutoSuppress: () => {},
-    isCallTraceOpen: () => false,
-  }),
-  /** 任务附件缓存失效(owner:useTaskAttachments;调用方:task 删除任务时) */
-  taskAttachment: createBridge<TaskAttachmentSink>('taskAttachment', {
-    forgetTask: () => {},
-  }),
 } as const;
 
 // ---------- 具名包装(向后兼容:调用点名字与签名不变,owner 在此固定) ----------
@@ -160,16 +94,6 @@ export function queueSettingsSave(patch: api.RuntimeSettingsPatch): Promise<void
   return storeBridges.settingsSaver.get()(patch);
 }
 
-/** 由 genSettings store 在 setup 阶段注册。 */
-export function registerSettingsLoader(fn: SettingsLoader): void {
-  storeBridges.settingsLoader.register('genSettings', fn);
-}
-
-/** 重新加载设置(切换顶层模式后按新模式覆盖层刷新)。未注册时静默跳过。 */
-export function reloadSettings(): void {
-  void storeBridges.settingsLoader.get()();
-}
-
 /** 由 uiPrefs store 在 setup 阶段注册。 */
 export function registerRenderHtmlDefaultSink(fn: RenderHtmlDefaultSink): void {
   storeBridges.renderHtmlDefault.register('uiPrefs', fn);
@@ -178,53 +102,4 @@ export function registerRenderHtmlDefaultSink(fn: RenderHtmlDefaultSink): void {
 /** 通知全局 render_html 默认值变更。未注册时静默跳过(仅影响该展示值)。 */
 export function notifyRenderHtmlDefault(renderHtmlDefault: boolean): void {
   storeBridges.renderHtmlDefault.get()(renderHtmlDefault);
-}
-
-/** 由 chat store 在 setup 阶段注册。 */
-export function registerChatEventSink(fn: ChatEventSink): void {
-  storeBridges.chatEvent.register('chat', fn);
-}
-
-/** 上报聊天侧 SSE 事件。未注册时静默跳过。 */
-export function reportChatEvent(ev: api.SseEvent): void {
-  storeBridges.chatEvent.get()(ev);
-}
-
-/** 由 uiPrefs store 在 setup 阶段注册。 */
-export function registerUiPrefsSink(fn: UiPrefsSink): void {
-  storeBridges.uiPrefs.register('uiPrefs', fn);
-}
-
-/** 取 uiPrefs 能力;未注册时返回安全的空实现(不崩、不误展开面板)。 */
-export function uiPrefsBridge(): UiPrefsSink {
-  return storeBridges.uiPrefs.get();
-}
-
-/** 由 `useTaskAttachments` 在模块加载期注册(见该文件末尾)。 */
-export function registerTaskAttachmentSink(fn: TaskAttachmentSink): void {
-  storeBridges.taskAttachment.register('useTaskAttachments', fn);
-}
-
-/** 通知某任务的附件缓存失效。未注册时静默跳过(只是少释放一点内存)。 */
-export function forgetTaskAttachments(taskId: string): void {
-  storeBridges.taskAttachment.get().forgetTask(taskId);
-}
-
-/**
- * 任务已不存在时清掉它的全部任务级缓存(ATTFIX-12,2026-11-04)。
- *
- * 收在这里而不是 `stores/task.ts` 里:那个文件卡在「超千行只降不升」的 ratchet 上,
- * 而这段逻辑只是三行 `delete` 的组合、没有任何 store 内部耦合——除了两个 Map,
- * 由调用方传进来。`deleted`(SSE)与 `deleteTask`(本地动作)两处共用同一份。
- *
- * 三处各有理由:事件 seq 断点在行已级联删除后再补拉只会空转(PRODCAP-1);
- * 附件清单缓存在模块级单例里、任务没了就再也不会被读到。
- */
-export function forgetTaskCaches(
-  taskId: string,
-  seqCaches: { last: Map<string, number>; pullAfter: Map<string, number> },
-): void {
-  seqCaches.last.delete(taskId);
-  seqCaches.pullAfter.delete(taskId);
-  forgetTaskAttachments(taskId);
 }

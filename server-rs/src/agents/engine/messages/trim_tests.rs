@@ -543,9 +543,7 @@ fn write_round(call_id: &str, name: &str, args: &str) -> Vec<LlmMessage> {
     tool_round_with_args(name, call_id, &"结果".repeat(600), args)
 }
 
-/// **写类工具被摘要后,目标路径仍留在占位里** —— 这是台账那条实测缺陷的正解:
-/// 旧占位只剩「工具 "fs_write" 原输出约 N 字符」,模型跨压缩后不知道自己改过哪些文件,
-/// 于是重复读、重复改。
+/// 摘要保留世界书标题与变量名，避免后续轮次重复更新。
 #[test]
 fn tool_history_summary_keeps_state_anchor_for_write_tools() {
     let mut ts = crate::services::token_service::TokenService::new();
@@ -553,127 +551,73 @@ fn tool_history_summary_keeps_state_anchor_for_write_tools() {
         LlmMessage::plain("system", "s"),
         LlmMessage::plain("user", "u"),
     ];
-    // 四轮:keep_rounds=1 → 前三轮被摘要化,最后一轮**原样保留**(所以断言只看前三条;
-    // 早期版本拿最后一轮的 fs_read 断言「不带锚点」是错的——那一轮压根没被摘要)
-    messages.extend(write_round(
-        "c0",
-        "fs_write",
-        &format!(
-            "{{\"path\":\"src/app/mod.rs\",\"content\":\"{}\"}}",
-            "内".repeat(4000)
+    for (id, tool, args) in [
+        (
+            "c0",
+            "worldbook_update",
+            serde_json::json!({"topic":"灯塔", "content":"内".repeat(4000)}),
         ),
-    ));
-    messages.extend(write_round(
-        "c1",
-        "fs_edit",
-        "{\"path\":\"src/db/repo.rs\",\"old\":\"a\",\"new\":\"b\"}",
-    ));
-    messages.extend(write_round(
-        "c2",
-        "fs_read",
-        &format!(
-            "{{\"path\":\"src/x.rs\",\"content\":\"{}\"}}",
-            "y".repeat(4000)
+        (
+            "c1",
+            "apply_patch",
+            serde_json::json!({"patches":[{"op":"delta","path":"好感度","value":1}]}),
         ),
-    ));
-    messages.extend(write_round("c3", "todo", "{}"));
+        (
+            "c2",
+            "read",
+            serde_json::json!({"type":"world_book", "name":"海边"}),
+        ),
+        ("c3", "memory_read", serde_json::json!({})),
+    ] {
+        messages.extend(write_round(id, tool, &args.to_string()));
+    }
     trim_tool_history(&mut messages, 1, 0, &mut ts, "gpt-4o-mini");
-
-    let tool_contents: Vec<&str> = messages
+    let tools: Vec<_> = messages
         .iter()
         .filter(|m| m.role == "tool")
         .map(|m| m.content.as_str())
         .collect();
-    assert_eq!(tool_contents.len(), 4);
-    assert!(
-        tool_contents[0].starts_with(TOOL_HISTORY_SUMMARY_PREFIX),
-        "前置:第一轮应已被摘要化: {}",
-        tool_contents[0]
-    );
-    assert!(
-        tool_contents[0].contains("src/app/mod.rs"),
-        "fs_write 的占位应带目标路径,实际: {}",
-        tool_contents[0]
-    );
-    assert!(
-        tool_contents[1].contains("src/db/repo.rs"),
-        "fs_edit 同理,实际: {}",
-        tool_contents[1]
-    );
-    // 工作区只读工具(fs_read/fs_glob/fs_grep)同样保留路径/模式锚点,防止超 16 轮后重复读同一文件
-    assert!(
-        tool_contents[2].starts_with(TOOL_HISTORY_SUMMARY_PREFIX)
-            && tool_contents[2].contains("src/x.rs"),
-        "fs_read 被摘要后仍应保留目标路径锚点,实际: {}",
-        tool_contents[2]
-    );
-    assert!(tool_contents[0].contains("fs_write"), "工具名仍须可见");
+    assert_eq!(tools.len(), 4);
+    for (idx, tag) in ["topic=灯塔", "paths=好感度", "name=海边"]
+        .iter()
+        .enumerate()
+    {
+        assert!(tools[idx].starts_with(TOOL_HISTORY_SUMMARY_PREFIX));
+        assert!(tools[idx].contains(tag), "缺少 {tag}: {}", tools[idx]);
+    }
+    assert!(tools[0].contains("worldbook_update"));
+    assert!(!tools[3].starts_with(TOOL_HISTORY_SUMMARY_PREFIX));
 }
 
-/// bash 的锚点是**命令首行**:多行命令不得整条塞回历史。
 #[test]
-fn bash_anchor_keeps_only_first_line() {
+fn story_anchor_keeps_only_first_line() {
+    assert_eq!(
+        anchor_of("worldbook_update", r#"{"topic":"港口\r\n不显示的下一行"}"#),
+        Some(("topic".into(), "港口".into()))
+    );
+    assert_eq!(
+        anchor_of("memory_write", r#"{"fact":"不复制到锚点"}"#),
+        None
+    );
+    assert_eq!(anchor_of("worldbook_update", "invalid"), None);
+}
+
+#[test]
+fn patch_tool_anchor_lists_variable_paths_in_summary() {
     let mut ts = crate::services::token_service::TokenService::new();
     let mut messages = vec![
         LlmMessage::plain("system", "s"),
         LlmMessage::plain("user", "u"),
     ];
-    let long_cmd = "cargo test --all\r\n&& echo 一堆后续输出\r\n".to_string() + &"z".repeat(400);
-    let args = format!("{{\"command\":{}}}", serde_json::Value::String(long_cmd));
-    messages.extend(write_round("b0", "bash", &args));
-    messages.extend(write_round("b1", "bash", "{\"command\":\"echo second\"}"));
+    let args = serde_json::json!({"patches":[{"op":"replace","path":"/天气","value":"晴天"},{"op":"delta","path":"角色.体力","value":-1}]}).to_string();
+    messages.extend(write_round("p0", "update_variables", &args));
+    messages.extend(write_round("p1", "memory_read", "{}"));
     trim_tool_history(&mut messages, 1, 0, &mut ts, "gpt-4o-mini");
-    let first = messages
-        .iter()
-        .find(|m| m.role == "tool")
-        .map(|m| m.content.clone())
-        .unwrap_or_default();
-    assert!(
-        first.contains("cargo test --all"),
-        "应保留命令首行: {first}"
-    );
-    assert!(
-        !first.contains("一堆后续输出"),
-        "只取首行,不得把整条多行命令塞回历史: {first}"
-    );
+    let first = &messages.iter().find(|m| m.role == "tool").unwrap().content;
+    assert!(first.contains("paths=/天气, 角色.体力"), "{first}");
+    assert!(!first.contains("晴天"));
 }
 
-/// `fs_patch` 的锚点是**补丁目标路径清单**(值制),不是无信息量的首行
-/// 「*** Begin Patch」——跨压缩后模型仍知道这轮补丁动过哪些文件(Q6)。
-#[test]
-fn patch_tool_anchor_lists_target_files_in_summary() {
-    let mut ts = crate::services::token_service::TokenService::new();
-    let mut messages = vec![
-        LlmMessage::plain("system", "s"),
-        LlmMessage::plain("user", "u"),
-    ];
-    let patch = "*** Begin Patch\n*** Update File: src/a.rs\n@@\n-x\n+y\n*** Add File: src/b.rs\n+z\n*** End Patch";
-    let args = format!(
-        "{{\"patch\":{}}}",
-        serde_json::Value::String(patch.to_string())
-    );
-    messages.extend(write_round("p0", "fs_patch", &args));
-    messages.extend(write_round("p1", "todo", "{}"));
-    messages.extend(write_round("p2", "todo", "{}"));
-    messages.extend(write_round("p3", "todo", "{}"));
-    trim_tool_history(&mut messages, 1, 0, &mut ts, "gpt-4o-mini");
-    let first = messages
-        .iter()
-        .find(|m| m.role == "tool")
-        .map(|m| m.content.clone())
-        .unwrap_or_default();
-    assert!(
-        first.contains("files=src/a.rs, src/b.rs"),
-        "锚点应为补丁目标路径清单: {first}"
-    );
-    assert!(
-        !first.contains("*** Begin Patch"),
-        "不得把无信息量的补丁首行当锚点: {first}"
-    );
-}
-
-/// `fs_patch` 的参数回收占位同样是**合法 JSON**,且 `files` 键带同一清单
-/// (摘要句与占位两处消费同源,由 anchor_of 统一分派)。
 #[test]
 fn patch_tool_anchor_survives_argument_reclaim() {
     let mut ts = crate::services::token_service::TokenService::new();
@@ -682,12 +626,8 @@ fn patch_tool_anchor_survives_argument_reclaim() {
         LlmMessage::plain("user", "u"),
     ];
     for i in 0..3 {
-        let args = format!(
-            "{{\"patch\":{},\"pad\":\"{}\"}}",
-            serde_json::Value::String("*** Update File: src/a.rs\n@@\n-x\n+y\n".to_string()),
-            "x".repeat(4000)
-        );
-        messages.extend(write_round(&format!("p{i}"), "fs_patch", &args));
+        let args = serde_json::json!({"patches":[{"op":"replace","path":"/背包","value":"x".repeat(4000)}]}).to_string();
+        messages.extend(write_round(&format!("p{i}"), "apply_patch", &args));
     }
     let outcome = trim_tool_history(&mut messages, 4, 200, &mut ts, "gpt-4o-mini");
     assert!(outcome.reclaimed_argument_rounds > 0, "{outcome:?}");
@@ -697,9 +637,9 @@ fn patch_tool_anchor_survives_argument_reclaim() {
                 .unwrap_or_else(|e| panic!("占位必须是合法 JSON: {} ({e})", c.arguments));
             assert_eq!(parsed["_trimmed"], serde_json::json!(true));
             assert_eq!(
-                parsed["files"],
-                serde_json::json!("src/a.rs"),
-                "回收后应仍留着补丁目标路径: {}",
+                parsed["paths"],
+                serde_json::json!("/背包"),
+                "回收后应仍留着变量目标路径: {}",
                 c.arguments
             );
         }
@@ -718,9 +658,9 @@ fn reclaimed_arguments_keep_anchor_and_stay_valid_json() {
     for i in 0..3 {
         messages.extend(write_round(
             &format!("c{i}"),
-            "fs_write",
+            "worldbook_update",
             &format!(
-                "{{\"path\":\"src/f{i}.rs\",\"content\":\"{}\"}}",
+                "{{\"topic\":\"灯塔{i}\",\"content\":\"{}\"}}",
                 "x".repeat(4000)
             ),
         ));
@@ -734,9 +674,9 @@ fn reclaimed_arguments_keep_anchor_and_stay_valid_json() {
                 .unwrap_or_else(|e| panic!("占位必须是合法 JSON: {} ({e})", c.arguments));
             assert_eq!(parsed["_trimmed"], serde_json::json!(true));
             assert!(
-                parsed["path"]
+                parsed["topic"]
                     .as_str()
-                    .is_some_and(|p| p.starts_with("src/f")),
+                    .is_some_and(|p| p.starts_with("灯塔")),
                 "回收后应仍留着目标路径: {}",
                 c.arguments
             );
@@ -763,9 +703,9 @@ fn anchor_does_not_defeat_reclamation_and_is_idempotent() {
         for i in 0..4 {
             messages.extend(write_round(
                 &format!("c{i}"),
-                "fs_write",
+                "worldbook_update",
                 &format!(
-                    "{{\"path\":\"src/m{}.rs\",\"content\":\"{}\"}}",
+                    "{{\"topic\":\"海岸{}\",\"content\":\"{}\"}}",
                     i,
                     "x".repeat(4000)
                 ),

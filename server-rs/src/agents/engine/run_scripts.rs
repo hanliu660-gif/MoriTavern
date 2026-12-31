@@ -145,7 +145,7 @@ impl AgentEngine {
     fn make_import_handler(&self) -> Arc<crate::scripts::bridge::ImportHandler> {
         let characters = self.characters.clone();
         let world_books = self.world_books.clone();
-        let prompt_inject = self.prompt_inject.clone();
+        let preset_library = self.preset_library.clone();
         let sessions = self.sessions.clone();
         Arc::new(
             move |kind: String, filename: String, content: String, session_id: String| match kind
@@ -160,12 +160,17 @@ impl AgentEngine {
                     Ok(format!("已导入世界书:{}", rec.id))
                 }
                 "preset" => {
-                    let floors = crate::parsing::preset::parse_st_preset(&content)?;
-                    let mut svc = prompt_inject.lock().unwrap_or_else(|e| e.into_inner());
-                    let mut cfg = svc.get().clone();
-                    cfg.floors = floors.clone();
-                    svc.set(cfg)?;
-                    Ok(format!("已导入预设:{} 个楼层", floors.len()))
+                    // 已授权的角色脚本可导入新条目，不能借导入覆盖或激活预设。
+                    let library = preset_library.as_ref().ok_or("预设库不可用")?;
+                    let doc = crate::parsing::st_preset::parse_st_preset_native(
+                        &content,
+                        Some(filename.trim_end_matches(".json")),
+                    )?;
+                    let entry = library
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .create(doc)?;
+                    Ok(format!("已导入预设:{}", entry.id))
                 }
                 "chat" => {
                     if session_id.trim().is_empty() {
@@ -327,10 +332,7 @@ mod tests {
             tool_choice: crate::models::types::ToolChoice::Auto,
             connection_id: None,
             parallel_tool_calls: None,
-            step_budget: None,
-            semantic_guard: None,
             response_format: None,
-            focused_action: false,
             reasoning_effort: None,
         }
     }

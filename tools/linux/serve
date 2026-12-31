@@ -1,0 +1,48 @@
+#!/bin/bash
+set -euo pipefail
+export PATH=/usr/bin:/bin
+umask 077
+cd -P -- "$(dirname -- "$0")"
+base="$HOME/.local/state/mori-four-1227"
+root="$base/reader-settings-1227"
+[[ -x ./mori-server && ! -L "$root" && ! -L "$root/data" && ! -L "$root/data/kedai.db" ]] || exit 1
+if systemctl --user --quiet is-active mori-four-1227-test 2>/dev/null; then exit 1; fi
+case "$1" in
+  existing) [[ -f "$root/data/kedai.db" && -s "$root/data/kedai.db" ]] || exit 1 ;;
+  init)
+    mkdir -p -- "$base"
+    mkdir -- "$root"
+    mkdir -- "$root/data"
+    printf %s "$2" > "$root/.mori-initializing" ;;
+  resume)
+    [[ -f "$root/.mori-initializing" && ! -L "$root/.mori-initializing" &&
+       "$(< "$root/.mori-initializing")" == "$2" && -d "$root/data" ]] || exit 1
+    shopt -s nullglob dotglob
+    files=("$root"/data/*)
+    ((${#files[@]} == 0)) || exit 1 ;;
+
+  *) exit 2 ;;
+esac
+mkdir -p -- "$root"/{home,logs,tmp}
+extra=()
+old="$base/reader-web-0.5.4"
+# 按原网址保留浏览偏好。只允许导入原库的本地插画和地点数据，不装载旧网页程序。
+if [[ "$1" == existing && -d "$old" && ! -L "$old" &&
+      ! -e "$root/data/.mori-library-id" && ! -e "$root/data/.mori-restore" &&
+      ! -e "$root/data/.mori-restore-new" ]] && mapping=$(python3 -I -B ./edition.py "$old"); then
+  exec 3<<<"$mapping"
+  unset mapping
+  extra=(--dir /opt/web --ro-bind-data 3 /opt/web/mori-edition.json --setenv KEDAI_WEB_DIST /opt/web)
+  for file in traveler{0,1,2}.png; do
+    extra+=(--ro-bind "$old/$file" "/opt/web/$file")
+  done
+fi
+exec flock -n -o "$root/.reader.lock" bwrap --die-with-parent --new-session --unshare-pid --unshare-ipc --unshare-uts \
+  --ro-bind /usr /usr --ro-bind /etc /etc --symlink usr/lib /lib --symlink usr/lib64 /lib64 --symlink usr/bin /bin \
+  --dev /dev --proc /proc --tmpfs /tmp --ro-bind "$PWD/mori-server" /opt/mori-server \
+  --bind "$root" /instance --chdir /instance --clearenv \
+  --setenv PATH /usr/bin:/bin --setenv LANG C.UTF-8 --setenv HOME /instance/home --setenv TMPDIR /instance/tmp \
+  --setenv DATA_DIR /instance/data --setenv LOG_DIR /instance/logs --setenv LOG_LEVEL info \
+  --setenv HOST 127.0.0.1 --setenv PORT 56235 --setenv CONNECTOR openai-compatible \
+  --setenv OPENAI_BASE_URL http://127.0.0.1:48736/v1 --setenv OPENAI_MODEL mori-local \
+  "${extra[@]}" /opt/mori-server >> "$root/reader.log" 2>&1

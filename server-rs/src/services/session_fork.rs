@@ -180,7 +180,8 @@ pub fn fork_session(
             fn parse_msg_row(
                 r: &rusqlite::Row<'_>,
             ) -> rusqlite::Result<(i64, String, String, String, String)> {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+                let extra = crate::models::mvu_archive::expand_mvu_extra(r.get(3)?)?;
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, extra, r.get(4)?))
             }
             let sql = if upto_message_id.is_some() {
                 "SELECT id, role, content, extra, created_at FROM messages

@@ -1,5 +1,4 @@
-// 步骤级消息视图与 POV 判定基准（POV-1 文件大小治理：自 run_loop.rs 迁入）。
-// 纯代码搬移，逻辑不变；run_loop.rs 只保留主状态机循环。
+// 步骤级消息视图。人称和文风由用户的模板或预设决定。
 use super::*;
 
 /// 构造步骤级消息视图(RPFLOW-1:草稿步与既有生成步共用同一装配语义):
@@ -43,59 +42,89 @@ pub(super) fn step_messages(
             last_swipe_id: ctx.macro_meta.last_swipe_id,
             current_swipe_id: ctx.macro_meta.current_swipe_id,
         };
-        let anchor = current_pov_anchor(ctx);
-        step_msgs = with_step_prompt(rctx.llm_messages, step, &mut mctx, Some(&anchor));
+        step_msgs = with_step_prompt(rctx.llm_messages, step, &mut mctx, None);
     }
     step_msgs
 }
 
-/// 本轮人称锚定(单一计算点):步骤指令与反思共用同一判据。
-/// 简单/复杂模式同判据——配置了可识别视角发显式版,否则发兜底版。
-/// PR3(USERPERSONA-1)起把用户称呼作为第三参数传入;当前为默认「你」。
-pub(super) fn current_pov_anchor(ctx: &CollectedCtx) -> String {
-    let mode = if ctx.inject_snapshot.simple.perspective_enabled {
-        crate::services::pov::parse_pov_mode(&ctx.inject_snapshot.simple.perspective)
-    } else {
-        None
-    };
-    let user_name = if ctx.user_name.trim().is_empty() || ctx.user_name == "用户" {
-        None
-    } else {
-        Some(ctx.user_name.as_str())
-    };
-    crate::services::pov::pov_anchor(mode, &ctx.chara_name, user_name)
-}
-
-/// 反思判定基准:简单模式四项(宏展开,不含禁词);复杂模式返回空串
-/// (楼层要求由用户自负,登记 POV-L6)。
-pub(super) fn current_inject_requirements(rctx: &mut RunContext<'_>, ctx: &CollectedCtx) -> String {
-    if ctx.inject_snapshot.mode != InjectMode::Simple {
-        return String::new();
+impl AgentEngine {
+    /// 发送前核对原文、预算和回查引文，按最终消息记录用量。
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn prepare_final_step(
+        &self,
+        req: &AgentRunRequest,
+        ctx: &CollectedCtx,
+        user_input: &str,
+        session_id: &str,
+        rctx: &mut RunContext<'_>,
+        step_params: &GenerationParams,
+        final_msgs: &mut Vec<LlmMessage>,
+        first_attempt: bool,
+    ) -> Result<(), EngineError> {
+        if matches!(req.mode.as_str(), "fast" | "deep") {
+            if first_attempt && req.outbound_override.is_some() {
+                self.recheck_outbound_source(req).await?;
+            }
+            let (_, model) = self
+                .resolve_connector(step_params.connection_id.as_deref())
+                .await?;
+            let (mut tokens, mut chars) = self
+                .token_service
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .count_message_tokens_and_chars(final_msgs, &model);
+            if let Some(window) = req.max_context_tokens {
+                let limit = super::messages::input_budget(window, step_params.max_tokens)?;
+                if tokens > i64::from(limit) {
+                    return Err(format!("最终消息约 {tokens} tokens，输入上限 {limit}，已预留回复空间。请缩短输入、预设或脚本内容后重试").into());
+                }
+                if req.outbound_override.is_none()
+                    && req.regenerate_assistant_id.is_none()
+                    && req.continue_assistant_id.is_none()
+                {
+                    if let Some(cutoff) = ctx.story_cutoff {
+                        let evidence = crate::utils::blocking::park_worker(|| {
+                            if crate::services::group_chat_service::load_group_for_session(
+                                &self.compaction_data_dir(),
+                                session_id,
+                            )
+                            .is_some()
+                            {
+                                return None;
+                            }
+                            self.sessions.story_excerpt(
+                                session_id,
+                                &req.character_id,
+                                &ctx.chara_name,
+                                cutoff,
+                                &ctx.history,
+                                user_input,
+                            )
+                        });
+                        if let Some(text) = evidence {
+                            let mut counter =
+                                self.token_service.lock().unwrap_or_else(|e| e.into_inner());
+                            (tokens, chars) = super::messages::budget::add_story_evidence(
+                                final_msgs,
+                                user_input,
+                                &text,
+                                limit,
+                                &mut counter,
+                                &model,
+                                (tokens, chars),
+                            );
+                        }
+                    }
+                }
+            }
+            if req.outbound_override.is_some() || rctx.total_usage.context_tokens != tokens {
+                self.record_send_stats(rctx.session_vars, tokens, chars, session_id);
+                crate::services::cache_guard::record_sent_messages_with_boundary(
+                    session_id, final_msgs, None,
+                );
+            }
+            rctx.total_usage.context_tokens = tokens;
+        }
+        Ok(())
     }
-    let text = ctx.inject_snapshot.simple_items_text();
-    if text.trim().is_empty() {
-        return text;
-    }
-    let mut scopes_guard = rctx.scopes.lock().unwrap_or_else(|e| e.into_inner());
-    let mut mctx = MacroCtx {
-        character_name: &ctx.chara_name,
-        character_description: &ctx.chara_desc,
-        user_name: &ctx.user_name,
-        user_description: &ctx.user_description,
-        user_input: "",
-        personality: &ctx.personality,
-        scenario: &ctx.scenario,
-        mes_example: &ctx.mes_example,
-        history: &ctx.history_tuples,
-        vars: rctx.session_vars,
-        assistant_vars: Some(rctx.assistant_vars),
-        scopes: Some(&mut *scopes_guard),
-        user_avatar_path: &ctx.macro_meta.user_avatar_path,
-        char_avatar_path: &ctx.macro_meta.char_avatar_path,
-        last_swipe_id: ctx.macro_meta.last_swipe_id,
-        current_swipe_id: ctx.macro_meta.current_swipe_id,
-    };
-    let mut ext = crate::parsing::macros::MacroExt::default();
-    ctx.macro_meta.apply_to_ext(&mut ext);
-    crate::parsing::macros::expand_macros_with_ext(&text, &mut mctx, &ext, false)
 }

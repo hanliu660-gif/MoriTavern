@@ -9,15 +9,9 @@ import { computed, ref, watch } from 'vue';
 import { LocalRenderHtmlPreferenceStore } from '../renderHtmlPreference';
 import type { SettingsNavRequest, SettingsSectionKey, TutorialPanelKey } from '../onboarding';
 import {
-  readDefaultTaskTranscriptMode,
-  writeDefaultTaskTranscriptMode,
-} from '../utils/taskTranscriptPreference';
-import type { TranscriptMode } from '../utils/taskTranscript';
-import {
   currentCharacterIdValue,
   queueSettingsSave,
   registerRenderHtmlDefaultSink,
-  registerUiPrefsSink,
 } from './storeBridge';
 
 /**
@@ -62,12 +56,9 @@ export interface SplitDataDirsNotice {
 }
 
 export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹窗/面板开关 =====
-  // 弹窗开关(settingsOpen…chatRecordsOpen)与 web/src/modals.ts 的 MODALS 注册表一一对应:
-  // 逐个声明的目的是保住 store.xxxOpen 的布尔类型与模板绑定;一致性由
-  // web/src/modals.test.ts 元测试锁定(解析契约:弹窗开关均为 ref(false) 的具名声明)。
+  // 阅读器内的设置由 Volume 挂载。独立弹窗与 modals.ts 保持一一对应。
   const settingsOpen = ref(false);
   /** 提示词顺序管理面板开关 */
-  const promptsOpen = ref(false);
   /** 右侧 Agent 面板开关(默认收起;唯一可见性来源,不再由生成状态强行覆盖) */
   const agentPanelOpen = ref(false);
   /**
@@ -76,19 +67,6 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
    * 新建/切换会话时复位,恢复「生成开始时自动展开一次」的便利。
    */
   const agentPanelAutoSuppressed = ref(false);
-  /**
-   * 左侧功能区抽屉开关(仅移动端有效:窄屏下 Sidebar 由常驻栏改为覆盖式抽屉)。
-   * 桌面端恒为 false 且不影响布局——CSS 只在 max-width 断点内响应 .open 类。
-   */
-  const sidebarOpen = ref(false);
-  /** 由任务空态等入口打开左侧抽屉(唯一状态变更入口;组件不直写 sidebarOpen)。 */
-  function openSidebar(): void {
-    sidebarOpen.value = true;
-  }
-  /** 打开任务执行者管理弹窗(组件不直写 taskExecutorsOpen)。 */
-  function openTaskExecutors(): void {
-    taskExecutorsOpen.value = true;
-  }
   function openImageGallery(): void {
     imageGalleryOpen.value = true;
   }
@@ -156,22 +134,14 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
   const phoneSimOpen = ref(false);
   const audioOpen = ref(false);
   /** 附件管理弹窗开关(IMPHUB 步骤 D) */
-  const assetsOpen = ref(false);
   /** 综合导入 / 导出弹窗开关(IMPHUB 步骤 C) */
   const importBundleOpen = ref(false);
-  const contractsOpen = ref(false);
   const scriptsOpen = ref(false);
   const macrosOpen = ref(false);
   const eventsOpen = ref(false);
   const optimizeOpen = ref(false);
   /** 记忆库弹窗开关(跨会话记忆检索/置顶/清理;侧边栏一级入口) */
   const memoryOpen = ref(false);
-  /** 仓库索引面板开关(只读展示 .kedai-index 生成的代码索引) */
-  const repoIndexOpen = ref(false);
-  /** 聊天记录面板开关 */
-  const chatRecordsOpen = ref(false);
-  /** 任务执行者管理面板开关(执行者库 CRUD;任务创建下拉旁的「管理」入口打开) */
-  const taskExecutorsOpen = ref(false);
   /**
    * 新手教程弹窗开关(首启引导;启动后由 App.vue 判定是否打开,关于页可重开)。
    * 教程关闭即写「已完成」标记(见 onboarding.ts),故本开关不需要持久化。
@@ -183,6 +153,7 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
    * 取消则发 kedai://close-cancelled 让壳复位二次关闭兜底标记。
    */
   const exitConfirmOpen = ref(false);
+  function cancelExit(): void { exitConfirmOpen.value = false; }
 
   /**
    * 全部模态开关的汇总(不含悬浮音频面板——它不覆盖阅读区)。
@@ -190,8 +161,6 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
    * 在遮罩下继续逐帧绘制与合成。
    */
   const modalFlagMap = {
-    settingsOpen,
-    promptsOpen,
     worldBooksOpen,
     quickRepliesOpen,
     imageGalleryOpen,
@@ -200,24 +169,18 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
     characterHubOpen,
     groupChatOpen,
     phoneSimOpen,
-    assetsOpen,
     importBundleOpen,
-    contractsOpen,
     scriptsOpen,
     macrosOpen,
     eventsOpen,
     optimizeOpen,
     memoryOpen,
-    repoIndexOpen,
-    chatRecordsOpen,
-    taskExecutorsOpen,
     onboardingOpen,
     exitConfirmOpen,
   } as const;
   type UiModalFlag = keyof typeof modalFlagMap;
   /** 可由综合设置打开并在关闭后自动回到综合设置的独立子面板(不含设置自身/新手教程/退出确认) */
   const SUB_PANEL_FLAGS: readonly UiModalFlag[] = [
-    'promptsOpen',
     'worldBooksOpen',
     'quickRepliesOpen',
     'imageGalleryOpen',
@@ -226,22 +189,17 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
     'characterHubOpen',
     'groupChatOpen',
     'phoneSimOpen',
-    'assetsOpen',
     'importBundleOpen',
-    'contractsOpen',
     'scriptsOpen',
     'macrosOpen',
     'eventsOpen',
     'optimizeOpen',
     'memoryOpen',
-    'repoIndexOpen',
-    'chatRecordsOpen',
-    'taskExecutorsOpen',
   ];
   const subPanelFlagSet: ReadonlySet<UiModalFlag> = new Set(SUB_PANEL_FLAGS);
   const modalFlags = Object.values(modalFlagMap);
   const overlayOpen = computed(
-    () => modalFlags.some((flag) => flag.value) || sidebarOpen.value || agentPanelOpen.value,
+    () => settingsOpen.value || modalFlags.some((flag) => flag.value) || agentPanelOpen.value,
   );
 
   // ===== 综合设置 → 子面板 → 关闭后回到综合设置原位置 =====
@@ -251,7 +209,7 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
     readonly domain: string;
     readonly section: SettingsSectionKey;
   } | null>(null);
-  /** 重开综合设置时待还原的功能域与分区(SettingsHub 挂载后立即消费清空) */
+  /** 重开综合设置时待还原的功能域与分区(ReaderSection 挂载后立即消费清空) */
   const settingsRestore = ref<{
     readonly domain: string;
     readonly section: SettingsSectionKey;
@@ -268,21 +226,21 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
     section: SettingsSectionKey,
     returnOnClose = true,
   ): void {
-    if (flag === 'settingsOpen') return;
+    if (!subPanelFlagSet.has(flag)) return;
     settingsRestore.value = null;
     settingsReturnTarget.value =
-      returnOnClose && subPanelFlagSet.has(flag) ? { flag, domain, section } : null;
+      returnOnClose ? { flag, domain, section } : null;
     modalFlagMap[flag].value = true;
     settingsOpen.value = false;
   }
 
-  /** 取消「关闭子面板后回到综合设置」(如聊天记录切换/新建会话直接回到聊天区) */
+  /** 取消「关闭子面板后回到综合设置」(如角色档案切换/新建会话直接回到聊天区) */
   function cancelSettingsReturn(): void {
     settingsReturnTarget.value = null;
     settingsRestore.value = null;
   }
 
-  /** 消费待还原的综合设置位置(SettingsHub 应用后调用,避免下次手动打开设置被旧位置劫持) */
+  /** 消费待还原的综合设置位置(ReaderSection 应用后调用,避免下次手动打开设置被旧位置劫持) */
   function consumeSettingsRestore(): { readonly domain: string; readonly section: SettingsSectionKey } | null {
     const target = settingsRestore.value;
     settingsRestore.value = null;
@@ -351,22 +309,29 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
   /**
    * 「打开综合设置并落到某个二级项」的请求(`null` = 无请求)。
    *
-   * 为什么用「状态 + watch」而不是让教程直接改 SettingsHub 内部的分区 ref:
-   * 分区状态(activeDomain/activeSection)是 SettingsHub 的私有 ref,跨组件戳它等于把
-   * 弹窗内部结构变成隐式契约;这里沿用仓库既有的「从别处触发另一处行为」惯例
-   * (characterUploadRequested 计数器 → 接收方 watch),接收方自己认领并落到自己的状态。
-   *
-   * `request` 是判别联合(TUTSYNC OB-9):section 型切右侧内容区,panel 型执行 action 项
-   * (打开独立面板并关掉 Hub)——IMPHUB 后的「综合导入 / 导出」「附件管理」只有 action 形态,
-   * 只支持 section 的旧载荷讲不了它们。
-   *
+   * ReaderSection 消费请求，加载内容分区或转入独立弹窗。
    * `nonce` 递增:连续两次请求同一目标也要各触发一次(值相同不会让 watch 跳过)。
    */
   const settingsNav = ref<{ request: SettingsNavRequest; nonce: number } | null>(null);
   let settingsNavNonce = 0;
+  const syncLanding = ref<'lan' | null>(null);
+
+  function openSettingsIndex(): void {
+    cancelSettingsReturn();
+    settingsNav.value = null;
+    syncLanding.value = null;
+    settingsOpen.value = true;
+  }
+
+  // 退出保护会同步恢复开关，调用方须检查返回值再决定是否返回上一分区。
+  function requestSettingsClose(): boolean {
+    settingsOpen.value = false;
+    return !settingsOpen.value;
+  }
 
   /** 打开综合设置并定位到指定分区(教程/引导用;目标分区不存在时接收方保持原分区) */
-  function openSettingsAt(section: SettingsSectionKey): void {
+  function openSettingsAt(section: SettingsSectionKey, syncTarget?: 'lan'): void {
+    syncLanding.value = section === 'sync' ? (syncTarget ?? null) : null;
     cancelSettingsReturn();
     settingsNavNonce += 1;
     settingsNav.value = { request: { kind: 'section', section }, nonce: settingsNavNonce };
@@ -385,7 +350,7 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
   }
 
   /**
-   * 消费掉定位请求(接收方 SettingsHub 应用后调用)。
+   * 消费掉定位请求(接收方 ReaderSection 应用后调用)。
    *
    * 必须消费而不是留着:设置弹窗是 v-if + 懒加载,首次「带我去设置」时**请求先于挂载**,
    * 接收方靠挂载时的 immediate 认领才定位得到;若不清空,用户日后手动打开综合设置会被
@@ -416,48 +381,6 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
     }
   });
 
-  // ===== 任务模式「成果汇总」卡显示开关(实跑问题 1) =====
-  // 逐轮对话记录区成为任务产出的权威视图后,单一「成果汇总」卡默认关闭(避免与
-  // 各轮气泡重复);需要一眼看合并成果的用户可手动打开,选择持久化到 localStorage。
-  const TASK_RESULT_SUMMARY_KEY = 'kedai.task-result-summary.v1';
-  const taskResultSummaryOpen = ref<boolean>(readStoredTaskResultSummary());
-  function readStoredTaskResultSummary(): boolean {
-    try {
-      return localStorage.getItem(TASK_RESULT_SUMMARY_KEY) === '1';
-    } catch {
-      return false;
-    }
-  }
-  watch(taskResultSummaryOpen, (v) => {
-    try {
-      localStorage.setItem(TASK_RESULT_SUMMARY_KEY, v ? '1' : '0');
-    } catch {
-      /* 忽略 */
-    }
-  });
-
-  // ===== 任务执行过程显示的默认档位(TMSHOW-3) =====
-  // 这是**默认档**;任务详情顶栏写的是单任务覆盖(键 kedai.task-transcript-mode.v1.<taskId>,
-  // 见 utils/taskTranscriptPreference.ts),未覆盖的任务跟随这里。
-  // 刻意不入 settings.json:纯 UI 偏好,进设置链要改后端五处 + 取值域登记 + 双模式继承规则。
-  const taskTranscriptMode = ref<TranscriptMode>(readStoredTaskTranscriptMode());
-  function readStoredTaskTranscriptMode(): TranscriptMode {
-    return readDefaultTaskTranscriptMode(localStorage);
-  }
-  watch(taskTranscriptMode, (v) => {
-    writeDefaultTaskTranscriptMode(localStorage, v);
-  });
-  /**
-   * 设置默认档位(设置页入口)。
-   *
-   * 白名单校验放在存储层(`readDefault...`/`isTranscriptMode`)而不是这里:
-   * 非法值只可能来自外部写入的脏 localStorage,而这条链上唯一的写入方是本函数,
-   * 参数类型已经是 `TranscriptMode`——重复校验只会让两处白名单慢慢漂开。
-   */
-  function setDefaultTaskTranscriptMode(next: TranscriptMode): void {
-    taskTranscriptMode.value = next;
-  }
-
   // ===== 安全 HTML 渲染开关 =====
   /**
    * 消息 HTML 渲染开关(只控制安全 HTML,与 JavaScript 授权独立)。
@@ -481,12 +404,9 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
       ? renderHtmlOverrides.value[cid]
       : defaultRenderHtml.value;
     if (renderHtml.value === v) return;
-    if (renderHtmlSaveTimer) {
-      clearTimeout(renderHtmlSaveTimer);
-      renderHtmlSaveTimer = null;
-    }
     restoringRenderHtml = true;
-    renderHtml.value = v;  }
+    renderHtml.value = v;
+  }
 
   /**
    * 程序性设置 HTML 渲染开关(引导条一键开启 / 顶栏与设置面板切换共用)。
@@ -512,61 +432,60 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
     renderHtmlPreferenceStore.write(next);
   }
 
-  // renderHtml 变更时自动持久化(节流:300ms 内不重复保存)。
-  // 有当前角色卡 → 写入该卡的 localStorage 记忆(不碰全局设置);
-  // 无角色卡 → 写入全局默认(settings.json render_html)。
-  let renderHtmlSaveTimer: ReturnType<typeof setTimeout> | null = null;
-  let confirmedRenderHtml = renderHtml.value;
+  // 角色偏好在用户操作时同步落地，不能在定时器里重新取当前角色。
+  let renderHtmlSaveTimer: ReturnType<typeof setTimeout> | undefined;
+  let confirmedRenderHtml = defaultRenderHtml.value;
   let restoringRenderHtml = false;
+  let globalRevision = 0;
+  let savingRevision = 0;
   watch(renderHtml, (v) => {
     if (restoringRenderHtml) {
       restoringRenderHtml = false;
       return;
     }
-    if (renderHtmlSaveTimer) clearTimeout(renderHtmlSaveTimer);
+    const cid = currentCharacterIdValue();
+    if (cid) {
+      const next = { ...renderHtmlOverrides.value, [cid]: v };
+      renderHtmlOverrides.value = next;
+      renderHtmlPreferenceStore.write(next);
+      return;
+    }
+    const revision = ++globalRevision;
+    savingRevision = revision;
+    defaultRenderHtml.value = v;
+    clearTimeout(renderHtmlSaveTimer);
     renderHtmlSaveTimer = setTimeout(() => {
-      const cid = currentCharacterIdValue();
-      if (cid) {
-        // 按角色卡记忆:仅写 localStorage,不改全局默认
-        const next = { ...renderHtmlOverrides.value, [cid]: v };
-        renderHtmlOverrides.value = next;
-        renderHtmlPreferenceStore.write(next);
+      void queueSettingsSave({ render_html: v }).then(() => {
         confirmedRenderHtml = v;
-      } else {
-        void queueSettingsSave({ render_html: v })
-          .then(() => { confirmedRenderHtml = v; })
-          .catch((error) => {
-            console.error('HTML 渲染设置保存失败', error);
-            restoringRenderHtml = true;
-            renderHtml.value = confirmedRenderHtml;
-          });
-      }
+        if (savingRevision === revision) savingRevision = 0;
+      }).catch(() => {
+        if (savingRevision !== revision) return;
+        savingRevision = 0;
+        defaultRenderHtml.value = confirmedRenderHtml;
+        syncRenderHtmlToCurrent();
+        globalError.value = 'HTML 渲染设置保存失败，已恢复上次保存的值。';
+      });
     }, 300);
-  });
+  }, { flush: 'sync' });
 
-  // 注册给回调桥(M5 断环):genSettings 读到新的全局 render_html 默认值后通知这里。
-  // 顺序与原实现一致:先写 defaultRenderHtml,再由 syncRenderHtmlToCurrent 按
-  // 角色卡记忆重算生效值(有卡记忆优先,无卡才跟随全局默认)。
   registerRenderHtmlDefaultSink((v) => {
+    confirmedRenderHtml = v;
+    if (savingRevision) return;
     defaultRenderHtml.value = v;
     syncRenderHtmlToCurrent();
   });
 
-  // 注册给回调桥(M5 断环):task store 需要的界面操作,经桥调用免去
-  // task → uiPrefs 的顶层 import。
-  registerUiPrefsSink({
-    collapseAgentPanel,
-    hideAgentPanel,
-    autoOpenAgentPanel,
-    resetAgentPanelAutoSuppress,
-    isCallTraceOpen: () => callTraceOpen.value,
-  });
 
   // ===== Agent 面板开合动作 =====
   // 语义分层:一次性的自动展开(生成开始时)与用户显式开合分开,避免「生成中
   // 面板被强行撑开、关闭按钮无效」的锁死体验(详见 AgentPanel.showPanel 与
   // chat.startStream 的调用点)。
   /** 用户显式展开:清除自动展开抑制(下一次生成仍可自动展开) */
+  function openToolAuthorization(): void {
+    callTraceOpen.value = false;
+    // 当次授权需要及时响应，保留用户在普通生成时收起面板的偏好。
+    agentPanelOpen.value = true;
+  }
   function openAgentPanel(): void {
     agentPanelOpen.value = true;
     agentPanelAutoSuppressed.value = false;
@@ -585,7 +504,7 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
     if (agentPanelOpen.value) collapseAgentPanel();
     else openAgentPanel();
   }
-  /** 生成/任务开始时的自动展开:用户已收起过则不再打扰 */
+  /** 生成开始时的自动展开:用户已收起过则不再打扰 */
   function autoOpenAgentPanel(): void {
     if (agentPanelAutoSuppressed.value) return;
     agentPanelOpen.value = true;
@@ -800,18 +719,15 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
 
   return {
     settingsOpen,
-    promptsOpen,
     agentPanelOpen,
     agentPanelAutoSuppressed,
     openAgentPanel,
+    openToolAuthorization,
     collapseAgentPanel,
     hideAgentPanel,
     toggleAgentPanel,
     autoOpenAgentPanel,
     resetAgentPanelAutoSuppress,
-    sidebarOpen,
-    openSidebar,
-    openTaskExecutors,
     openImageGallery,
     closeImageGallery,
     openBranchTree,
@@ -837,19 +753,15 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
     groupChatOpen,
     phoneSimOpen,
     audioOpen,
-    assetsOpen,
     importBundleOpen,
-    contractsOpen,
     scriptsOpen,
     macrosOpen,
     eventsOpen,
     optimizeOpen,
     memoryOpen,
-    repoIndexOpen,
-    chatRecordsOpen,
-    taskExecutorsOpen,
     onboardingOpen,
     exitConfirmOpen,
+    cancelExit,
     overlayOpen,
     splashDone,
     modalLoadError,
@@ -859,17 +771,19 @@ export const useUiPrefsStore = defineStore('app.uiPrefs', () => {  // ===== 弹�
     setSplitDataDirs,
     dismissSplitDataDirs,
     settingsNav,
+    syncLanding,
     settingsRestore,
+    // 阅读分区打开独立编辑器时保留来源表单、滚动及返回栈。
+    readerSettingsSuspended: computed(() => settingsReturnTarget.value?.domain === 'reader'),
     openPanelFromSettings,
     cancelSettingsReturn,
     consumeSettingsRestore,
+    requestSettingsClose,
+    openSettingsIndex,
     openSettingsAt,
     openSettingsPanel,
     clearSettingsNav,
     callTraceOpen,
-    taskResultSummaryOpen,
-    taskTranscriptMode,
-    setDefaultTaskTranscriptMode,
     renderHtml,
     defaultRenderHtml,
     renderHtmlOverrides,

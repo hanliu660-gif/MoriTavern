@@ -564,3 +564,24 @@ async fn contract_defaults_fill_missing_initvar_fields() {
         "非契约声明的 InitVar 字段保持不动: {tree}"
     );
 }
+
+/// 角色卡内嵌数据仍参与运行，但独立编辑、删除和版本回退接口不再注册。
+#[tokio::test]
+async fn retired_contract_editor_is_not_routable() {
+    let _guard = test_lock_read().await;
+    let app = test_app();
+    let (status, card) = upload_character_with_contract(app).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let id = card["id"].as_str().unwrap();
+    for (method, suffix) in [
+        ("GET", ""),
+        ("PUT", ""),
+        ("DELETE", ""),
+        ("GET", "/history"),
+        ("POST", "/rollback"),
+    ] {
+        let path = format!("/api/characters/{id}/contract{suffix}");
+        let (code, _) = send_json(app, method, &path, json!({})).await;
+        assert_eq!(code, StatusCode::NOT_FOUND, "{method} {suffix}");
+    }
+}

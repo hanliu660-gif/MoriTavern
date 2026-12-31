@@ -88,7 +88,7 @@ fn pointer_for(root: &Path) -> DataLocationPointer {
     }
 }
 
-/// KEDAI_DATA_ROOT 优先,派生四目录,不弹窗。
+/// KEDAI_DATA_ROOT 优先,派生三目录,不弹窗。
 #[test]
 fn layout_explicit_root_derives_dirs() {
     let project = TempDataDir::new("cfg-layout-root");
@@ -96,7 +96,6 @@ fn layout_explicit_root_derives_dirs() {
     let layout = resolve_data_layout(Some(root.clone()), None, None, project.path(), None);
     assert_eq!(layout.data_dir, root.join("data"));
     assert_eq!(layout.images_dir, root.join("outputs").join("images"));
-    assert_eq!(layout.task_scratch_dir, root.join("task-records"));
     assert_eq!(layout.imports_dir, root.join("imports"));
     assert!(!layout.pending && !layout.managed);
 }
@@ -117,14 +116,11 @@ fn layout_explicit_data_dir_wins_over_pointer() {
     );
     assert_eq!(layout.data_dir, explicit);
     assert_eq!(layout.images_dir, explicit.join("images"));
-    assert_eq!(
-        layout.task_scratch_dir,
-        explicit.parent().unwrap().join("task_scratch")
-    );
+    assert_eq!(layout.imports_dir, explicit.join("imports"));
     assert!(!layout.pending && !layout.managed);
 }
 
-/// 指针可用 → 根模式(images/task-records/imports 均按契约派生)。
+/// 指针可用 → 根模式(images/imports 均按契约派生)。
 #[test]
 fn layout_usable_pointer_uses_root() {
     let project = TempDataDir::new("cfg-layout-ptr");

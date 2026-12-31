@@ -53,7 +53,7 @@ describe('useGlobalTavernScripts', () => {
     const list = await ensureGlobalScriptsLoaded();
     expect(scriptsApi.getScriptTree).toHaveBeenCalledWith('global');
     expect(list.map((s) => s.id)).toEqual(['g-1', 'g-2']);
-    expect(list[0]?.buttons).toEqual([{ name: '🛡 防路由', visible: false }]);
+    expect(list[0]?.buttons).toEqual([]);
     expect(enabledGlobalScripts.value).toHaveLength(2);
 
     // 二次 ensure 命中缓存不再发请求；reload 强制重拉

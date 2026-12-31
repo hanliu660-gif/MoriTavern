@@ -32,6 +32,31 @@ pub fn extract_alternate_greetings(data_raw: &Value) -> Option<Vec<String>> {
     }
 }
 
+/// 角色卡标签的唯一读取规则。扁平字段优先，次选 V3 包内字段，空列表清除旧标签。
+pub fn extract_card_tags(raw: &Value) -> Vec<String> {
+    let items = raw
+        .get("tags")
+        .and_then(Value::as_array)
+        .or_else(|| raw.pointer("/data/tags").and_then(Value::as_array));
+    let mut seen = std::collections::HashSet::new();
+    items
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && seen.insert(*s))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// 旧版缓存可能包含开场等资料，但缺少标签。只在这个分支回退到原始卡。
+pub fn cached_tags(derived: &Value) -> Option<Vec<String>> {
+    let tags = derived.get("tags")?.as_array()?;
+    tags.iter()
+        .all(Value::is_string)
+        .then(|| extract_card_tags(derived))
+}
+
 /// 计算 `characters.derived_json` 的值(序列化后的 JSON 字符串)。
 ///
 /// 输出是一个 JSON 对象,键与列表接口的派生字段同名,便于读取侧直接取字段:
@@ -72,6 +97,8 @@ pub fn compute_derived_json(data_raw: &Value) -> String {
     };
 
     let mut out = serde_json::Map::new();
+    // 空数组与缺失不同。旧缓存没有此字段，只有旧缓存才需要额外读卡。
+    out.insert("tags".into(), json!(extract_card_tags(data_raw)));
     if let Some(v) = first_mes {
         out.insert("first_mes".into(), json!(v));
     }

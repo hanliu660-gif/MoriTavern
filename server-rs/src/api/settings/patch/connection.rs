@@ -1,4 +1,4 @@
-//! 连接与向量化配置(全局共享层,不随 roleplay/task 模式隔离)。
+//! 模型连接与向量化配置。
 use crate::connectors::openai_compatible::{normalize_api_style, API_STYLE_CHAT};
 use crate::services::settings_service::{
     normalize_base_url, ConnectionProfile, RuntimeSettings, CONNECTOR_TYPE_MOCK,

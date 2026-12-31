@@ -34,6 +34,20 @@ fn runtime_prompt_isolation() {
     });
 }
 
+/// 在测试服务中装入旧版存档。正式路由不再提供整份覆盖预设的写接口。
+type Archive = std::sync::Arc<
+    std::sync::Mutex<mori_server::services::prompt_inject_service::PromptInjectService>,
+>;
+static TEST_ARCHIVE: OnceLock<Archive> = OnceLock::new();
+
+pub fn seed_archived_prompts(config: Value) {
+    let service = TEST_ARCHIVE.get().expect("请先构建测试应用");
+    let mut service = service.lock().unwrap();
+    service
+        .set(serde_json::from_value(config).expect("旧版存档夹具格式错误"))
+        .unwrap();
+}
+
 /// 默认测试 app(mock 连接器 + 进程级临时数据目录 + 免鉴权,由 `build_test_app` 装配)。
 ///
 /// mock 逐字延时在测试构建下默认归零(判据在 `connectors/mock_timing.rs` 的
@@ -48,7 +62,10 @@ pub fn test_app() -> &'static Router {
             dist_hash: mori_assets::dist_hash,
             build_time: mori_assets::build_time,
         });
-        mori_server::build_test_app().expect("构建测试应用失败")
+        mori_server::build_test_app_configured(|state| {
+            assert!(TEST_ARCHIVE.set(state.prompt_inject.clone()).is_ok());
+        })
+        .expect("构建测试应用失败")
     })
 }
 
@@ -63,9 +80,8 @@ pub fn test_app_mock() -> &'static Router {
 
 /// 需要隔离运行时主提示词的测试(避免仓库根 `AGENTS_RUNTIME.md` 进入 system 断言)。
 pub fn test_app_with_prompt_isolation() -> &'static Router {
-    static APP: OnceLock<Router> = OnceLock::new();
     runtime_prompt_isolation();
-    APP.get_or_init(|| mori_server::build_test_app().expect("构建测试应用失败"))
+    test_app()
 }
 
 /// 需要**低于设置页下限**的预算来触发收尾路径时使用:构建独立 app,并在路由装配前

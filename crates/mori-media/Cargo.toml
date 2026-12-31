@@ -3,7 +3,7 @@ name = "mori-media"
 version = "0.4.5+st.1"
 edition = "2021"
 description = "MoriTavern 图像通道 / 多角色 TTS / 剧情分支元数据 / 全局正则库(独立编译单元)"
-license = "MIT"
+license-file = "../../LICENSE"
 
 [dependencies]
 mori-core = { path = "../mori-core" }

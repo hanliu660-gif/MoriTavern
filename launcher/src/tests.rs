@@ -1,44 +1,21 @@
 #![cfg(test)]
 use super::*;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 fn tmpdir(tag: &str) -> PathBuf {
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let d = std::env::temp_dir().join(format!("kedai-launcher-test-{tag}-{stamp}"));
+    let d = std::env::temp_dir().join(format!("mori-launcher-test-{tag}-{stamp}"));
     std::fs::create_dir_all(&d).unwrap();
     d
 }
 
-#[test]
-fn extract_json_string_reads_compact_json() {
-    let json = r#"{"version":"0.2.0","build_time":"2026-08-28T12:00:00Z","dist_hash":"abc123"}"#;
-    assert_eq!(
-        extract_json_string(json, "dist_hash"),
-        Some("abc123".to_string())
-    );
-    assert_eq!(
-        extract_json_string(json, "version"),
-        Some("0.2.0".to_string())
-    );
-    assert_eq!(extract_json_string(json, "missing"), None);
-    // 空值与无引号值都不该误判
-    assert_eq!(
-        extract_json_string(r#"{"dist_hash":""}"#, "dist_hash"),
-        None
-    );
-    assert_eq!(
-        extract_json_string(r#"{"dist_hash":123}"#, "dist_hash"),
-        None
-    );
-}
-
-/// 双击/连点会起两份启动器:第二份必须被互斥体挡掉,否则检测弹窗会叠两份。
 #[cfg(windows)]
 #[test]
 fn single_instance_guard_rejects_second_holder() {
-    let name = format!(r"Local\Kedai-Launcher-Test-{}", std::process::id());
+    let name = format!(r"Local\MoriTavern-Launcher-Test-{}", std::process::id());
     assert!(acquire_named_instance(&name), "首份启动器应能取得互斥体");
     assert!(
         !acquire_named_instance(&name),
@@ -46,101 +23,145 @@ fn single_instance_guard_rejects_second_holder() {
     );
 }
 
-/// 端口被旧实例占用时不再单独弹窗:接管说明并入构建/启动决策弹窗。
 #[test]
-fn port_prompt_merges_into_build_decision() {
-    assert!(
-        needs_port_confirmation(true, false),
-        "没有构建决策时仍需单独征询端口接管"
-    );
-    assert!(
-        !needs_port_confirmation(true, true),
-        "已展示启动决策后不得再弹第二个窗口征询端口"
-    );
-    assert!(!needs_port_confirmation(false, false));
-    assert!(!needs_port_confirmation(false, true));
+fn desktop_requires_a_verified_version_even_when_other_builds_exist() {
+    let root = tmpdir("旧版 与 新版");
+    for path in [
+        "dist/Kedai-portable/Kedai.exe",
+        "dist/MoriTavern-portable/MoriTavern.exe",
+        "dist/MoriTavern-portable-0.5.4/MoriTavern.exe",
+        "src-tauri/target/release/mori-desktop.exe",
+        "src-tauri/target/release/kedai.exe",
+    ] {
+        let exe = root.join(path);
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(exe, b"test-only").unwrap();
+    }
+    assert!(desktop_from_version(&root, b"0.5.5").is_none());
+    for v in ["0.5.5", "0.5.5-beta.1+4"] {
+        let exe = root.join(format!("dist/MoriTavern-portable-{v}/MoriTavern.exe"));
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, b"test-only").unwrap();
+        let version = format!("{v}\r\n");
+        assert_eq!(
+            desktop_from_version(&root, version.as_bytes()).as_ref(),
+            Some(&exe)
+        );
+        let command = desktop_command(&exe);
+        assert_eq!(command.get_program(), exe.as_os_str());
+        assert_eq!(command.get_current_dir(), exe.parent());
+        assert!(command
+            .get_envs()
+            .any(|(k, v)| k == "KEDAI_WEB_DIST" && v == Some(std::ffi::OsStr::new(""))));
+    }
+    for bad in [
+        "",
+        "../0.5.5",
+        "bad\n0.5.5",
+        "0.5.5\n0.5.4",
+        "0.5.5\\..\\old",
+        "0.5.5/../old",
+    ] {
+        assert!(desktop_from_version(&root, bad.as_bytes()).is_none());
+    }
+    std::fs::remove_dir_all(root).unwrap();
 }
 
-/// 接管说明区分正式版核验接管与增量版要求端口空闲。
 #[test]
-fn takeover_note_mentions_port_only_when_busy() {
-    assert!(port_takeover_note(3001, false).is_empty());
-    let note = port_takeover_note(3001, true);
-    assert!(note.contains("3001"));
-    assert!(note.contains("核对程序路径与数据目录"));
-    assert!(note.contains("增量测试版要求先手动关闭"));
+fn script_paths_with_spaces_and_chinese_use_one_native_argument() {
+    let root = tmpdir("项目 空格");
+    for path in ["launcher/src/Portable.ps1", "build.ps1"] {
+        let command = powershell_script(&root, path);
+        assert_eq!(command.get_current_dir(), Some(root.as_path()));
+        assert_eq!(command.get_args().last(), Some(root.join(path).as_os_str()));
+    }
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
-fn incremental_build_fresh_tracks_debug_and_web_dist() {
-    let root = tmpdir("incremental");
-    std::fs::create_dir_all(root.join("server-rs/src")).unwrap();
-    std::fs::create_dir_all(root.join("web/src")).unwrap();
-    std::fs::create_dir_all(root.join("server-rs/target/debug")).unwrap();
-    std::fs::create_dir_all(root.join("web/dist")).unwrap();
-    std::fs::write(root.join("server-rs/src/lib.rs"), b"fn main() {}").unwrap();
-    std::fs::write(root.join("web/src/App.vue"), b"<template />").unwrap();
+fn installation_keeps_existing_data_and_requires_a_new_check_after_rebuild() {
+    let main = include_str!("main.rs");
+    let body = main.split_once("fn main()").unwrap().1;
+    assert_eq!(body.matches("verified_desktop(&root)").count(), 2);
+    assert!(
+        body.find("if !rebuild(&root)").unwrap() < body.rfind("verified_desktop(&root)").unwrap()
+    );
+    assert!(body.contains("PortState::HealthyResponse"));
+    let occupied = body
+        .split_once("PortState::HealthyResponse =>")
+        .unwrap()
+        .1
+        .split_once("let mut child")
+        .unwrap()
+        .0;
+    assert!(occupied.contains("已打开的窗口"));
+    assert!(occupied.contains("return;"));
+    assert!(!occupied.contains(".spawn()"));
+    assert!(!occupied.contains("confirm("));
+    assert!(!occupied.contains("是否继续？"));
+    assert!(!main.contains("std::fs::copy"));
+    assert!(!main.contains("std::fs::write"));
+    assert!(!main.contains("current_dir(&root).spawn()"));
+}
 
-    std::thread::sleep(Duration::from_millis(30));
-    std::fs::write(
-        root.join("server-rs/target/debug/mori-server.exe"),
-        b"debug",
+#[test]
+fn cancelling_the_library_selection_is_a_clean_exit_even_at_the_deadline() {
+    for expired in [false, true] {
+        let result = check_desktop_startup(
+            Ok(Some(std::process::ExitStatus::default())),
+            expired,
+            || panic!("程序已退出时不能继续检查服务"),
+        );
+        assert_eq!(result, Ok(DesktopStartup::Closed));
+    }
+}
+
+#[test]
+fn abnormal_exit_keeps_the_error_code_and_diagnostics() {
+    #[cfg(unix)]
+    let failed = {
+        use std::os::unix::process::ExitStatusExt;
+        std::process::ExitStatus::from_raw(17 << 8)
+    };
+    #[cfg(windows)]
+    let failed = {
+        use std::os::windows::process::ExitStatusExt;
+        std::process::ExitStatus::from_raw(17)
+    };
+    let result = check_desktop_startup(Ok(Some(failed)), false, || {
+        panic!("不应把其他程序的就绪结果当成本次启动成功")
+    });
+    let error = result.unwrap_err();
+    assert!(error.contains("退出码 17"));
+    assert!(error.contains("tauri-start-error.log"));
+}
+
+#[test]
+fn slow_library_selection_does_not_imply_a_broken_window() {
+    assert_eq!(
+        check_desktop_startup(Ok(None), false, || Ok(false)),
+        Ok(DesktopStartup::Waiting)
+    );
+    assert_eq!(
+        check_desktop_startup(Ok(None), true, || Ok(false)),
+        Ok(DesktopStartup::StillStarting)
+    );
+    assert!(STILL_STARTING.contains("选择或复制旧资料"));
+    assert!(STILL_STARTING.contains("不会中断"));
+    assert!(!STILL_STARTING.contains("空白"));
+    assert_eq!(
+        check_desktop_startup(Ok(None), true, || Ok(true)),
+        Ok(DesktopStartup::Ready)
+    );
+    assert!(
+        check_desktop_startup(Ok(None), true, || Err(std::io::Error::other("归属未知"))).is_err()
+    );
+    assert!(check_desktop_startup(
+        Err(std::io::Error::other("读取进程状态失败")),
+        false,
+        || Ok(true)
     )
-    .unwrap();
-    std::fs::write(root.join("web/dist/index.html"), b"<html />").unwrap();
-    assert!(
-        incremental_build_fresh_within(&root, Duration::ZERO),
-        "产物比源码新时增量构建应判定为已覆盖"
-    );
-
-    // 再改源码(超过 0 容忍)→ 增量产物不再是当前源码的编译结果
-    std::thread::sleep(Duration::from_millis(30));
-    std::fs::write(
-        root.join("web/src/App.vue"),
-        b"<template>changed</template>",
-    )
-    .unwrap();
-    assert!(
-        !incremental_build_fresh_within(&root, Duration::ZERO),
-        "web 源码更新后 web/dist 必须重编"
-    );
-
-    // 缺少任一端产物都视为未覆盖
-    std::fs::remove_file(root.join("web/dist/index.html")).unwrap();
-    assert!(!incremental_build_fresh_within(
-        &root,
-        Duration::from_secs(120)
-    ));
-
-    std::fs::remove_dir_all(&root).ok();
-}
-
-#[test]
-fn drift_detects_mismatch_and_tolerates_missing_sidecar() {
-    let root = tmpdir("drift");
-    let dist = root.join("dist");
-    std::fs::create_dir_all(&dist).unwrap();
-    let test_exe = dist.join("mori-server.exe");
-    let desktop = dist.join("Kedai.exe");
-    std::fs::write(&test_exe, b"a").unwrap();
-    std::fs::write(&desktop, b"b").unwrap();
-
-    // sidecar 缺失(旧产物)→ 无法判定,绝不能误报漂移
-    assert!(!versions_drifted(&root, &desktop));
-
-    let stamp = |h: &str| format!(r#"{{"version":"0.2.0","build_time":"t","dist_hash":"{h}"}}"#);
-    std::fs::write(dist.join("mori-server.exe.build.json"), stamp("aaa")).unwrap();
-    std::fs::write(dist.join("Kedai.exe.build.json"), stamp("aaa")).unwrap();
-    assert!(!versions_drifted(&root, &desktop), "指纹一致不算漂移");
-
-    std::fs::write(dist.join("Kedai.exe.build.json"), stamp("bbb")).unwrap();
-    assert!(versions_drifted(&root, &desktop), "指纹不一致必须判漂移");
-
-    // 测试版产物缺失(未构建过)→ 不误报
-    std::fs::remove_file(&test_exe).unwrap();
-    assert!(!versions_drifted(&root, &desktop));
-
-    std::fs::remove_dir_all(&root).ok();
+    .is_err());
 }
 
 #[test]
@@ -168,99 +189,6 @@ fn parse_port_absent_yields_none() {
     assert_eq!(parse_port("HOST=127.0.0.1\nCONNECTOR=mock"), None);
 }
 
-#[test]
-fn pristine_detects_untouched_dir() {
-    let d = tmpdir("pristine");
-    assert!(looks_pristine(&d), "空目录应判为未使用");
-
-    std::fs::create_dir_all(d.join("characters")).unwrap();
-    std::fs::write(d.join("characters/builtin-system.json"), "{}").unwrap();
-    assert!(looks_pristine(&d), "只有内置角色仍应判为未使用");
-
-    std::fs::remove_dir_all(&d).ok();
-}
-
-/// 关键安全性:目标目录一旦有真实数据就绝不能被迁移覆盖
-#[test]
-fn pristine_rejects_used_dir() {
-    let d = tmpdir("used-settings");
-    std::fs::write(d.join("settings.json"), "{}").unwrap();
-    assert!(!looks_pristine(&d), "有 settings.json 说明已被使用");
-    std::fs::remove_dir_all(&d).ok();
-
-    let d2 = tmpdir("used-chars");
-    std::fs::create_dir_all(d2.join("characters")).unwrap();
-    std::fs::write(d2.join("characters/my-card.json"), "{}").unwrap();
-    assert!(!looks_pristine(&d2), "有自建角色卡说明已被使用");
-    std::fs::remove_dir_all(&d2).ok();
-}
-
-#[test]
-fn copy_tree_copies_recursively_and_skips_noise() {
-    let src = tmpdir("copy-src");
-    let dst = tmpdir("copy-dst");
-
-    std::fs::write(src.join("kedai.db"), b"DB").unwrap();
-    std::fs::write(src.join("settings.json"), b"{}").unwrap();
-    std::fs::write(src.join("server.log"), b"noise").unwrap();
-    std::fs::write(src.join(".verify-wb.mjs"), b"noise").unwrap();
-    std::fs::write(src.join("settings.json.bak-before-x"), b"noise").unwrap();
-    std::fs::write(src.join("kedai.db-wal"), b"WAL").unwrap();
-    std::fs::write(src.join("kedai.db-shm"), b"SHM").unwrap();
-    std::fs::create_dir_all(src.join("characters")).unwrap();
-    std::fs::write(src.join("characters/card.json"), b"card").unwrap();
-
-    let n = copy_tree(&src, &dst, 42).unwrap();
-
-    assert!(dst.join("kedai.db").is_file());
-    assert!(dst.join("settings.json").is_file());
-    assert!(dst.join("characters/card.json").is_file());
-    assert!(!dst.join("server.log").exists(), "日志不该迁移");
-    assert!(!dst.join(".verify-wb.mjs").exists(), "开发残留不该迁移");
-    assert!(
-        !dst.join("settings.json.bak-before-x").exists(),
-        "旧备份不该迁移"
-    );
-    // WAL/SHM 与特定主库强绑定,搬过去会导致 SQLite 回放不匹配的 WAL 而损坏数据
-    assert!(!dst.join("kedai.db-wal").exists(), "WAL 绝不能迁移");
-    assert!(!dst.join("kedai.db-shm").exists(), "SHM 绝不能迁移");
-    assert_eq!(n, 3, "应只迁移 3 个有效文件");
-
-    std::fs::remove_dir_all(&src).ok();
-    std::fs::remove_dir_all(&dst).ok();
-}
-
-/// 覆盖前必须留下可回滚的备份
-#[test]
-fn copy_tree_backs_up_before_overwrite() {
-    let src = tmpdir("bak-src");
-    let dst = tmpdir("bak-dst");
-    std::fs::write(src.join("settings.json"), b"NEW").unwrap();
-    std::fs::write(dst.join("settings.json"), b"OLD").unwrap();
-
-    copy_tree(&src, &dst, 42).unwrap();
-
-    assert_eq!(std::fs::read(dst.join("settings.json")).unwrap(), b"NEW");
-    assert_eq!(
-        std::fs::read(dst.join("settings.json.bak-42")).unwrap(),
-        b"OLD",
-        "原文件必须完整保留以便回滚"
-    );
-
-    std::fs::remove_dir_all(&src).ok();
-    std::fs::remove_dir_all(&dst).ok();
-}
-
-/// 端口空闲时不得误报为被占用(否则启动器会拒绝启动)。
-///
-/// **不能写成「bind(:0) 拿到端口 → drop → 断言 Free」**:drop 之后端口立即回到
-/// 系统临时端口池,本文件另两个 probe 用例并发的 `bind(:0)` 可能马上拿回同一个
-/// 端口,probe 便连上那个监听者判成 Occupied。实测(本机 4 个测试线程,对齐 CI
-/// 4 vCPU runner):200 轮红 2 次,失败点恒为本用例;32 线程下 20 轮红 1 次。
-/// CI run 41309317403 的 launcher 段(2.6s 内判红)即此,不是产品缺陷。
-///
-/// 改为**换端口重试**:每次取一个新的临时端口,只有连续多次采样都被占用才判失败
-/// ——真回归(probe 的 Free 分支失效)会全红,不会因重试而蒙混过关。
 #[test]
 fn probe_reports_free_for_closed_port() {
     let mut occupied = Vec::new();
@@ -331,6 +259,12 @@ fn startup_paths_do_not_kill_unowned_processes() {
         .unwrap();
     assert!(!exit.contains("process_owner"));
     assert!(!exit.contains("terminate"));
+    let owner = include_str!("../../src-tauri/src/process_owner.rs");
+    assert!(!owner.contains("TerminateProcess"));
+    assert!(!owner.contains("PROCESS_TERMINATE"));
+    assert!(!desktop.contains(".terminate()"));
+    assert!(!desktop.contains("verified_other_instance"));
+    assert!(!launcher.contains("接管已有实例"));
     assert!(!startup.contains("Get-Process -Name"));
     assert!(startup.contains("$proc.Kill()"));
 }
@@ -352,7 +286,12 @@ fn healthy_response_from_another_pid_does_not_confirm_child_startup() {
         // 保持监听到归属查询结束；只持有本测试自己创建的端口。
         wait.recv().unwrap();
     });
-    assert!(!child_service_ready(addr, std::process::id() + 1).unwrap());
+    assert!(!child_service_ready(
+        addr,
+        std::process::id() + 1,
+        &std::env::current_exe().unwrap()
+    )
+    .unwrap());
     release.send(()).unwrap();
     worker.join().unwrap();
 }

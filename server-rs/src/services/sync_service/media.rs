@@ -19,7 +19,10 @@ pub fn resolve_media_path(
     let mut parts = cleaned.split('/');
     let dir = parts.next().unwrap_or("");
     let file = parts.next().unwrap_or("");
-    if parts.next().is_some()
+    if rel != cleaned
+        || !super::safeguards::safe_name(file)
+        || file.starts_with('.')
+        || parts.next().is_some()
         || !matches!(dir, "avatars" | "images")
         || file.is_empty()
         || file == "."
@@ -29,11 +32,14 @@ pub fn resolve_media_path(
     {
         return Err(format!("非法媒体路径: {rel}"));
     }
-    if dir == "avatars" {
-        Ok(data_dir.join("avatars").join(file))
+    let base = if dir == "avatars" {
+        data_dir.join("avatars")
     } else {
-        Ok(images_dir.join(file))
-    }
+        images_dir.to_owned()
+    };
+    let file = base.join(file);
+    super::safeguards::check_path(base.parent().ok_or("无效的媒体目录")?, &file)?;
+    Ok(file)
 }
 
 /// 读取媒体时的兼容查找：优先 `images_dir`（`<root>/outputs/images`），若缺失再兜底旧目录 `<data_dir>/images`。
@@ -48,6 +54,7 @@ pub fn resolve_existing_media_path(
     }
     if let Some(file) = rel.trim().replace('\\', "/").strip_prefix("images/") {
         let legacy = data_dir.join("images").join(file);
+        super::safeguards::check_path(data_dir, &legacy)?;
         if legacy.is_file() {
             return Ok(legacy);
         }
@@ -55,7 +62,7 @@ pub fn resolve_existing_media_path(
     Ok(primary)
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+pub(super) fn sha256_hex(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
     let mut out = String::with_capacity(64);
     for b in digest {
@@ -68,105 +75,84 @@ fn scan_dir_into(
     media: &mut BTreeMap<String, MediaEntry>,
     dir: &Path,
     prefix: &str,
-    overwrite: bool,
-) {
-    let Ok(rd) = std::fs::read_dir(dir) else {
-        return;
+) -> Result<(), String> {
+    super::safeguards::check_path(dir.parent().ok_or("媒体目录无效")?, dir)?;
+    let rd = match std::fs::read_dir(dir) {
+        Ok(files) => files,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(format!("无法读取媒体目录，已停止同步：{e}")),
     };
-    for entry in rd.flatten() {
-        let path = entry.path();
-        if !path.is_file() {
+    for entry in rd {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let ty = entry.file_type().map_err(|e| e.to_string())?;
+        if ty.is_symlink() {
+            return Err("媒体目录包含链接，已停止同步".into());
+        }
+        if !ty.is_file() {
             continue;
         }
-        let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
-            continue;
-        };
+        let name = entry
+            .file_name()
+            .into_string()
+            .map_err(|_| "媒体文件名格式错误")?;
         if name.starts_with('.') {
             continue;
         }
+        if !super::safeguards::safe_name(&name) || name.contains("..") {
+            return Err("媒体文件名无效".into());
+        }
+        let bytes = std::fs::read(entry.path()).map_err(|e| format!("读取媒体失败：{e}"))?;
         let rel = format!("{prefix}/{name}");
-        if !overwrite && media.contains_key(&rel) {
-            continue;
-        }
-        if let Ok(bytes) = std::fs::read(&path) {
-            media.insert(
-                rel,
-                MediaEntry {
-                    sha256: sha256_hex(&bytes),
-                    size: bytes.len() as u64,
-                },
-            );
-        }
-    }
-}
-
-/// 若旧版同步曾把图片误写入 `<data_dir>/images` 而当前处于根模式（`images_dir = <root>/outputs/images`），
-/// 自动将滞留文件迁入 `images_dir`（不覆盖既有文件），确保图库与消息插图立刻可见。
-fn heal_stray_data_images(data_dir: &Path, images_dir: &Path) {
-    let legacy = data_dir.join("images");
-    if legacy == images_dir || !legacy.is_dir() {
-        return;
-    }
-    let Ok(rd) = std::fs::read_dir(&legacy) else {
-        return;
-    };
-    let _ = std::fs::create_dir_all(images_dir);
-    for entry in rd.flatten() {
-        let src = entry.path();
-        if !src.is_file() {
-            continue;
-        }
-        let Some(name) = src.file_name() else {
-            continue;
+        let meta = MediaEntry {
+            sha256: sha256_hex(&bytes),
+            size: bytes.len() as u64,
         };
-        if name.to_str().is_some_and(|s| s.starts_with('.')) {
-            continue;
-        }
-        let dst = images_dir.join(name);
-        if !dst.exists()
-            && std::fs::rename(&src, &dst).is_err()
-            && std::fs::copy(&src, &dst).is_ok()
+        if media
+            .insert(rel, meta.clone())
+            .is_some_and(|old| old != meta)
         {
-            let _ = std::fs::remove_file(&src);
+            return Err("新旧画廊中存在同名不同内容，请先整理文件".into());
         }
     }
+    Ok(())
 }
 
-/// 扫描本地 `avatars/`（`data_dir/avatars`）与图像产物目录（`images_dir`，根模式下即 `<root>/outputs/images`）
-/// 构建按内容哈希索引的增量媒体清单（按开关分别控制头像与生图画廊）。
 pub fn scan_media_manifest_scoped(
     data_dir: &Path,
     images_dir: &Path,
     device_name: &str,
     include_avatars: bool,
     include_gallery: bool,
-) -> SyncManifest {
-    if include_gallery {
-        heal_stray_data_images(data_dir, images_dir);
-    }
+) -> Result<SyncManifest, String> {
     let mut media = BTreeMap::new();
     if include_avatars {
-        scan_dir_into(&mut media, &data_dir.join("avatars"), "avatars", true);
+        scan_dir_into(&mut media, &data_dir.join("avatars"), "avatars")?;
     }
+    // 扫描只读，禁止在检查阶段移动或删除旧版画廊。
     if include_gallery {
-        scan_dir_into(&mut media, images_dir, "images", true);
+        scan_dir_into(&mut media, images_dir, "images")?;
+        let legacy = data_dir.join("images");
+        if legacy != images_dir {
+            scan_dir_into(&mut media, &legacy, "images")?;
+        }
     }
-    SyncManifest {
+    Ok(SyncManifest {
         schema_version: 1,
-        device_name: device_name.to_string(),
+        device_name: device_name.into(),
         generated_at: chrono::Utc::now().to_rfc3339(),
         media,
-    }
+        ..Default::default()
+    })
 }
 
-/// 扫描本地全部媒体（头像 + 画廊），兼容既有局域网同步调用方。
-pub fn scan_media_manifest(data_dir: &Path, images_dir: &Path, device_name: &str) -> SyncManifest {
+pub fn scan_media_manifest(
+    data_dir: &Path,
+    images_dir: &Path,
+    device_name: &str,
+) -> Result<SyncManifest, String> {
     scan_media_manifest_scoped(data_dir, images_dir, device_name, true, true)
 }
 
-/// 合并两条消息的 `extra` JSON：对 `generated_images`（艺术画廊槽位）、`image_refs` 与
-/// `memory_table_snapshot` 做无损并集，避免电脑与手机各自生图后同步互相覆盖。
-/// 返回 `(merged_json, changed_vs_base)`，`base_is_remote` 控制基础字段以哪一侧为准。
 pub fn merge_message_extra_json(
     local_raw: &str,
     remote_raw: &str,
@@ -314,7 +300,7 @@ mod tests {
         std::fs::write(data_dir.join("avatars").join("c1.png"), b"avatar-bytes").unwrap();
         std::fs::write(images_dir.join("gal-1.png"), b"gallery-bytes").unwrap();
 
-        let manifest = scan_media_manifest(&data_dir, &images_dir, "Phone");
+        let manifest = scan_media_manifest(&data_dir, &images_dir, "Phone").unwrap();
         assert!(manifest.media.contains_key("avatars/c1.png"));
         assert!(manifest.media.contains_key("images/gal-1.png"));
 
@@ -332,5 +318,178 @@ mod tests {
         assert!(merged.contains("pc-1.png"));
         assert!(merged.contains("phone-1.png"));
         assert!(merged.contains("phone-2.png"));
+    }
+}
+
+// 拉取时先校验所有附件。数据库应用失败或异步请求中断会恢复已覆盖的媒体。
+#[derive(Default)]
+pub struct MediaChanges(Vec<(PathBuf, Option<PathBuf>)>);
+impl MediaChanges {
+    pub fn stage_prune(
+        &mut self,
+        root: &Path,
+        images: &Path,
+        keep: &HashSet<String>,
+        avatars: bool,
+        gallery: bool,
+    ) -> Result<usize, String> {
+        let scan = scan_media_manifest_scoped(root, images, "", avatars, gallery)?;
+        let mut n = 0;
+        for rel in scan.media.keys().filter(|key| !keep.contains(*key)) {
+            let primary = resolve_media_path(root, images, rel)?;
+            let legacy = root.join(rel);
+            for path in [&primary, &legacy] {
+                if !path.try_exists().map_err(|e| e.to_string())? {
+                    continue;
+                }
+                let tmp = path.with_file_name(format!(".sync-{}.bak", uuid::Uuid::new_v4()));
+                std::fs::rename(path, &tmp).map_err(|e| format!("无法暂存待清理附件：{e}"))?;
+                self.0.push((path.clone(), Some(tmp)));
+            }
+            n += 1;
+        }
+        Ok(n)
+    }
+    pub fn install(
+        &mut self,
+        path: &Path,
+        data: &[u8],
+        size: u64,
+        digest: &str,
+    ) -> Result<(), String> {
+        if data.len() as u64 != size || sha256_hex(data) != digest {
+            return Err("同步附件内容与清单不符，已停止拉取".into());
+        }
+        if path.is_symlink() || path.parent().is_some_and(Path::is_symlink) {
+            return Err("媒体路径不能是符号链接".into());
+        }
+        let old = if path.is_file() {
+            let tmp = path.with_file_name(format!(".sync-{}.bak", uuid::Uuid::new_v4()));
+            std::fs::copy(path, &tmp).map_err(|e| format!("备份媒体失败：{e}"))?;
+            Some(tmp)
+        } else {
+            None
+        };
+        self.0.push((path.to_owned(), old));
+        crate::utils::fs_atomic::write_atomic(path, data).map_err(|e| format!("写入附件失败：{e}"))
+    }
+    pub fn commit(mut self) {
+        for (_, backup) in self.0.drain(..) {
+            if let Some(path) = backup {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+}
+impl Drop for MediaChanges {
+    fn drop(&mut self) {
+        for (path, backup) in self.0.drain(..).rev() {
+            match backup {
+                Some(tmp) => {
+                    if std::fs::rename(tmp, path).is_err() {
+                        tracing::error!("还原同步前媒体失败");
+                    }
+                }
+                None => {
+                    let _ = std::fs::remove_file(path);
+                }
+            }
+        }
+    }
+}
+
+impl super::SyncBundle {
+    /// 只传清单有变化的附件，和数据共用一次提交。接收端再检查未传文件是否仍与清单一致。
+    pub fn attach_lan_media(
+        &mut self,
+        root: &Path,
+        images: &Path,
+        peer: &SyncManifest,
+    ) -> Result<usize, String> {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let scope = self.included_scope.as_ref().ok_or("本机缺少范围")?;
+        if !scope.any_media() {
+            return Ok(0);
+        }
+        let mut manifest = scan_media_manifest_scoped(
+            root,
+            images,
+            &self.device_name,
+            scope.avatars,
+            scope.gallery_images,
+        )?;
+        manifest.included_scope = Some(scope.clone());
+        for (rel, entry) in &manifest.media {
+            if peer.media.get(rel) == Some(entry) {
+                continue;
+            }
+            let data = std::fs::read(resolve_existing_media_path(root, images, rel)?)
+                .map_err(|_| "无法读取局域网附件")?;
+            if sha256_hex(&data) != entry.sha256 {
+                return Err("附件已更改，请重新同步".into());
+            }
+            self.lan_files.insert(rel.clone(), STANDARD.encode(data));
+        }
+        self.lan_manifest = Some(manifest);
+        Ok(self.lan_files.len())
+    }
+    pub fn receive_lan(
+        &self,
+        db: &crate::models::db::Db,
+        root: &Path,
+        images: &Path,
+        requested: &super::SyncScope,
+        mirror: bool,
+    ) -> Result<super::SyncReport, String> {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let sent = self
+            .included_scope
+            .as_ref()
+            .ok_or("发送端未声明范围，请升级后再推送")?;
+        let scope = super::safeguards::effective_scope(self, requested, mirror)?;
+        if &scope != sent {
+            return Err("主机同步范围已变化，请重新同步".into());
+        }
+        let mut files = MediaChanges::default();
+        let mut deleted = 0;
+        if scope.any_media() {
+            let manifest = self
+                .lan_manifest
+                .as_ref()
+                .filter(|m| m.included_scope.as_ref() == Some(sent))
+                .ok_or("缺少本次推送的附件清单，请升级后再试")?;
+            let local =
+                scan_media_manifest_scoped(root, images, "", scope.avatars, scope.gallery_images)?;
+            for (rel, entry) in &manifest.media {
+                if !scope.includes_media(rel) {
+                    return Err("附件不在约定范围内".into());
+                }
+                let dest = resolve_media_path(root, images, rel)?;
+                if local.media.get(rel) == Some(entry) {
+                    continue;
+                }
+                let raw = self.lan_files.get(rel).ok_or("附件已变化，请重新推送")?;
+                let data = STANDARD.decode(raw).map_err(|_| "局域网附件格式错误")?;
+                files.install(&dest, &data, entry.size, &entry.sha256)?;
+            }
+            if mirror {
+                deleted = files.stage_prune(
+                    root,
+                    images,
+                    &manifest.media.keys().cloned().collect(),
+                    scope.avatars,
+                    scope.gallery_images,
+                )?;
+            }
+        }
+        let mut report = if mirror {
+            super::apply_sync_bundle_mirror_scoped(db, root, self, &scope)?
+        } else {
+            super::apply_sync_bundle_scoped(db, root, self, &scope)?
+        };
+        files.commit();
+        report.media_deleted = deleted;
+        report.media_downloaded = self.lan_files.len();
+        Ok(report)
     }
 }

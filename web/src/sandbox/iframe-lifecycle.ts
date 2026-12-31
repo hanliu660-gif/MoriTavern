@@ -146,6 +146,8 @@ export async function executeSandboxedCharacterScript(
   context: SandboxExecutionContext,
   environment: SandboxEnvironment = { document, window },
 ): Promise<SandboxCleanup> {
+  // 仅宿主生命周期使用，不写入 boot、角色数据或运行时快照。
+  if (context.signal?.aborted) return () => {};
   const nonce = crypto.randomUUID();
   const iframe = environment.document.createElement('iframe');
   for (const [name, value] of Object.entries(sandboxAttributes())) iframe.setAttribute(name, value);
@@ -188,6 +190,8 @@ export async function executeSandboxedCharacterScript(
     const cleanup = (): void => {
       if (disposed) return;
       disposed = true;
+      context.signal?.removeEventListener('abort', cancel);
+      clearTimeout(timer);
       unregisterSandboxSink(nonce);
       context.runtimeHub?.unregisterFrame(CHANNEL, nonce);
       unsubscribeShared?.();
@@ -234,7 +238,7 @@ export async function executeSandboxedCharacterScript(
       }
     };
     const scheduleGeoPush = (): void => {
-      if (geoPushTimer !== undefined) return;
+      if (disposed || geoPushTimer !== undefined) return;
       geoPushTimer = setTimeout(() => {
         geoPushTimer = undefined;
         pushGeo();
@@ -322,6 +326,7 @@ export async function executeSandboxedCharacterScript(
       }
     };
     const onMessage = (event: MessageEvent): void => {
+      if (disposed) return;
       // 身份校验:高熵 nonce + 固定 channel。
       //
       // 为何不校验 event.source / event.origin(M5 评估结论,勿重复尝试):
@@ -455,6 +460,7 @@ export async function executeSandboxedCharacterScript(
           const op = String(message.op ?? '');
           const rpcArgs = Array.isArray(message.args) ? message.args : [];
           const reply = (ok: boolean, payload: { value?: unknown; error?: string }): void => {
+            if (disposed) return;
             iframe.contentWindow?.postMessage({
               channel: CHANNEL, nonce, type: 'rpc-result', id: message.id, ok,
               value: ok ? cloneData(payload.value === undefined ? null : payload.value) : undefined,
@@ -463,7 +469,7 @@ export async function executeSandboxedCharacterScript(
           };
           const builtin = (): unknown => (op === 'audio-snapshot' ? audioSnapshotValue() : applyRpc(context, op, rpcArgs));
           void Promise.resolve(context.rpcExtensions ? context.rpcExtensions(op, rpcArgs) : null)
-            .then((ext) => (ext?.handled ? ext.value : builtin()))
+            .then((ext) => disposed ? undefined : (ext?.handled ? ext.value : builtin()))
             .then((value) => reply(true, { value }))
             .catch((error: unknown) => reply(false, {
               error: error instanceof Error ? (error.stack ?? error.message) : String(error),
@@ -546,6 +552,16 @@ export async function executeSandboxedCharacterScript(
     const segmentInfo = typeof code === 'string' ? '' : ` segs=${code.length} names=${JSON.stringify(code.map((s) => s.name))}`;
     const codeFingerprint = `len=${codeText.length}${segmentInfo} head=${JSON.stringify(codeText.slice(0, 60))}`;
     const timer = setTimeout(() => finish(new Error(`角色卡脚本执行超时 (${codeFingerprint})`)), environment.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+    // 未完成启动时也要解除等待。正常退出不产生脚本错误、告警或重复回收。
+    const cancel = () => {
+      cleanup();
+      if (!settled) {
+        settled = true;
+        resolve(cleanup);
+      }
+    };
+    context.signal?.addEventListener('abort', cancel, { once: true });
+    if (context.signal?.aborted) { cancel(); return; }
     environment.window.addEventListener('message', onMessage as EventListener);
     environment.document.body.appendChild(iframe);
   });

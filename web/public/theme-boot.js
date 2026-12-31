@@ -1,5 +1,5 @@
 /*
- * 夜间模式、世界观主题与动效首帧引导(NIGHT-1 / 2026-12-05 六大世界观升级)。
+ * 夜间模式、世界观主题与动效首帧引导。
  *
  * 与 web/src/theme.ts 的契约:**存储键、默认值、白名单与旧 ID 映射逐字一致**。
  * 这里只用 ES5(window.localStorage / matchMedia / setAttribute),不依赖构建工具。
@@ -18,9 +18,20 @@
   var STORAGE_KEY = 'kedai.theme-mode.v1';
   var REGISTRY_STORAGE_KEY = 'kedai.theme.v1';
   var DEFAULT_MODE = 'system';
+  var PALETTE_IDS = ['dusk', 'lagoon', 'lodge', 'celadon-matte'];
+  // 划掉进程时 WebView 的写盘可能滞后。首帧和阅读页都以同一对原生偏好为准。
+  var launch = null;
+  try {
+    var bridge = window.KedaiSystemBars;
+    if (bridge && typeof bridge.getLaunchTheme === 'function') {
+      var pair = bridge.getLaunchTheme().split('|');
+      if (pair.length === 2 && PALETTE_IDS.indexOf(pair[0]) >= 0 &&
+          (pair[1] === 'light' || pair[1] === 'dark' || pair[1] === 'system')) launch = pair;
+    }
+  } catch (e) { /* 旧壳或桥接尚不可用，沿用本地偏好。 */ }
   var mode = DEFAULT_MODE;
   try {
-    var raw = window.localStorage.getItem(STORAGE_KEY);
+    var raw = launch ? launch[1] : window.localStorage.getItem(STORAGE_KEY);
     if (raw === 'light' || raw === 'dark' || raw === 'system') {
       mode = raw;
     } else {
@@ -45,12 +56,17 @@
   try {
     var bars = window.KedaiSystemBars;
     if (bars) {
+      // 避免静态标识和系统启动图标重复；引导脚本兼容尚未加载应用包的 WebView。
+      if (document.querySelector && document.querySelector('meta[name="mori-reader"][content="volume"]')) {
+        document.documentElement.setAttribute('data-mori-boot', 'icons');
+      }
       if (typeof bars.setDarkTheme === 'function') bars.setDarkTheme(!!dark);
       if (typeof bars.getInsetsJson === 'function') {
         var ins = JSON.parse(bars.getInsetsJson());
         if (ins && typeof ins.top === 'number' && typeof ins.bottom === 'number') {
-          document.documentElement.style.setProperty('--kd-safe-top', ins.top + 'px');
-          document.documentElement.style.setProperty('--kd-safe-bottom', ins.bottom + 'px');
+          ['top', 'right', 'bottom', 'left'].forEach(function (side) {
+            if (typeof ins[side] === 'number') document.documentElement.style.setProperty('--kd-safe-' + side, ins[side] + 'px');
+          });
           document.documentElement.classList.toggle('kd-ime-open', !!ins.imeOpen);
         }
       }
@@ -59,35 +75,38 @@
     /* 非 Android 或旧壳静默跳过 */
   }
 
-  /* 五大精选世界观首帧引导(默认 mori 森屿木屋不挂属性,走 tokens.css 基底):与 palettes.ts 逐字一致 */
+  /* 与 palettes.ts 的旧偏好迁移保持同步。无法读取本机存储时同样从暮海开始。 */
   var PALETTE_KEY = 'kedai.palette.v1';
-  var PALETTE_IDS = ['synth', 'clay', 'aqua', 'glass'];
   var LEGACY_MAP = {
-    default: 'mori',
-    book: 'mori',
-    cathedral: 'mori',
-    sage: 'mori',
-    celadon: 'mori',
-    amber: 'mori',
-    oat: 'mori',
-    proun: 'synth',
-    zen: 'synth',
-    oled: 'synth',
-    iris: 'clay',
-    mauve: 'clay',
-    glass: 'glass',
-    aurora: 'glass',
-    mist: 'glass',
+    mori: 'lodge',
+    synth: 'dusk',
+    clay: 'celadon-matte',
+    aqua: 'lagoon',
+    glass: 'lagoon',
+    default: 'lodge',
+    book: 'lodge',
+    cathedral: 'lodge',
+    sage: 'celadon-matte',
+    celadon: 'celadon-matte',
+    amber: 'lodge',
+    oat: 'lodge',
+    proun: 'dusk',
+    zen: 'dusk',
+    oled: 'dusk',
+    iris: 'celadon-matte',
+    mauve: 'celadon-matte',
+    aurora: 'lagoon',
+    mist: 'lagoon',
   };
+  var palette = 'dusk';
   try {
-    var rawPalette = window.localStorage.getItem(PALETTE_KEY);
-    var palette = (rawPalette && LEGACY_MAP[rawPalette]) ? LEGACY_MAP[rawPalette] : rawPalette;
-    if (palette && PALETTE_IDS.indexOf(palette) >= 0) {
-      document.documentElement.setAttribute('data-palette', palette);
-    }
+    var rawPalette = launch ? launch[0] : window.localStorage.getItem(PALETTE_KEY);
+    var mapped = LEGACY_MAP[rawPalette] || rawPalette;
+    if (PALETTE_IDS.indexOf(mapped) >= 0) palette = mapped;
   } catch (e) {
-    /* 隐私模式 / 存储被禁:走默认森屿晨露 */
+    /* 使用默认配色 */
   }
+  document.documentElement.setAttribute('data-palette', palette);
 
   /* 对话阅读排版首帧引导(默认 theater 剧场书卷去气泡;bubble 为经典气泡) */
   try {

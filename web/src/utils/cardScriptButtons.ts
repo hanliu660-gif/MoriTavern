@@ -26,6 +26,10 @@ export function getScriptButtonEventName(buttonName: string, scriptId?: string):
   return `script_button_${sid}${String(buttonName ?? '')}`;
 }
 
+function buttonKey(button: ScriptButtonEntry): string {
+  return JSON.stringify([button.scriptId ?? '', button.name]);
+}
+
 function normalizeButtons(raw: unknown): ScriptButtonEntry[] {
   if (!Array.isArray(raw)) return [];
   const out: ScriptButtonEntry[] = [];
@@ -55,13 +59,13 @@ export function appendDynamicCardScriptButtons(raw: unknown): void {
   const incoming = normalizeButtons(raw);
   if (incoming.length === 0) return;
   const existing = new Set<string>([
-    ...staticButtons.value.map((b) => b.name),
-    ...dynamicButtons.value.map((b) => b.name),
+    ...staticButtons.value.map(buttonKey),
+    ...dynamicButtons.value.map(buttonKey),
   ]);
   const added: ScriptButtonEntry[] = [];
   for (const b of incoming) {
-    if (existing.has(b.name)) continue;
-    existing.add(b.name);
+    if (existing.has(buttonKey(b))) continue;
+    existing.add(buttonKey(b));
     added.push(b);
   }
   if (added.length > 0) {
@@ -84,8 +88,8 @@ export function clearCardScriptButtons(): void {
 export function useCardScriptButtons(): ComputedRef<ScriptButtonEntry[]> {
   return computed(() => {
     const merged = new Map<string, ScriptButtonEntry>();
-    for (const b of staticButtons.value) merged.set(b.name, b);
-    for (const b of dynamicButtons.value) merged.set(b.name, b);
+    for (const b of staticButtons.value) merged.set(buttonKey(b), b);
+    for (const b of dynamicButtons.value) merged.set(buttonKey(b), b);
     return Array.from(merged.values()).filter((b) => b.visible);
   });
 }

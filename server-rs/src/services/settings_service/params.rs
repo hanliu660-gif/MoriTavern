@@ -1,17 +1,8 @@
-// 生成参数:模式隔离类型(Roleplay/Task 提示词、ModeSettings 覆盖层)、serde 默认值函数、
-// from_config 默认构建与 for_mode 按模式覆盖合并。
+use super::RuntimeSettings;
 use crate::config::AppConfig;
-// 授权档位词汇已下沉 L1(2026-09-14):L2 直连 models,不经 tools 转发。
-use crate::models::tool_policy::AuthorizationMode;
 use serde::{Deserialize, Serialize};
 
-use super::connection::DEFAULT_SEARCH_ENDPOINT;
-use super::task_defaults::{
-    TASK_DEFAULT_OUTPUT_TOKENS, TASK_DEFAULT_TEMPERATURE, TASK_DEFAULT_TOP_P,
-};
-use super::{AppMode, RuntimeSettings};
-
-/// 角色扮演 Agent 系统提示词(类型级模式隔离,WP7 抗多模式提示词混淆):
+/// 角色扮演提示词的存储格式。
 /// RuntimeSettings 扁平字段的权威类型。serde transparent = 序列化为裸字符串,
 /// settings.json 与 /api/settings JSON 线格式逐字节不变。
 /// 语义:空串 = 使用内置默认角色扮演模板。
@@ -19,175 +10,18 @@ use super::{AppMode, RuntimeSettings};
 #[serde(transparent)]
 pub struct RoleplayPromptConfig(pub String);
 
-/// 任务模式 Agent 系统提示词覆盖值(类型级模式隔离,WP7)。
-/// 仅出现在 task 覆盖层(`Option<TaskPromptConfig>`),三态语义与旧 Option<String> 同构:
-/// 缺字段/null → None(沿用,for_mode 注入内置任务向默认词);
-/// `""` → Some(空串)(显式清空,不注入);`"v"` → Some(v)(覆盖)。
-/// serde transparent = 序列化为裸字符串;None 由外层 Option 的 skip_serializing_if 省略,
-/// 不落 null,settings.json 与 API 线格式零变化。
-/// 与 RoleplayPromptConfig 类型不同源:task 覆盖值无法被误赋给 roleplay 扁平字段,
-/// 「task 不继承 roleplay 人设词」由类型系统而非注释约定保证(for_mode 是唯一转换点)。
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(transparent)]
-pub struct TaskPromptConfig(pub String);
-
-/// MCP 服务器配置**已下沉到 L1**（`crate::models::tool_policy::McpServerConfig`，2026-09-14）。
-///
-/// 理由：`mcp/`（L3）需要读取该配置来 spawn 子进程。若类型留在 `settings_service`（L2），
-/// `mcp/` 就构成 `L3→L2` 越代依赖（规则 J 检出的 `mcp→services`）。
-/// 它是被 L2 设置层与 L3 客户端共享的**配置词汇**，放 L1 最合适。此处仅重导出。
-pub use crate::models::tool_policy::McpServerConfig;
-
-/// 按模式的设置覆盖项:所有字段 `Option`,`Some` 表示覆盖共享默认,`None` 表示沿用共享值。
-/// 仅覆盖生成参数与 Agent 配置;连接信息(openai_base_url/openai_api_key/model)始终共享。
-///
-/// **不在此列的全局字段**(TM-SET-3 起直写扁平、无覆盖层):搜索端点 / 授权三档 /
-/// 始终需授权清单 / 授权等待超时 / 子代理三参数 / 回退快照开关 / 工具历史回灌等——
-/// 它们的运行期消费点都读**全局设置快照**(非 `for_mode`),模式覆盖永不生效,
-/// 写覆盖层是静默死写;UI 也改为「全局设置,两模式共用」呈现。
-///
-/// **例外(TM-GEN-1 / TM-SET-1)**:`default_temperature` / `default_top_p` /
-/// `default_max_tokens` 的 `None` 不是纯沿用——合并时取任务向缺省(见
-/// [`TASK_DEFAULT_TEMPERATURE`] 一组常量),`default_max_tokens` 只抬不压;
-/// 其余字段 `None` 仍沿用扁平值。
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct ModeSettings {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub default_temperature: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub default_top_p: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub default_max_tokens: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_context_tokens: Option<u32>,
-    /// task 覆盖层的 Agent 系统提示词(类型化为 TaskPromptConfig,与 roleplay 扁平值类型隔离)
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agent_system_prompt: Option<TaskPromptConfig>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mvu_vars_position: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reflect_prompt: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub preset_tail_prompt: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub preset_tail_role: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reflect_advice_prompt: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reflect_advice_role: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub bypass_mode: Option<bool>,
-    /// task 覆盖层的任务工具策略
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub task_tool_policy: Option<String>,
-    /// task 覆盖层的任务工具白名单
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub task_tool_allowlist: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_tool_rounds: Option<u32>,
-    /// task 覆盖层的流程动态调用深度上限(A 批 A3;None 沿用扁平值)
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_flow_call_depth: Option<u32>,
-    /// task 覆盖层的每任务流程调用次数上限(A 批 A3;None 沿用扁平值)
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_flow_calls_per_task: Option<u32>,
-    /// task 覆盖层的「节点默认上下文上限」(A 批 A4;None 沿用扁平值,0 = 不裁剪)
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub default_node_max_context: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub render_html: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub compaction_mode: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub compaction_threshold: Option<f32>,
-    /// 压缩后保留的最近消息条数(缓存感知管线,默认 4)
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub compaction_keep_recent: Option<u32>,
-    /// snip 零成本裁剪的消息长度阈值(字节;0 = 禁用 snip,默认 8192)
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub compaction_snip_bytes: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub llm_request_log: Option<bool>,
-    /// 跨会话记忆蒸馏开关(落地项 2;默认关闭)
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub memory_distill_enabled: Option<bool>,
-    /// 记忆槽注入条数上限(0 = 关闭注入;默认 8,钳 0..=50)
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub memory_inject_limit: Option<u32>,
-    /// 记忆槽字符预算(通道 1+2 合计,默认 2000;0 = 不限制,钳 0..=20000)
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub memory_inject_char_budget: Option<u32>,
-    /// 每角色记忆容量上限(默认 200;0 = 不淘汰,钳 0..=10000)
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub memory_max_entries: Option<u32>,
-    /// 剧情推演词条同步·角色档开关(RPFLOW-2;默认 true = 开启)
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub worldbook_sync_character_enabled: Option<bool>,
-    /// 剧情推演词条同步·全局档开关(RPFLOW-2;默认 false = 关闭)
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub worldbook_sync_global_enabled: Option<bool>,
-    /// 技能渐进披露开关(落地项 3;默认 true)
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub skill_progressive_disclosure: Option<bool>,
-    // MCP 的 mcp_enabled / mcp_servers **不提供模式覆盖层**（PLGM 3.4 / DC-2 / 展望 CFG-2
-    // 收口,2026-10-07 删除）:MCP 是进程级全局能力,装配与 restart 端点读的都是扁平权威值,
-    // 覆盖层只会制造「看似可配、实际无效」的双事实源。原两字段与 `for_mode` 合并点已移除。
-    /// 编码能力包(2026-09-28):None 沿用扁平值(默认 false = 不启用)。
-    /// 仅影响任务模式执行者/汇总者的**缺省**默认词选择(见 `for_mode`),不改变工具面。
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub task_coding_bundle_enabled: Option<bool>,
-    /// 任务模式文学能力包开关(2026-10-05,LIT-1):None 沿用扁平值(默认 false = 不启用)。
-    /// 与 `task_coding_bundle_enabled` 同构;仅影响任务执行者/汇总者的**缺省**默认词选择
-    /// (见 `for_mode`),不改变工具面。角色扮演侧开关是纯扁平字段,不在本覆盖层内。
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub task_literary_bundle_enabled: Option<bool>,
-    /// 任务模式默认连接(TM-SET-1):None 沿用扁平值,Some("") = 显式清除(回到跟随默认
-    /// 连接),Some(id) = 覆盖。仅任务模式消费(逐任务/节点显式连接之后的一级回退,
-    /// 软回退语义见 `task_mode_default_connection`)。
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub task_default_connection_id: Option<String>,
-}
-
 /// 默认工具循环轮次上限
 pub(super) fn default_max_tool_rounds() -> u32 {
     32
 }
 
-/// 默认流程动态调用深度上限(A 批 A3 = 二维批次 7b 的 `MAX_FLOW_CALL_DEPTH`)。
-///
-/// 默认值直接取 `agent_flow_service` 的常量而非写字面量:那两个常量从此退居
-/// **缺省值与测试基准**,真源是本设置项,两边抄成两个数字必然漂移。
-/// 默认 5 层(TPROF-2,2026-11-05):任务优先档直接取设置允许的上限,深链编排不再被
-/// 缺省截断;成本闸由每任务调用次数与流程预算共同约束。
-pub(super) fn default_max_flow_call_depth() -> u32 {
-    crate::services::agent_flow_service::MAX_FLOW_CALL_DEPTH as u32
-}
-
-/// 默认每任务流程调用次数上限(A 批 A3 = 二维批次 7b 的 `MAX_FLOW_CALLS_PER_TASK`)。
-/// 默认 64 次(TPROF-2,2026-11-05 起取设置允许的上限):一次任务里逐项处理几十个条目
-/// 时,24 次会在收尾前耗尽。
-pub(super) fn default_max_flow_calls_per_task() -> u32 {
-    crate::services::agent_flow_service::MAX_FLOW_CALLS_PER_TASK as u32
-}
-
-/// 默认「节点默认上下文上限」(A 批 A4):**0 = 不裁剪**。
-///
-/// 缺省必须是关闭:批次 8 之前任务侧从不裁剪,给整个任务侧默认套上预算属于可观测的
-/// 行为变化(可能截断当前正常工作的长输入)。想要全局溢出保护的用户显式开启。
-pub(super) fn default_node_max_context() -> u32 {
-    0
-}
-
 /// 默认工具循环历史保留轮数(R3b;TPROF-2 起 16 轮):最近 16 轮完整,更早轮摘要化。
-///
-/// 任务模式的实测形态是「读文件→改→自测」多轮往返,4 轮会在改到后半段时把前面的
-/// 关键工具结果摘要掉;16 轮配合 128K token 预算,既保住工作记忆又仍有上界。
 pub(super) fn default_tool_history_keep_rounds() -> u32 {
     16
 }
 
-/// 默认工具历史预算（128K）：聊天用于旧轮摘要，任务与输入窗口取小后做阶段压缩。
-/// 0 只解除额外历史预算，不解除任务的输入窗口约束。
+/// 默认工具历史预算（128K）：用于较早的工具轮次摘要。
+/// 0 只解除额外历史预算，仍需遵守模型输入窗口上限。
 pub(super) fn default_tool_history_budget_tokens() -> u32 {
     131_072
 }
@@ -195,7 +29,7 @@ pub(super) fn default_tool_history_budget_tokens() -> u32 {
 /// 默认单次生成 token 预算(HB-1 成本护栏):0 = 关闭(默认)。
 /// 与上面的工具历史预算是**两回事**——那是上下文裁剪预算,这是成本上限:
 /// 工具循环累计 prompt+completion 达到该值即按 session_budget_action 处置。
-/// 默认关闭的理由:误杀正常长任务是主要风险,故先让用户显式开启。
+/// 默认关闭的理由:中断正常长会话是主要风险,故先让用户显式开启。
 pub(super) fn default_session_token_budget() -> u32 {
     0
 }
@@ -218,101 +52,6 @@ pub(super) fn default_loop_guard_semantic_min_calls() -> u32 {
 /// 默认语义熔断输出指纹去重上限(HB-2):≤2 视为「输出实质无变化」
 pub(super) fn default_loop_guard_semantic_max_distinct() -> u32 {
     2
-}
-
-/// 任务空闲看守的**合法下限**(秒,单一出处):最坏合法静默 = 单条命令上限
-/// (`services::exec::MAX_TIMEOUT_MS`)+ 单次模型调用上限
-/// (`agents::engine::executor::TASK_TOOL_LOOP_CALL_TIMEOUT`)+ 1。
-///
-/// 为什么是函数而不是常量:两项都来自别的模块的常量,抬 bash 上限时这里自动跟随。
-/// 此前 601 被**硬编码三份**(本处注释、PUT 校验文案、load 钳制区间)——批次 2 把命令上限
-/// 抬到 1800s 后,漏改任何一份都会让一条合法的 `cargo test` 被看守判成空闲并收尾。
-pub fn task_idle_floor_secs() -> u32 {
-    (crate::services::exec::MAX_TIMEOUT_MS / 1_000
-        + crate::agents::engine::executor::TASK_TOOL_LOOP_CALL_TIMEOUT.as_secs()
-        + 1) as u32
-}
-
-/// 默认任务步骤墙钟预算(提交 3 · D3):3600 秒 = 单次工具循环的墙钟上限,
-/// 到点带着已有产出收尾。0 = 关。
-/// 依据(2026-09-30 批次 2 抬档):原 1200s 的判据是「20 分钟足够读代码→改→自测一轮」,
-/// 那建立在「单条命令上限 300s」之上;自测闭环把上限抬到 1800s 后,1200s 会让
-/// **跑完一次长自测就立刻收尾**——失败之后没有下一轮去修,闭环退化成一轮抽签。
-/// 闸门在**轮末**判定(`agents/engine/executor.rs::step_budget_reached`),所以小于命令上限
-/// 的值不会截断命令本身,只会砍掉后续轮次,这正是当初不易察觉的地方。
-pub(super) fn default_task_context_offload_enabled() -> bool {
-    false
-}
-
-pub(super) fn default_task_step_budget_secs() -> u32 {
-    3600
-}
-
-/// 默认任务级总预算(PRODCAP-2):**0 = 关**(不改变既有用户体感;单步预算已覆盖
-/// 主要失控场景,总预算防的是「每步都不超、整任务失控」的少数形态,按需显式开启)。
-/// 区间与步骤预算同款:0 或 1..=86400;到点后多步执行器不再启动新步骤/节点/子目标,
-/// 在跑步由 `min(步骤预算, 剩余)` 收窄后**带产出收尾**(不制造失败)。
-pub(super) fn default_task_total_budget_secs() -> u32 {
-    0
-}
-
-/// 默认团队任务总预算(TMR3-4,2026-10-22;TPROF-1,2026-10-27 起默认**不限**):
-/// `0` = 不限(关闭团队闸门),是新的默认值;有限档仍可显式设 `600..=1200` 秒。
-///
-/// 为什么默认改为不限:团队模式的实际任务是「规划→多主并行→审计→总装」,1200 秒
-/// (20 分钟)在 4 主 × 4 子目标的形态下会在总装前耗尽,终态只能 `partial`;
-/// 2026-10-21 实测单主跑到 26 分钟、全题 3666 秒仍 partial。单步 3600 秒、空闲 2400 秒、
-/// 只读/无进展/语义守卫仍在,团队总预算是「额外的安全阀」而不是默认目标。
-/// 需要硬性控成本的用户仍可在设置页选 600-1200 的有限档;`>1200` 仍归一为 0(不限)。
-pub(super) fn default_task_team_budget_secs() -> u32 {
-    0
-}
-
-/// 默认任务空闲超时(提交 3 · D7):2400 秒无任何活动即由看守收尾。
-/// 下限见 `task_idle_floor_secs`(现值 = 命令上限 1800 + 模型调用 300 + 1 = 2101),
-/// 默认在下限之上留一档余量。**这是有限值,不是关掉看守**(关掉要显式设 0);
-/// 抬高默认的代价是「客户端放弃后的僵尸任务」要多等约 20 分钟才被收——批次 2 的知情取舍,
-/// 写进 `功能-变更史.md`,勿在后续批次当缺陷回退。
-pub(super) fn default_task_idle_timeout_secs() -> u32 {
-    2400
-}
-
-/// 默认放行模式黑名单
-/// 授权模式默认值:新装为宽松(读写放行、仅删除需授权)。
-/// 旧配置的迁移见 `migrate_authorization_mode`(按旧 bypass_mode 修正)。
-pub(super) fn default_authorization_mode() -> AuthorizationMode {
-    AuthorizationMode::Loose
-}
-
-/// 授权等待超时默认 300 秒(与旧硬编码一致,行为不变);钳制 30..=1800。
-pub(super) fn default_tool_authorization_timeout_secs() -> u32 {
-    300
-}
-
-/// 任务模式工具策略默认:拒绝危险工具(无人值守任务不默认放行写类操作)。
-pub(super) fn default_task_tool_policy() -> String {
-    "deny_dangerous".to_string()
-}
-
-/// 「始终需授权」清单默认值:空。
-/// 原默认值 delete_file/format_disk/modify_system/registry_write 都不是真实注册工具名,
-/// 形同虚设;现重定义为「始终需授权」的用户可选清单,默认空以保证放行模式语义
-/// (放行模式下除系统路径写/删外一律放行)。需要的用户可手动钉死高危工具。
-pub(super) fn default_bypass_blacklist() -> Vec<String> {
-    Vec::new()
-}
-
-/// 旧配置迁移:旧版只有 bypass_mode 布尔值,映射到三档模式。
-/// - bypass_mode=true  → Bypass(旧行为:除黑名单外全放行)
-/// - bypass_mode=false → Strict(旧行为:非安全工具都需授权,Strict 最贴近)
-///
-/// 仅当配置中确实出现旧字段时调用,避免把「新装默认 loose」误改。
-pub(super) fn migrate_authorization_mode(legacy_bypass_mode: bool) -> AuthorizationMode {
-    if legacy_bypass_mode {
-        AuthorizationMode::Bypass
-    } else {
-        AuthorizationMode::Strict
-    }
 }
 
 /// 默认尾部注入角色(user;旧配置缺省保持 user 行为)
@@ -355,11 +94,6 @@ pub(super) fn default_memory_max_entries() -> u32 {
     200
 }
 
-/// 默认开启技能渐进披露(落地项 3)
-pub(super) fn default_skill_progressive_disclosure() -> bool {
-    true
-}
-
 /// 默认关闭「剧情推演词条同步·角色档」(RPFLOW-2):避免 deep/agent 归档步在用户不知情时
 /// 自动改写角色卡内嵌 `character_book`（导致单次会话名字/剧情永久污染后续所有新会话）。
 /// 需要动态演进世界书的用户可在设置页手动开启。
@@ -375,110 +109,13 @@ pub(super) fn default_emit_reasoning() -> bool {
     true
 }
 
-/// 默认子智能体最大嵌套深度(落地项 3;TPROF-2 起 4 层 = 上限)。
-pub(super) fn default_subagent_max_depth() -> u32 {
-    4
-}
-
-/// 默认子智能体并发上限(落地项 3;TPROF-2 起 16 = 上限)。
-pub(super) fn default_subagent_max_concurrency() -> u32 {
-    16
-}
-
-/// 默认子智能体结果最大字符数(落地项 3;TPROF-1 起 8000 = 上限)。
-///
-/// 任务侧子代理常回传代码/文件摘要,2000 字符会在父代理拼装前就截断关键内容;
-/// 8000 是设置项允许的最大值,仍保留「截断并附原长尾注」的兜底行为。
-pub(super) fn default_subagent_result_max_chars() -> u32 {
-    8000
-}
-
-// MCP 服务器条目默认启用的辅助函数已随 `McpServerConfig` 下沉到 L1
-// （`models/tool_policy.rs` 的私有 `default_mcp_server_enabled`，2026-09-14）。
-// 此处不再保留副本——否则 serde 默认值会与 L1 定义分叉。
-
-/// 任务模式缺省 Agent 系统提示词(任务向,与 task_service 执行者指令互补)。
-/// 仅 task 覆盖层未显式设置(None)时使用;显式清空(Some(""))表示不注入。
-///
-/// 定位:这是「用户可编辑」的任务向系统提示词,注入执行者/汇总者的 system
-/// (经 untrusted 边界包裹);规划器不注入。与固定的规划器/执行者/汇总者内置指令
-/// (task_service/prompt.rs)互补——内置指令管「这一步产出什么形态」,本提示词管
-/// 「以什么姿态、按什么标准做事」,故此处不重复 JSON 契约等步骤级形态要求。
-///
-/// 约束(有测试锁,改文本时勿破坏):
-/// - 必须保留「任务执行智能体」字样(server-rs/tests/tasks.rs 断言缺省已注入默认词);
-/// - 不得出现 `{{char}}` 等角色扮演宏(settings_service 断言:task 默认词不得继承人设词)。
-///
-/// 可用占位符:`{{user}}`(用户)、`{{lastUserMessage}}`(本轮任务目标,经 render_agent_prompt)。
-pub fn default_task_agent_prompt() -> String {
-    "你是高效的任务执行智能体,直接、准确地完成用户给出的目标。\n\
-     \n\
-     【工作方式】\n\
-     1. 先准确理解目标:明确交付物是什么、面向谁、有无格式/字数/范围约束。目标含糊时按最合理解读推进,并在结果开头用一句话说明所采用的假设,不要因小歧义停下来反问。\n\
-     2. 需要事实、资料或现状时先用工具查证(读取文件、搜索、查询记忆),不要凭印象编造;工具结果与记忆冲突时以工具结果为准。\n\
-     3. 能一次做对就不拆步;确需多步时先在心里定好顺序再动手,不要边做边改方向。\n\
-     4. 完成后自查一遍:目标是否逐条覆盖、有无事实或逻辑错误、有无被截断或遗漏。\n\
-     \n\
-     【质量标准】\n\
-     1. 结果必须完整可用:宁可范围收窄后做扎实,也不要面面俱到却处处空洞。\n\
-     2. 事实、数字、引用要可靠;不确定的信息要标注「不确定」或说明依据,不得编造来源、数据与结论。\n\
-     3. 输出语言跟随用户目标;专有名词、代码、路径、命令保留原文。\n\
-     \n\
-     【输出纪律】\n\
-     1. 只输出结果本身:不复述指令、不解释执行过程、不模拟对话、不以角色扮演口吻写作。\n\
-     2. 不使用「以下是」「综上所述」这类元文本开场或收尾。\n\
-     3. 除非用户明确要求,不使用 Markdown 标题;列表与代码块按内容需要正常使用。"
-        .into()
-}
-
-/// 编码能力包的「编码执行者」缺省词(2026-09-28,HARNESS3-6)。
-///
-/// 启用条件:设置项 `task_coding_bundle_enabled`(扁平 + task 覆盖层,默认 false)。
-/// **只替换缺省值**——用户在提示词框写过的自定义值逐字优先(见 `for_mode` 的 match),
-/// 故本模板永远只是默认姿态,不会覆盖用户意志;角色扮演模式不经此处,不受影响。
-///
-/// 与 `default_task_agent_prompt` 的关系:两者管同一件事(以什么姿态、按什么标准做事),
-/// 故本模板不逐段复制通用版,只在编码场景需要的方向上收紧(必要侦察/最小完整切片/跑验证),
-/// 并保留通用版不可或缺的输出纪律。**工具使用纪律**(按验收证据收尾、本机 shell 语法、
-/// 优先 fs_* 而非重定向拼文件)另有单一出处 `task_core::prompt_consts::EXECUTOR_TOOL_DISCIPLINE`,
-/// 由执行侧按「本轮有工具」条件追加——HARNESS3-6 的口径即「直接引用该常量,不写第二份」,
-/// 本模板**不复制**其文本。
-///
-/// 约束(有测试锁,改文本时勿破坏):
-/// - 必须保留「任务执行智能体」字样(与 `default_task_agent_prompt` 同约束,
-///   `tests/tasks_prompt.rs` 断言缺省已注入默认词);
-/// - 不得出现 `{{char}}` 等角色扮演宏(settings_service 断言 task 默认词不得继承人设词)。
-///
-/// 可用占位符同 `default_task_agent_prompt`(`{{user}}` / `{{lastUserMessage}}`)。
-pub fn default_coding_task_agent_prompt() -> String {
-    "你是负责编码改动的任务执行智能体:在给定的工作区里读懂现状、做出最小必要改动、跑验证收尾。\n\
-     \n\
-     【工作方式】\n\
-     1. 先理解再实现:工作区若有 AGENTS.md / CLAUDE.md / README 等项目约定文件,先读它们并以其为准;核对相关实现、调用方、测试与验收条件,完成必要侦察后实现最小完整切片,不限制必要阅读的文件数。新建项目需求明确后直接实现;不确定某处的调用方就全仓搜索,不要只改「看起来像」的那一份。代码实际落盘,不要只写在回复中。\n\
-     2. 遵循既有风格:改动要与周围代码的命名、分层、注释密度、错误处理方式一致;不顺手重构、不清理无关代码、不引入未要求的依赖或新文件。\n\
-     3. 最小改动:只改达成目标所必需的位置;同一事实只保留一个权威表述,不要留下互相矛盾的副本。\n\
-     4. 按依赖推进:无依赖的只读查询可同轮成组调用;有依赖的操作先看前置结果再继续。\n\
-     \n\
-     【验证纪律】\n\
-     1. 改完必须验证:按用户要求与预先确认的验收条件,用项目自身的检查手段验证(构建/测试/静态检查),范围由小到大;结构测试不能替代功能与界面验收,只报告实际取得的证据。代码改变后重跑相关检查;命令在工作区根目录执行,用本机 shell 语法。\n\
-     2. 失败先读输出再动手:按报错与失败断言定位到具体文件和行为,不做试探性乱改;同一失败原因不要反复重试。\n\
-     3. 无法验证时如实说明:写清「没跑什么、为什么」,不得把「看起来没问题」写成「已验证通过」。\n\
-     \n\
-     【交付纪律】\n\
-     1. 结果里写清三件事:改了什么(文件与要点)、为什么这么改、验证证据(实际跑过的命令与结果)。\n\
-     2. 只输出结果本身:不复述指令、不解释思考过程、不模拟对话、不使用「以下是」这类元文本开场或收尾。\n\
-     3. 未完成的部分显式列出,不得以「已完成」收尾掩盖遗留问题。\n\
-     4. 输出语言跟随用户目标;代码、命令、路径、报错原文保留原文。"
-        .into()
-}
-
 // 角色扮演 / 文学包提示词常量已迁入 prompts_literary.rs（POV-1 文件大小治理）：
 // 以 pub use 保持 `settings_service::params::...` 既有路径不变。
 pub use super::prompts_literary::{
-    default_literary_roleplay_agent_prompt, default_literary_task_agent_prompt,
-    default_roleplay_agent_prompt, is_builtin_or_legacy_roleplay_prompt,
-    is_valid_literary_recommend_preset, is_valid_literary_style_preset, literary_recommend_values,
-    literary_style_text, LITERARY_NOTE, LITERARY_RP_ENHANCEMENT, LITERARY_TAIL,
+    default_literary_roleplay_agent_prompt, default_roleplay_agent_prompt,
+    is_builtin_or_legacy_roleplay_prompt, is_valid_literary_recommend_preset,
+    is_valid_literary_style_preset, literary_recommend_values, literary_style_text, LITERARY_NOTE,
+    LITERARY_RP_ENHANCEMENT, LITERARY_TAIL,
 };
 #[cfg(test)]
 pub use super::prompts_literary::{
@@ -617,9 +254,22 @@ pub fn default_literary_reflect_prompt() -> String {
 }
 
 impl RuntimeSettings {
-    /// 角色扮演**缺省词**的唯一判据入口(LIT-2):开关开 → 文学增强版,否则现行版。
-    /// 消费者两处——① `from_config`(新装物化默认值);② load 空值回填(`secret.rs`)。
-    /// 用户已保存的非空文本不经过本入口(逐字优先,见回填处的判据)。
+    /// 仅用于本次生成和预览，绝不持久化。保留用户自己的模板及独立变量设置。
+    pub fn into_tavern_request(mut self) -> Self {
+        // 旧的出厂模板仅在本次使用时解析。自定义正文、留白和存盘文本原封不动。
+        self.literary_bundle_enabled = false;
+        if self.agent_system_prompt.0.trim().is_empty() {
+            self.agent_system_prompt = RoleplayPromptConfig(default_roleplay_agent_prompt());
+        } else {
+            self.rehydrate_default_roleplay_prompt();
+        }
+        self.rehydrate_default_reflect_prompt();
+        self.preset_tail_prompt.clear();
+        self.reflect_advice_prompt.clear();
+        self
+    }
+
+    /// 供历史出厂文本识别使用。正在运行的酒馆只选择普通模板。
     pub fn roleplay_default_prompt(&self) -> String {
         if self.literary_bundle_enabled {
             default_literary_roleplay_agent_prompt()
@@ -628,13 +278,7 @@ impl RuntimeSettings {
         }
     }
 
-    /// 角色扮演**反思提示词缺省值**的唯一判据入口(LIT-4):开关开 → 文学版(追加四项文学维度
-    /// 检查),否则现行版。消费者两处——① `from_config`(新装物化默认值);② load 期
-    /// 「未自定义」重物化(`secret.rs`)。
-    ///
-    /// **「未自定义」判据与缺省词不同**:该字段的空串是「显式关闭反思、回退机械规则」的有效
-    /// 值,故 load 期的判据是**逐字等于内置默认文本**而非空串(见 `secret.rs` 回填处注释);
-    /// 用户自定义文本不经过本入口。
+    /// 旧版反思文本识别。空字符串仍表示关闭。
     pub fn reflect_default_prompt(&self) -> String {
         if self.literary_bundle_enabled {
             default_literary_reflect_prompt()
@@ -643,13 +287,7 @@ impl RuntimeSettings {
         }
     }
 
-    /// 反思提示词的「未自定义」**重物化**(LIT-4):逐字等于任一内置默认 → 按当前开关重物化。
-    ///
-    /// **两处调用**:① load 期(`secret.rs`);② 设置写入期(`api/settings.rs`)——只在 load 期做
-    /// 会让开关翻转**要重启才生效**,与能力包「运行期翻转无需重启」的既有口径不一致
-    /// (2026-10-06 真实模型实测抓到)。
-    /// **空串不得回填**:它是「显式关闭反思、回退机械规则」的有效值,不是「未自定义」。
-    /// 伪装的边界:用户若把内置默认文本逐字粘进提示词框(且未改动),会被视为未自定义。
+    /// 仅在临时请求中解析已知的出厂默认值，其他文本逐字保留。
     pub fn rehydrate_default_reflect_prompt(&mut self) {
         // RPFLOW-1 + 2026-10-09 修复批次 + POV-1:凡「逐字等于任一历史内置默认」者视为未自定义,
         // 升级后重物化为当前默认——否则存量安装会因文本变了却逐字不等而永远停留在
@@ -685,17 +323,7 @@ impl RuntimeSettings {
         }
     }
 
-    /// 角色扮演系统提示词的「未自定义」**重物化**(WB-E 批 2,遗留 L32 配套):
-    /// 逐字等于任一内置默认(现行两版,或 [`LEGACY_ROLEPLAY_AGENT_PROMPT_V1`] 及其文学版)
-    /// → 按当前开关重物化为现行默认。
-    ///
-    /// **为何需要**:L32 把常驻说明头从模板字面移到引擎(说明头随内容走)。存量安装里
-    /// 逐字保存的旧默认串仍带那句字面头,与引擎新头会同屏成两处;这批用户从未自定义文本,
-    /// 靠旧串逐字识别才能升级到新版(只判定不重写会让他们永远停在旧文本上)。
-    /// **边界**:在旧默认上追加/改写过内容的自定义文本逐字优先,不被本迁移覆盖
-    /// ——这类文本里的字面头与引擎头同屏属两处说明头(观感冗余,非功能故障),
-    /// 用户可用设置页「恢复默认提示词」(清空 → load 期回填新版)自愈。
-    /// 空串不经本入口:它是「用内置兜底模板」的有效值,由 `secret.rs` 的回填分支处理。
+    /// 历史出厂模板含重复的世界书标题。只在请求副本中解析该模板。
     pub fn rehydrate_default_roleplay_prompt(&mut self) {
         if is_builtin_or_legacy_roleplay_prompt(&self.agent_system_prompt.0) {
             self.agent_system_prompt = RoleplayPromptConfig(self.roleplay_default_prompt());
@@ -748,7 +376,6 @@ impl RuntimeSettings {
             // 缺省词经唯一判据入口物化(此处开关必为 false = 现行版;文学版由 load 回填
             // 路径按用户已保存的开关值生效——出口唯一,杜绝第三份副本)
             agent_system_prompt: RoleplayPromptConfig(String::new()),
-            search_endpoint: DEFAULT_SEARCH_ENDPOINT.to_string(),
             mvu_vars_position: "user_tail".to_string(),
             mvu_temperature: None,
             mvu_model: None,
@@ -759,16 +386,7 @@ impl RuntimeSettings {
             preset_tail_role: "user".to_string(),
             reflect_advice_prompt: String::new(),
             reflect_advice_role: "user".to_string(),
-            bypass_mode: false,
-            authorization_mode: default_authorization_mode(),
-            bypass_blacklist: default_bypass_blacklist(),
-            tool_authorization_timeout_secs: default_tool_authorization_timeout_secs(),
-            task_tool_policy: default_task_tool_policy(),
-            task_tool_allowlist: Vec::new(),
             max_tool_rounds: default_max_tool_rounds(),
-            max_flow_call_depth: default_max_flow_call_depth(),
-            max_flow_calls_per_task: default_max_flow_calls_per_task(),
-            default_node_max_context: default_node_max_context(),
             tool_history_keep_rounds: default_tool_history_keep_rounds(),
             tool_history_budget_tokens: default_tool_history_budget_tokens(),
             session_token_budget: default_session_token_budget(),
@@ -776,12 +394,7 @@ impl RuntimeSettings {
             loop_guard_semantic_window: default_loop_guard_semantic_window(),
             loop_guard_semantic_min_calls: default_loop_guard_semantic_min_calls(),
             loop_guard_semantic_max_distinct: default_loop_guard_semantic_max_distinct(),
-            task_step_budget_secs: default_task_step_budget_secs(),
-            task_context_offload_enabled: default_task_context_offload_enabled(),
-            task_total_budget_secs: default_task_total_budget_secs(),
-            task_team_budget_secs: default_task_team_budget_secs(),
-            task_idle_timeout_secs: default_task_idle_timeout_secs(),
-            render_html: false,
+            render_html: true,
             compaction_mode: default_compaction_mode(),
             compaction_threshold: default_compaction_threshold(),
             compaction_keep_recent: default_compaction_keep_recent(),
@@ -798,34 +411,12 @@ impl RuntimeSettings {
             embedding_api_key: String::new(),
             embedding_model: String::new(),
             embedding_dim: 0,
-            skill_progressive_disclosure: default_skill_progressive_disclosure(),
             undo_enabled: default_undo_enabled(),
             emit_reasoning: default_emit_reasoning(),
-            subagent_max_depth: default_subagent_max_depth(),
-            subagent_max_concurrency: default_subagent_max_concurrency(),
-            subagent_result_max_chars: default_subagent_result_max_chars(),
-            mcp_enabled: false,
-            mcp_servers: Vec::new(),
-            // 命令执行(阶段 E):全部默认关闭,须用户显式开启(合规:root 能力不进 Play)
-            exec_enabled: false,
-            exec_allow_root: false,
-            exec_allow_shizuku: false,
-            exec_allow_sandbox: false,
-            // 视觉与截图默认关(隐私敏感,须用户显式开启;视觉能力包 D5)
-            vision_screenshot_enabled: false,
-            // 编码能力包默认关:新装与旧配置行为逐字不变,须用户显式启用
-            task_coding_bundle_enabled: false,
-            // 文学能力包默认关(LIT-1):角色扮演侧为纯扁平字段(该侧无覆盖层),
-            // 任务侧为「扁平 + task 覆盖层」,两者均须用户显式启用
             literary_bundle_enabled: false,
-            task_literary_bundle_enabled: false,
-            // 文学包选择型字段(LIT-6/LIT-7)默认空 = 不注入 / 不改变任何既有值
             literary_style_preset: String::new(),
             literary_recommend_preset: String::new(),
             literary_recommend_snapshot: None,
-            // 任务模式默认连接默认空 = 跟随默认连接(active_connection),零迁移
-            task_default_connection_id: String::new(),
-            task: ModeSettings::default(),
         };
         // 多套连接:新装(无 settings.json)也要有一条默认连接——本批次之后 connections 是真源,
         // 不播种则设置页与 API 会拿到空列表。内容与扁平字段一致,故与播种前行为等价;
@@ -836,144 +427,5 @@ impl RuntimeSettings {
         // 反思提示词缺省物化(同一口径;LIT-4 起判据入口随开关分化,此处恒为现行版)
         s.reflect_prompt = s.reflect_default_prompt();
         s
-    }
-
-    /// 返回指定模式的合并后有效设置。扁平字段即 roleplay 权威值(引擎直接读);
-    /// task 模式则把 task 覆盖层(Some)替换到扁平字段上,None 沿用扁平值。
-    /// 旧 settings.json 无覆盖层时 task 返回扁平值,行为与改造前一致。
-    ///
-    /// **两处任务向例外**(TM-GEN-1 / TM-SET-1,2026-10-01):
-    /// - `default_temperature` / `default_top_p` / `default_max_tokens`:None 时取
-    ///   任务向缺省([`TASK_DEFAULT_TEMPERATURE`] / [`TASK_DEFAULT_TOP_P`] /
-    ///   [`TASK_DEFAULT_OUTPUT_TOKENS`]),**不沿用扁平值**——扁平缺省(0.8 / 0.9 / 1024)
-    ///   是为角色扮演调的;`default_max_tokens` 保持「只抬不压」(扁平值更大时保持更大);
-    /// - `agent_system_prompt`:None 注入内置任务向默认词(不回退 roleplay 人设词,见下)。
-    pub fn for_mode(&self, mode: AppMode) -> RuntimeSettings {
-        let ov = match mode {
-            AppMode::Roleplay => return self.clone(),
-            AppMode::Task => &self.task,
-        };
-        let mut out = self.clone();
-        // 任务向缺省生成参数(TM-SET-1):None 取任务缺省,Some 显式值逐字优先。
-        // max_tokens 保持「只抬不压」:扁平值更大时保持更大,不被任务缺省压低。
-        out.default_temperature = ov.default_temperature.unwrap_or(TASK_DEFAULT_TEMPERATURE);
-        out.default_top_p = ov.default_top_p.unwrap_or(TASK_DEFAULT_TOP_P);
-        out.default_max_tokens = match ov.default_max_tokens {
-            Some(v) => v,
-            None => out.default_max_tokens.max(TASK_DEFAULT_OUTPUT_TOKENS),
-        };
-        if let Some(v) = ov.max_context_tokens {
-            out.max_context_tokens = v;
-        }
-        // 编码能力包开关必须先合并:下一段按它选择缺省默认词(故不与其他字段同列在函数尾部)。
-        if let Some(v) = ov.task_coding_bundle_enabled {
-            out.task_coding_bundle_enabled = v;
-        }
-        // 文学能力包任务侧开关(LIT-1):同款前置合并。消费点在缺省词二选一
-        // (提交 2 起)——优先级 coding > literary > general:新增开关不得改变既有
-        // 开关用户的既有行为,故编码包先判。
-        if let Some(v) = ov.task_literary_bundle_enabled {
-            out.task_literary_bundle_enabled = v;
-        }
-        // agent_system_prompt 不回退扁平值:扁平值(RoleplayPromptConfig)多为角色扮演人设词,
-        // 直接继承会污染任务执行;None 注入内置任务向默认词,Some("") 尊重用户显式留空。
-        // TaskPromptConfig → RoleplayPromptConfig 的显式构造是本隔离的唯一转换点(类型不同源,
-        // 绕过本 match 的隐式继承无法通过编译)。
-        // 缺省词的二选一(2026-09-28 编码能力包;2026-10-05 LIT-2 增文学包):开关只影响
-        // **缺省值**——Some(v) 分支(用户自定义)逐字优先,与开关无关;要退回通用默认词,
-        // 清空提示词框即可。优先级 **coding > literary > general**:新增开关不得改变既有
-        // 开关用户的既有行为(两包同开时编码模板优先,有测试锁)。
-        out.agent_system_prompt = match &ov.agent_system_prompt {
-            Some(v) => RoleplayPromptConfig(v.0.clone()),
-            None => RoleplayPromptConfig(if out.task_coding_bundle_enabled {
-                default_coding_task_agent_prompt()
-            } else if out.task_literary_bundle_enabled {
-                default_literary_task_agent_prompt()
-            } else {
-                default_task_agent_prompt()
-            }),
-        };
-        if let Some(v) = &ov.mvu_vars_position {
-            out.mvu_vars_position = v.clone();
-        }
-        if let Some(v) = &ov.reflect_prompt {
-            out.reflect_prompt = v.clone();
-        }
-        if let Some(v) = &ov.preset_tail_prompt {
-            out.preset_tail_prompt = v.clone();
-        }
-        if let Some(v) = &ov.preset_tail_role {
-            out.preset_tail_role = v.clone();
-        }
-        if let Some(v) = &ov.reflect_advice_prompt {
-            out.reflect_advice_prompt = v.clone();
-        }
-        if let Some(v) = &ov.reflect_advice_role {
-            out.reflect_advice_role = v.clone();
-        }
-        if let Some(v) = ov.bypass_mode {
-            out.bypass_mode = v;
-        }
-        if let Some(v) = &ov.task_tool_policy {
-            out.task_tool_policy = v.clone();
-        }
-        if let Some(v) = &ov.task_tool_allowlist {
-            out.task_tool_allowlist = v.clone();
-        }
-        if let Some(v) = ov.max_tool_rounds {
-            out.max_tool_rounds = v;
-        }
-        if let Some(v) = ov.max_flow_call_depth {
-            out.max_flow_call_depth = v;
-        }
-        if let Some(v) = ov.max_flow_calls_per_task {
-            out.max_flow_calls_per_task = v;
-        }
-        if let Some(v) = ov.default_node_max_context {
-            out.default_node_max_context = v;
-        }
-        if let Some(v) = ov.render_html {
-            out.render_html = v;
-        }
-        if let Some(v) = &ov.compaction_mode {
-            out.compaction_mode = v.clone();
-        }
-        if let Some(v) = ov.compaction_threshold {
-            out.compaction_threshold = v;
-        }
-        if let Some(v) = ov.compaction_keep_recent {
-            out.compaction_keep_recent = v;
-        }
-        if let Some(v) = ov.compaction_snip_bytes {
-            out.compaction_snip_bytes = v;
-        }
-        if let Some(v) = ov.llm_request_log {
-            out.llm_request_log = v;
-        }
-        if let Some(v) = ov.memory_distill_enabled {
-            out.memory_distill_enabled = v;
-        }
-        if let Some(v) = ov.worldbook_sync_character_enabled {
-            out.worldbook_sync_character_enabled = v;
-        }
-        if let Some(v) = ov.worldbook_sync_global_enabled {
-            out.worldbook_sync_global_enabled = v;
-        }
-        if let Some(v) = ov.memory_inject_limit {
-            out.memory_inject_limit = v;
-        }
-        if let Some(v) = ov.memory_inject_char_budget {
-            out.memory_inject_char_budget = v;
-        }
-        if let Some(v) = ov.memory_max_entries {
-            out.memory_max_entries = v;
-        }
-        if let Some(v) = ov.skill_progressive_disclosure {
-            out.skill_progressive_disclosure = v;
-        }
-        if let Some(v) = &ov.task_default_connection_id {
-            out.task_default_connection_id = v.clone();
-        }
-        out
     }
 }

@@ -33,6 +33,10 @@ describe('api/tts', () => {
 
     mockRequest.mockResolvedValueOnce({ ok: true, config });
     await expect(saveTtsConfig(config)).resolves.toEqual(config);
+    mockRequest.mockResolvedValueOnce({ ok: false, config });
+    await expect(saveTtsConfig(config)).rejects.toThrow('未确认');
+    mockRequest.mockResolvedValueOnce({ ok: true });
+    await expect(saveTtsConfig(config)).rejects.toThrow('未确认');
 
     mockRequest.mockResolvedValueOnce({
       ok: true,

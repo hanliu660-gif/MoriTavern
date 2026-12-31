@@ -5,14 +5,13 @@ import { useChatStore } from './chat';
 import { useCharacterStore } from './character';
 import { useModelConnStore } from './modelConn';
 import { useGenSettingsStore } from './genSettings';
-import { useTaskStore } from './task';
 import { useUiPrefsStore } from './uiPrefs';
 import { useResourcesStore } from './resources';
 import { useRegexScriptsStore } from './regexScripts';
 
 // store.ts 兼容门面测试:门面 useAppStore('app') 组合 stores/ 各子 store,
 // 导出与原单一 store 完全相同的键集合。此处锁定三件事:
-// 1) 原导出键一个不少(防漏转发);
+// 1) 酒馆导出键一个不少(防漏转发);
 // 2) 状态/派生字段与子 store 是同一响应式源(双向穿透);
 // 3) 动作按函数引用转发(与子 store 同一函数,非包装)。
 
@@ -27,52 +26,43 @@ vi.stubGlobal('localStorage', {
   get length() { return memStorage.size; },
 });
 
-/** 原单一 store 返回块的全部状态与派生键(拆分前 store.ts :1197-1294) */
+/** 保留酒馆状态与派生键(拆分前 store.ts :1197-1294) */
 const STATE_KEYS = [
   'characters', 'currentCharacterId', 'currentSessionId', 'sessions', 'messages', 'generating',
   'agent', 'connStatus', 'connMessage', 'lastUsage', 'contextTokens',
-  'settingsOpen', 'promptsOpen', 'agentPanelOpen', 'agentMode', 'authorizationMode',
-  'authorizationAlwaysRequired', 'toolAuthorizationTimeoutSecs', 'taskToolPolicy', 'taskToolAllowlist',
+  'settingsOpen', 'agentPanelOpen', 'agentMode',
   'cacheZeroStreak', 'sessionTotalTokens', 'globalTotalTokens', 'splashDone',
   'temperature', 'topP', 'maxTokens', 'maxContextTokens', 'maxToolRounds',
   'compactionMode', 'compactionThreshold', 'compactionKeepRecent', 'compactionSnipBytes',
   'memoryDistillEnabled', 'memoryInjectLimit', 'memoryInjectCharBudget', 'memoryMaxEntries',
-  'skillProgressiveDisclosure',
-  'subagentMaxDepth', 'subagentMaxConcurrency', 'subagentResultMaxChars', 'undoEnabled',
+  'undoEnabled',
   'model', 'models', 'searchQuery',
-  'appMode', 'tasks', 'currentTaskId', 'currentTask', 'currentTaskUsage', 'globalTaskUsage',
-  'taskCalls', 'callTraceOpen', 'taskRunMode',
   'worldBooks', 'worldBooksOpen', 'quickReplies', 'quickRepliesOpen',
-  'audio', 'audioOpen', 'assetsOpen', 'skills', 'contractsOpen', 'scriptsOpen',
-  'macrosOpen', 'eventLog', 'eventsOpen', 'optimizeOpen', 'memoryOpen', 'repoIndexOpen',
-  'agentSystemPrompt', 'searchEndpoint', 'mvuVarsPosition', 'reflectPrompt',
+  'audio', 'audioOpen', 'imageGalleryOpen', 'scriptsOpen',
+  'macrosOpen', 'eventLog', 'eventsOpen', 'optimizeOpen', 'memoryOpen',
+  'agentSystemPrompt', 'mvuVarsPosition', 'reflectPrompt',
   'presetTailPrompt', 'presetTailRole', 'reflectAdvicePrompt', 'reflectAdviceRole',
-  'promptInject', 'agentFlowLibrary',
-  'renderHtml', 'currentScriptHash', 'currentScriptAuthorized', 'scriptAuthorizations',
-  'chatRecordsOpen', 'mvuVariables', 'initVarEntries',
+  'promptInject',
+  'renderHtml', 'currentScriptHash', 'currentScriptAuthorized', 'importedScriptCheckPending', 'scriptAuthorizations',
+  'mvuVariables', 'initVarEntries',
   'currentCharacter', 'currentGreetings', 'currentCharacterName', 'filteredCharacters',
 ] as const;
 
-/** 原单一 store 返回块的全部动作键(拆分前 store.ts :1295-1361) */
+/** 保留酒馆动作键(拆分前 store.ts :1295-1361) */
 const ACTION_KEYS = [
-  'loadCharacters', 'selectCharacter', 'loadSessions', 'newSession', 'switchGreeting',
+  'loadCharacters', 'retryDataLoad', 'selectCharacter', 'loadSessions', 'newSession', 'switchGreeting',
   'switchSession', 'loadHistory', 'loadTokenTotals', 'updateContextTokens',
   'uploadCharacter', 'deleteCharacter',
-  'authorizeCurrentCharacterScripts', 'revokeCharacterScripts', 'isCharacterScriptAuthorized',
+  'authorizeCurrentCharacterScripts', 'revokeCharacterScripts', 'isCharacterScriptAuthorized', 'resetImportedScriptAuthorizations',
   'updateCharacterPrompt',
   'sendMessage', 'onSseEvent', 'stop',
   'testConnection', 'loadModel', 'loadModels', 'switchModel',
   'loadSettings', 'saveSettings', 'compactCurrentChat', 'clearCurrentCompaction',
-  'loadPromptInject', 'savePromptInjectConfig',
-  'loadAgentFlow', 'saveAgentFlowConfig', 'selectAgentFlow', 'deleteAgentFlow',
+  'loadPromptInject', 'activateDefaultPreset',
   'removeMessage', 'updateMessage', 'resendMessage', 'regenerateMessage', 'swipeMessage',
   'clearCurrentChat', 'exportCurrentChat',
   'loadWorldBooks', 'uploadWorldBook', 'updateWorldBook', 'deleteWorldBook',
-  'openSidebar', 'setAppMode', 'loadTasks', 'loadGlobalTaskUsage', 'createTask', 'selectTask', 'loadTaskDetail',
-  'runTask', 'stopTask', 'deleteTask', 'startTaskPolling', 'stopTaskPolling', 'loadTaskCalls',
-  'approveTask',
-  'loadQuickReplies', 'loadAudio', 'saveAudioSettings', 'saveAudioPlaylist',
-  'loadSkills', 'importSkillsFile', 'toggleSkill', 'removeSkill',
+  'loadQuickReplies', 'applyQuickReplies', 'loadAudio', 'saveAudioSettings', 'saveAudioPlaylist',
 ] as const;
 
 beforeEach(() => {
@@ -81,13 +71,16 @@ beforeEach(() => {
 });
 
 describe('useAppStore 兼容门面', () => {
-  it('原导出键一个不少:状态/派生均存在,动作均为函数', () => {
-    const app = useAppStore() as unknown as Record<string, unknown>;
+  it('酒馆导出键一个不少:状态/派生均存在,动作均为函数', () => {
+    const app = useAppStore();
+    for (const retired of ['appMode','authorizationMode','taskToolPolicy','skills','runTask','loadTasks','agentFlowLibrary']) {
+      expect(app).not.toHaveProperty(retired);
+    }
     for (const key of STATE_KEYS) {
       expect(app, `缺少状态键 ${key}`).toHaveProperty(key);
     }
     for (const key of ACTION_KEYS) {
-      expect(typeof app[key], `动作 ${key} 应为函数`).toBe('function');
+      expect(typeof Reflect.get(app, key), `动作 ${key} 应为函数`).toBe('function');
     }
   });
 
@@ -130,18 +123,16 @@ describe('useAppStore 兼容门面', () => {
     expect(app.selectCharacter).toBe(useCharacterStore().selectCharacter);
     expect(app.saveSettings).toBe(useGenSettingsStore().saveSettings);
     expect(app.switchModel).toBe(useModelConnStore().switchModel);
-    expect(app.setAppMode).toBe(useTaskStore().setAppMode);
     expect(app.loadWorldBooks).toBe(useResourcesStore().loadWorldBooks);
   });
 
   it('动态完整性:各子 store 实例的导出键在门面上全部存在(防新增动作漏转发,如 queueSettingsSave 事故)', () => {
-    const app = useAppStore() as unknown as Record<string, unknown>;
+    const app = useAppStore();
     const subs: Array<[string, object]> = [
       ['chat', useChatStore()],
       ['character', useCharacterStore()],
       ['modelConn', useModelConnStore()],
       ['genSettings', useGenSettingsStore()],
-      ['task', useTaskStore()],
       ['uiPrefs', useUiPrefsStore()],
       ['resources', useResourcesStore()],
       ['regexScripts', useRegexScriptsStore()],

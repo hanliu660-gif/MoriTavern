@@ -9,7 +9,8 @@
 // 面板 DOM 由 ChatMessageItem 以 v-html 字符串注入,无法逐按钮模板绑定,故点击处理
 // 以 @click 绑定在本组件根元素上(closest 委托):随组件卸载自动移除,重渲染不丢。
 // (自 ChatWindow 拆出:原为 scrollArea 上手动 addEventListener 的全局委托,语义不变。)
-import { onBeforeUnmount, onMounted, ref } from 'vue';
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { isDark } from '../theme';
 import {
   buildRenderDocument,
   cachePanelHeight,
@@ -200,7 +201,22 @@ function handlePanelMessage(ev: MessageEvent): void {
   }
 }
 
+// 隔离的 srcdoc 无法可靠继承外层明暗设置。只在切换明暗或复用旧缓存时刷新静态页。
+function syncStaticTone(): void {
+  if (!el.value) return;
+  const tone = isDark.value ? 'dark' : 'light';
+  const selector = `iframe[data-kd-static-body="1"][sandbox=""]:not([data-kd-static-tone="${tone}"])`;
+  for (const frame of el.value.querySelectorAll<HTMLIFrameElement>(selector)) {
+    const source = frame.getAttribute('srcdoc');
+    if (!source?.startsWith('<!doctype html><html data-kd-static-tone="')) continue;
+    frame.dataset.kdStaticTone = tone;
+    frame.srcdoc = source.replace(/data-kd-static-tone="(light|dark|auto)"/, `data-kd-static-tone="${tone}"`);
+  }
+}
+watch(isDark, syncStaticTone, { flush: 'post' });
+
 onMounted(() => {
+  syncStaticTone();
   window.addEventListener('message', handlePanelMessage);
   window.addEventListener('resize', onWindowResize);
 });
@@ -231,6 +247,7 @@ onBeforeUnmount(() => {
  */
 async function hydrate(): Promise<void> {
   if (!el.value) return;
+  syncStaticTone();
   for (const [key, rec] of activePanels) {
     if (!rec.frame.isConnected) {
       if (rec.fallbackTimer !== null) clearTimeout(rec.fallbackTimer);
@@ -238,7 +255,7 @@ async function hydrate(): Promise<void> {
       activePanels.delete(key);
     }
   }
-  const panels = el.value.querySelectorAll<HTMLElement>('[data-kd-render-panel="1"]');
+  const panels = el.value.querySelectorAll<HTMLElement>('[data-kd-render-panel="1"][data-kd-render-nonce]');
   if (panels.length > 0 && !buildCompatFn) {
     await ensureCompatLoaded();
   }
@@ -333,12 +350,12 @@ function onToggle(e: MouseEvent): void {
   const panel = btn.closest<HTMLElement>('[data-kd-render-panel="1"]');
   const code = panel?.dataset.kdRenderCode;
   if (!panel || code === undefined) return;
-  const frame = panel.querySelector<HTMLElement>('[data-kd-render-frame="1"]');
+  const frame = panel.querySelector<HTMLElement>('[data-kd-render-frame="1"], [data-kd-static-body]');
   const note = panel.querySelector<HTMLElement>('.sv-render-panel-note');
   const nonce = panel.dataset.kdRenderNonce ?? '';
   if (panel.dataset.kdFolded === '1') {
     panel.dataset.kdFolded = '';
-    const cachedH = readCachedHeight(panel, nonce);
+    const cachedH = nonce ? readCachedHeight(panel, nonce) : 0;
     if (cachedH > 0) {
       panel.dataset.kdPlaceholderHeight = String(cachedH);
       panel.style.minHeight = `${cachedH}px`;
@@ -348,15 +365,17 @@ function onToggle(e: MouseEvent): void {
     if (note) note.style.display = '';
     panel.querySelector<HTMLElement>('[data-kd-render-code-text]')?.remove();
     btn.textContent = '收起 ▾';
+    btn.title = '查看源码';
+    btn.setAttribute('aria-expanded', 'true');
     void hydrate();
   } else {
     const measuredH =
       (frame ? Number.parseInt(frame.style.height, 10) || Math.ceil(frame.getBoundingClientRect().height) : 0) ||
       readCachedHeight(panel, nonce);
-    if (measuredH > 0) {
+    if (nonce && measuredH > 0) {
       const clamped = clampPanelHeight(measuredH);
       panel.dataset.kdPlaceholderHeight = String(clamped);
-      if (nonce) cachePanelHeight(nonce, clamped);
+      cachePanelHeight(nonce, clamped);
     }
     panel.dataset.kdFolded = '1';
     panel.style.removeProperty('min-height');
@@ -367,6 +386,8 @@ function onToggle(e: MouseEvent): void {
     codeEl.textContent = code;
     panel.appendChild(codeEl);
     btn.textContent = '展开 ▸';
+    btn.title = '展开预览';
+    btn.setAttribute('aria-expanded', 'false');
   }
 }
 

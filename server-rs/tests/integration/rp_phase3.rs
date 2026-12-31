@@ -404,3 +404,96 @@ async fn character_hub_overview_playtime_tags_and_duplicate_http_roundtrip() {
     assert_eq!(dup_v["chara_name"], "塞壬测试（副本）");
     assert_ne!(dup_v["id"], cid);
 }
+
+#[tokio::test]
+async fn compaction_rejects_missing_explicit_and_inherited_targets() {
+    use mori_server::services::{aux_api_service::AuxApiConfig, compaction_prefs::CompactionPrefs};
+    let _guard = test_lock().await;
+    let (app, state) = app_with_state();
+    let dir = std::env::temp_dir().join(format!("kedai-test-{}", std::process::id()));
+    let cid = upload_card(app, json!({"name":"压缩目的地", "first_mes":"开场"})).await;
+    let sid = state.sessions.create(&cid, None).unwrap().id;
+    for i in 0..6 {
+        state
+            .sessions
+            .add_message(&sid, "user", &format!("第{i}条"), json!({}))
+            .unwrap();
+    }
+    let original = CompactionPrefs::load(&dir);
+    let global = AuxApiConfig::load(&dir);
+    let missing = "missing-compaction-connection".to_string();
+    CompactionPrefs {
+        connection_id: missing.clone(),
+        ..Default::default()
+    }
+    .save(&dir)
+    .unwrap();
+    let explicit = state.engine.compact_session_with_keep(&sid, Some(3)).await;
+    CompactionPrefs::default().save(&dir).unwrap();
+    AuxApiConfig {
+        connection_id: missing,
+        ..Default::default()
+    }
+    .save(&dir)
+    .unwrap();
+    let inherited = state.engine.compact_session_with_keep(&sid, Some(2)).await;
+    original.save(&dir).unwrap();
+    global.save(&dir).unwrap();
+    for result in [explicit, inherited] {
+        assert!(
+            result.as_ref().is_err_and(|e| e.contains("压缩连接")),
+            "失效的副连接不能改投主模型: {result:?}"
+        );
+    }
+    assert!(state.sessions.get_compaction(&sid).is_none());
+}
+
+#[tokio::test]
+async fn story_one_click_progress_index_and_undo() {
+    let _guard = test_lock().await;
+    let (app, state) = app_with_state();
+    let cid = upload_card(app, json!({"name":"阿岚", "first_mes":"开场"})).await;
+    let sid = state.sessions.create(&cid, None).unwrap().id;
+    for i in 0..12 {
+        let (role, text) = if i % 2 == 0 {
+            ("user", "请继续。")
+        } else {
+            ("assistant", "阿岚：「铜铃暗号是青杏七号。」")
+        };
+        state
+            .sessions
+            .add_message(&sid, role, text, json!({}))
+            .unwrap();
+    }
+    let progress = format!("/api/chat/compact/progress?session_id={sid}");
+    let body = json!({"session_id":sid, "keep_recent":4});
+    let (code, first) = send_json(app, "POST", "/api/chat/compact", body.clone()).await;
+    assert_eq!(code, StatusCode::OK);
+    assert_eq!(first["compacted"], true);
+    assert_eq!(first["indexed_segments"], 1, "一次提交应同时生成出处索引");
+    let (code, p) = send_json(app, "GET", &progress, json!({})).await;
+    assert_eq!(code, StatusCode::OK);
+    assert_eq!(p["phase"], "idle");
+    let (_, again) = send_json(app, "POST", "/api/chat/compact", body.clone()).await;
+    assert_eq!(again["compacted"], false);
+    assert_eq!(again["indexed_segments"], 0);
+    assert!(state.sessions.rollback_latest_compaction(&sid).unwrap());
+    assert!(state.sessions.get_compaction(&sid).is_none());
+    let original = state.sessions.get_messages(&sid);
+    assert_eq!(original.len(), 12);
+    let cutoff = original[7].id;
+    state
+        .sessions
+        .save_compaction(&sid, cutoff, "早期人工摘要", "旧版本")
+        .unwrap();
+    let (_, patch) = send_json(app, "POST", "/api/chat/compact", body.clone()).await;
+    assert_eq!(patch["compacted"], false);
+    assert_eq!(patch["indexed_segments"], 1);
+    assert!(state.sessions.rollback_latest_compaction(&sid).unwrap());
+    assert_eq!(
+        state.sessions.get_compaction(&sid),
+        Some((cutoff, "早期人工摘要".into()))
+    );
+    assert!(state.sessions.rollback_latest_compaction(&sid).unwrap());
+    assert_eq!(state.sessions.get_messages(&sid).len(), 12);
+}

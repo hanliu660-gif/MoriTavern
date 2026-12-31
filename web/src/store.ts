@@ -1,17 +1,9 @@
-// 全局状态兼容门面(Pinia setup store,id 保持 'app')。
-// 实现已按领域拆分到 stores/ 子 store:chat(会话/消息/SSE 流)、character(角色与脚本授权)、
-// modelConn(模型与连接)、genSettings(生成参数/Agent 设置/注入/流程)、task(任务模式)、
-// uiPrefs(弹窗开关/渲染偏好)、resources(世界书/快速回复/音频/技能)。
-// 本门面组合各子 store,导出与原单一 store 完全相同的键集合,全部调用方零改动。
-// 状态/派生经 storeToRefs 转发(同一响应式源),动作按函数引用转发(与子 store 同一函数)。
-
+// 酒馆全局状态门面。子域共享同一组响应式状态，动作由所属模块提供。
 import { defineStore, storeToRefs } from 'pinia';
 import { useChatStore } from './stores/chat';
 import { useCharacterStore } from './stores/character';
 import { useModelConnStore } from './stores/modelConn';
 import { useGenSettingsStore } from './stores/genSettings';
-import { useTaskStore } from './stores/task';
-import { useExecutorStore } from './stores/executor';
 import { useUiPrefsStore } from './stores/uiPrefs';
 import { useResourcesStore } from './stores/resources';
 import { useRegexScriptsStore } from './stores/regexScripts';
@@ -22,8 +14,6 @@ export const useAppStore = defineStore('app', () => {
   const character = useCharacterStore();
   const modelConn = useModelConnStore();
   const genSettings = useGenSettingsStore();
-  const task = useTaskStore();
-  const executor = useExecutorStore();
   const uiPrefs = useUiPrefsStore();
   const resources = useResourcesStore();
   const regexScriptsStore = useRegexScriptsStore();
@@ -34,8 +24,6 @@ export const useAppStore = defineStore('app', () => {
     ...storeToRefs(chat),
     ...storeToRefs(modelConn),
     ...storeToRefs(genSettings),
-    ...storeToRefs(task),
-    ...storeToRefs(executor),
     ...storeToRefs(uiPrefs),
     ...storeToRefs(resources),
     // 全局正则库(IMPHUB ⑥)
@@ -44,6 +32,7 @@ export const useAppStore = defineStore('app', () => {
     // ===== 动作(函数引用转发) =====
     // 角色
     loadCharacters: character.loadCharacters,
+    retryDataLoad: character.retryDataLoad,
     selectCharacter: character.selectCharacter,
     setSearchQuery: character.setSearchQuery,
     uploadCharacter: character.uploadCharacter,
@@ -51,11 +40,14 @@ export const useAppStore = defineStore('app', () => {
     authorizeCurrentCharacterScripts: character.authorizeCurrentCharacterScripts,
     revokeCharacterScripts: character.revokeCharacterScripts,
     isCharacterScriptAuthorized: character.isCharacterScriptAuthorized,
+    resetImportedScriptAuthorizations: character.resetImportedScriptAuthorizations,
     refreshCharacterScripts: character.refreshCharacterScripts,
     updateCharacterPrompt: character.updateCharacterPrompt,
     duplicateCharacter: character.duplicateCharacter,
     fetchCharacterDetail: character.fetchCharacterDetail,
     // 会话与消息
+    beginCharacterSelection: chat.beginCharacterSelection,
+    finishCharacterSelection: chat.finishCharacterSelection,
     loadSessions: chat.loadSessions,
     newSession: chat.newSession,
     switchGreeting: chat.switchGreeting,
@@ -98,62 +90,16 @@ export const useAppStore = defineStore('app', () => {
     // 运行期设置 / 提示词注入 / 执行流程
     loadSettings: genSettings.loadSettings,
     saveSettings: genSettings.saveSettings,
+    saveSettingsAndRead: genSettings.saveSettingsAndRead,
     queueSettingsSave: genSettings.queueSettingsSave,
-    setAuthorizationMode: genSettings.setAuthorizationMode,
-    normalizeTaskTeamBudget: genSettings.normalizeTaskTeamBudget,
-    setTaskTeamBudgetUnlimited: genSettings.setTaskTeamBudgetUnlimited,
-    requestShizukuPermission: genSettings.requestShizukuPermission,
     loadPromptInject: genSettings.loadPromptInject,
-    savePromptInjectConfig: genSettings.savePromptInjectConfig,
-    loadAgentFlow: genSettings.loadAgentFlow,
-    saveAgentFlowConfig: genSettings.saveAgentFlowConfig,
-    selectAgentFlow: genSettings.selectAgentFlow,
-    deleteAgentFlow: genSettings.deleteAgentFlow,
-    importAgentFlows: genSettings.importAgentFlows,
+    applyPromptInjectConfig: genSettings.applyPromptInjectConfig,
+    activateDefaultPreset: genSettings.activateDefaultPreset,
     // 全局正则库(IMPHUB ⑥) + 当前生效 ST 预设专属正则
     loadRegexScripts: regexScriptsStore.loadRegexScripts,
     loadPresetRegexScripts: regexScriptsStore.loadPresetRegexScripts,
     ensureRegexScriptsLoaded: regexScriptsStore.ensureRegexScriptsLoaded,
     saveRegexScripts: regexScriptsStore.saveRegexScripts,
-    // 任务模式
-    setAppMode: task.setAppMode,
-    setDefaultAppMode: task.setDefaultAppMode,
-    setTaskRunMode: task.setTaskRunMode,
-    setTaskFlowId: task.setTaskFlowId,
-    setTaskFlowMode: task.setTaskFlowMode,
-    setTaskFlowIds: task.setTaskFlowIds,
-    setTaskConnectionId: task.setTaskConnectionId,
-    // 三档授权(2026-11-06;逐任务参数,缺省 workspace = 旧行为)
-    setTaskAuthorizationTier: task.setTaskAuthorizationTier,
-    loadTasks: task.loadTasks,
-    loadGlobalTaskUsage: task.loadGlobalTaskUsage,
-    loadTaskCalls: task.loadTaskCalls,
-    loadTaskChanges: task.loadTaskChanges,
-    // 执行轨迹(TMSHOW-2/3):独立端点的拉取 + 三档切换(本任务覆盖 + 设置页默认档)
-    loadTaskTrace: task.loadTaskTrace,
-    setTaskTranscriptMode: task.setTaskTranscriptMode,
-    setDefaultTaskTranscriptMode: uiPrefs.setDefaultTaskTranscriptMode,
-    createTask: task.createTask,
-    selectTask: task.selectTask,
-    clearSelectedTask: task.clearSelectedTask,
-    dismissTaskLoadError: task.dismissTaskLoadError,
-    restoreSelectedTask: task.restoreSelectedTask,
-    loadTaskDetail: task.loadTaskDetail,
-    runTask: task.runTask,
-    stopTask: task.stopTask,
-    bindTask: task.bindTask,
-    approveTask: task.approveTask,
-    followupTask: task.followupTask,
-    planChatTask: task.planChatTask,
-    deleteTask: task.deleteTask,
-    startTaskEvents: task.startTaskEvents,
-    stopTaskEvents: task.stopTaskEvents,
-    startTaskPolling: task.startTaskPolling,
-    stopTaskPolling: task.stopTaskPolling,
-    // 任务执行者库(执行者与角色扮演角色卡解耦)
-    loadExecutors: executor.loadExecutors,
-    saveExecutor: executor.saveExecutor,
-    deleteExecutor: executor.deleteExecutor,
     // 界面偏好(渲染开关按角色记忆等动作)
     syncRenderHtmlToCurrent: uiPrefs.syncRenderHtmlToCurrent,
     setRenderHtml: uiPrefs.setRenderHtml,
@@ -172,18 +118,19 @@ export const useAppStore = defineStore('app', () => {
     openPanelFromSettings: uiPrefs.openPanelFromSettings,
     cancelSettingsReturn: uiPrefs.cancelSettingsReturn,
     consumeSettingsRestore: uiPrefs.consumeSettingsRestore,
+    openSettingsIndex: uiPrefs.openSettingsIndex,
+    requestSettingsClose: uiPrefs.requestSettingsClose,
     openSettingsAt: uiPrefs.openSettingsAt,
     openSettingsPanel: uiPrefs.openSettingsPanel,
     clearSettingsNav: uiPrefs.clearSettingsNav,
     // Agent 面板开合(自动展开一次 + 用户主动收起后不再打扰)
-    openSidebar: uiPrefs.openSidebar,
-    openTaskExecutors: uiPrefs.openTaskExecutors,
     openImageGallery: uiPrefs.openImageGallery,
     closeImageGallery: uiPrefs.closeImageGallery,
     openBranchTree: uiPrefs.openBranchTree,
     closeBranchTree: uiPrefs.closeBranchTree,
     openBookshelf: uiPrefs.openBookshelf,
     closeBookshelf: uiPrefs.closeBookshelf,
+    cancelExit: uiPrefs.cancelExit,
     openCharacterHub: uiPrefs.openCharacterHub,
     closeCharacterHub: uiPrefs.closeCharacterHub,
     openGroupChat: uiPrefs.openGroupChat,
@@ -193,6 +140,7 @@ export const useAppStore = defineStore('app', () => {
     openMemory: uiPrefs.openMemory,
     openOptimize: uiPrefs.openOptimize,
     openAgentPanel: uiPrefs.openAgentPanel,
+    openToolAuthorization: uiPrefs.openToolAuthorization,
     collapseAgentPanel: uiPrefs.collapseAgentPanel,
     hideAgentPanel: uiPrefs.hideAgentPanel,
     toggleAgentPanel: uiPrefs.toggleAgentPanel,
@@ -208,14 +156,10 @@ export const useAppStore = defineStore('app', () => {
     deleteWorldBook: resources.deleteWorldBook,
     // 快速回复(阶段四 4b)
     loadQuickReplies: resources.loadQuickReplies,
+    applyQuickReplies: resources.applyQuickReplies,
     // 音频播放器(阶段五 5a)
     loadAudio: resources.loadAudio,
     saveAudioSettings: resources.saveAudioSettings,
     saveAudioPlaylist: resources.saveAudioPlaylist,
-    // 技能库
-    loadSkills: resources.loadSkills,
-    importSkillsFile: resources.importSkillsFile,
-    toggleSkill: resources.toggleSkill,
-    removeSkill: resources.removeSkill,
   };
 });

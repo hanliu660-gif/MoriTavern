@@ -1,12 +1,15 @@
 <script setup lang="ts">
+import ToolWindowHead from '../reader/ToolWindowHead.vue';
+import { useReaderMode } from '../reader/readerMode';
 // Milestone B：全会话艺术画廊（瀑布流陈列、一键跳回原楼层、隐私高斯模糊、导出纸质书页图文集）。
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeMount, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useAppStore } from '../../store';
 import { useImageGenStore } from '../../stores/imageGen';
 import {
   downloadIllustratedBookHtml,
   fetchImageGallery,
   type GalleryEntry,
+  type ImageGalleryQuery,
 } from '../../api/imageGen';
 import { useDialogFocus } from '../../composables/useDialogFocus';
 import { showToast } from '../../composables/useFeedback';
@@ -17,46 +20,89 @@ const appStore = useAppStore();
 const imgStore = useImageGenStore();
 
 const dialogEl = ref<HTMLElement | null>(null);
+const jumping = ref(false);
+let leftGallery = false;
 const close = (): void => {
+  leftGallery = true;
   appStore.closeImageGallery();
 };
 useDialogFocus(dialogEl, close);
 
-type ScopeTab = 'session' | 'character' | 'all';
-const scope = ref<ScopeTab>('session');
+type ScopeTab = 'session' | 'character' | 'all' | 'history';
+const scope = ref<ScopeTab>(appStore.currentSessionId ? 'session' : 'all');
 const ratingFilter = ref<'all' | 'sfw' | 'nsfw'>('all');
 const loading = ref(false);
+const loadFailed = ref(false);
 const exporting = ref(false);
 const entries = ref<GalleryEntry[]>([]);
 const peekedIds = ref<Record<string, boolean>>({});
 const previewImageId = ref<string | null>(null);
+const body = ref<HTMLElement | null>(null);
 
 const activeSessionId = computed(() => appStore.currentSessionId || '');
 const activeCharId = computed(() => appStore.currentCharacterId || '');
+const history = computed(() => scope.value === 'history');
+const historyPage = ref(1);
+const historyPageSize = 48;
+const historyTotal = ref(0);
+const lastPage = computed(() => Math.max(1, Math.ceil(historyTotal.value / historyPageSize)));
+let requestNumber = 0;
+
+function setScope(next: ScopeTab): void {
+  if (scope.value === next) return;
+  scope.value = next;
+  historyPage.value = 1;
+}
+
+const query = computed<ImageGalleryQuery | null>(() => {
+  if (history.value) {
+    return { local_history: true, offset: (historyPage.value - 1) * historyPageSize, limit: historyPageSize };
+  }
+  const params: ImageGalleryQuery = { rating: ratingFilter.value, limit: 240 };
+  if (scope.value === 'session') {
+    if (!activeSessionId.value) return null;
+    params.session_id = activeSessionId.value;
+  } else if (scope.value === 'character') {
+    if (!activeCharId.value) return null;
+    params.character_id = activeCharId.value;
+  }
+  return params;
+});
 
 async function loadGallery(): Promise<void> {
-  loading.value = true;
+  const request = ++requestNumber;
+  const params = query.value;
+  const current = () => request === requestNumber && !leftGallery && query.value === params;
+  entries.value = [];
+  peekedIds.value = {};
+  previewImageId.value = null;
+  historyTotal.value = 0;
+  loadFailed.value = false;
+  if (body.value) body.value.scrollTop = 0;
+  loading.value = !!params;
+  if (!params) return;
   try {
-    const params: { session_id?: string; character_id?: string; rating?: string; limit: number } = {
-      rating: ratingFilter.value,
-      limit: 240,
-    };
-    if (scope.value === 'session' && activeSessionId.value) {
-      params.session_id = activeSessionId.value;
-    } else if (scope.value === 'character' && activeCharId.value) {
-      params.character_id = activeCharId.value;
-    }
     const res = await fetchImageGallery(params);
+    if (!current()) return;
+    if (params.local_history) {
+      historyTotal.value = res.total;
+      if (historyPage.value > lastPage.value) {
+        historyPage.value = lastPage.value;
+        return;
+      }
+    }
     entries.value = res.items;
-  } catch (e: unknown) {
-    showToast(`加载画廊失败：${e instanceof Error ? e.message : String(e)}`, 'error');
+  } catch {
+    if (current()) loadFailed.value = true;
   } finally {
-    loading.value = false;
+    if (current()) loading.value = false;
   }
 }
 
-watch([scope, ratingFilter], () => {
-  void loadGallery();
+watch(query, () => { void loadGallery(); });
+watch(() => imgStore.privacyBlur, () => {
+  peekedIds.value = {};
+  previewImageId.value = null;
 });
 
 function onAndroidBack(e: Event): void {
@@ -65,14 +111,16 @@ function onAndroidBack(e: Event): void {
   previewImageId.value = null;
 }
 
-onMounted(() => {
+onBeforeMount(() => {
   void imgStore.ensureLoaded();
-  if (!activeSessionId.value) scope.value = 'all';
   void loadGallery();
+});
+onMounted(() => {
   window.addEventListener('kedai:back', onAndroidBack);
 });
 
 onBeforeUnmount(() => {
+  leftGallery = true;
   window.removeEventListener('kedai:back', onAndroidBack);
 });
 
@@ -85,7 +133,7 @@ function onCardClick(entry: GalleryEntry): void {
     peekedIds.value = { ...peekedIds.value, [entry.item.id]: true };
     return;
   }
-  if (!entry.message_id || !entry.session_id) {
+  if (history.value || !entry.message_id || !entry.session_id) {
     previewImageId.value = entry.item.id;
     return;
   }
@@ -103,19 +151,42 @@ function onCardClick(entry: GalleryEntry): void {
 }
 
 async function jumpToFloor(entry: GalleryEntry): Promise<void> {
-  appStore.cancelSettingsReturn();
-  window.dispatchEvent(new CustomEvent('kedai:settings-navigate', { detail: { close: true } }));
-  close();
-  if (entry.character_id && entry.character_id !== appStore.currentCharacterId) {
-    await appStore.selectCharacter(entry.character_id);
+  if (jumping.value || appStore.generating || appStore.loadingHistory) return;
+  const { character_id: characterId, session_id: sessionId, message_id: messageId } = entry;
+  if (!characterId || !sessionId || !messageId) return;
+  jumping.value = true;
+  try {
+    const sameCharacter = characterId === appStore.currentCharacterId;
+    const sameSession = sessionId === appStore.currentSessionId;
+    if (!sameCharacter || appStore.chatLoadFailure === 'sessions') {
+      // 角色和会话是同一个选择。不能在切卡完成后再向当前角色切一次会话。
+      await appStore.selectCharacter(characterId, { sessionId });
+    } else if (!sameSession) {
+      await appStore.switchSession(sessionId);
+    } else if (appStore.chatLoadFailure) {
+      await appStore.retryDataLoad();
+    }
+    const revision = appStore.chatRevision;
+    const matches = () => appStore.chatRevision === revision && appStore.currentCharacterId === characterId &&
+      appStore.currentSessionId === sessionId && !appStore.chatUnavailable;
+    if (leftGallery || !matches()) return;
+    if (!appStore.messages.some(m => m.id === messageId)) {
+      showToast('未找到插画对应的原消息，请刷新画廊后重试。', 'info');
+      return;
+    }
+    appStore.cancelSettingsReturn();
+    window.dispatchEvent(new CustomEvent('kedai:settings-navigate', { detail: { close: true } }));
+    close();
+    await nextTick();
+    if (!matches()) return;
+    window.dispatchEvent(new CustomEvent('kedai:jump-message-floor', {
+      detail: { characterId, sessionId, messageId, revision },
+    }));
+  } catch {
+    showToast('无法打开原会话，请刷新画廊后重试。', 'error');
+  } finally {
+    jumping.value = false;
   }
-  if (entry.session_id && entry.session_id !== appStore.currentSessionId) {
-    await appStore.switchSession(entry.session_id);
-  }
-  window.dispatchEvent(
-    new CustomEvent('kedai:jump-message-floor', { detail: { messageId: entry.message_id } }),
-  );
-  showToast(`已定位至「${entry.session_title}」原楼层`, 'success');
 }
 
 async function exportBook(): Promise<void> {
@@ -123,10 +194,11 @@ async function exportBook(): Promise<void> {
     showToast('请先进入一个会话再导出图文集', 'info');
     return;
   }
+  const sessionId = activeSessionId.value;
   exporting.value = true;
   try {
-    const html = await downloadIllustratedBookHtml(activeSessionId.value);
-    const res = await saveHtmlFile(`kedai-book-${activeSessionId.value.slice(0, 8)}.html`, html);
+    const html = await downloadIllustratedBookHtml(sessionId);
+    const res = await saveHtmlFile(`MoriTavern-book-${sessionId.slice(0, 8)}.html`, html);
     if (!res.saved) return;
     reportExportSuccess(res, '已导出纸质书页式图文纪念集');
   } catch (e: unknown) {
@@ -135,6 +207,8 @@ async function exportBook(): Promise<void> {
     exporting.value = false;
   }
 }
+
+const reading = useReaderMode();
 </script>
 
 <template>
@@ -147,35 +221,46 @@ async function exportBook(): Promise<void> {
       aria-label="艺术画廊"
       tabindex="-1"
     >
+      <ToolWindowHead v-if="reading" title="画廊" icon="images" @close="close" />
       <header class="kd-gal-head">
         <div class="kd-gal-head-left">
-          <h2 class="kd-gal-title">艺术画廊</h2>
-          <span class="kd-gal-count">{{ entries.length }} 幅</span>
+          <h2 v-if="!reading" class="kd-gal-title">艺术画廊</h2>
+          <span class="kd-gal-count" role="status">{{ loading ? '加载中…' : loadFailed ? '加载失败' : (history ? historyTotal : entries.length) + ' 幅' }}</span>
         </div>
         <div class="kd-gal-controls">
-          <div class="kd-gal-pills" role="tablist">
+          <div class="kd-gal-pills" role="group" aria-label="作品范围">
             <button
               type="button"
               class="kd-gal-pill"
               :class="{ active: scope === 'session' }"
               :disabled="!activeSessionId"
-              @click="scope = 'session'"
+              :aria-pressed="scope === 'session'"
+              @click="setScope('session')"
             >当前会话</button>
             <button
               type="button"
               class="kd-gal-pill"
               :class="{ active: scope === 'character' }"
               :disabled="!activeCharId"
-              @click="scope = 'character'"
+              :aria-pressed="scope === 'character'"
+              @click="setScope('character')"
             >当前角色</button>
             <button
               type="button"
               class="kd-gal-pill"
               :class="{ active: scope === 'all' }"
-              @click="scope = 'all'"
+              :aria-pressed="scope === 'all'"
+              @click="setScope('all')"
             >全部作品</button>
           </div>
-          <select v-model="ratingFilter" class="kd-gal-select" aria-label="分级筛选">
+          <button
+            type="button"
+            class="kd-gal-btn"
+            :class="{ active: history }"
+            :aria-pressed="history"
+            @click="setScope('history')"
+          >本地历史图片（可能含附件）</button>
+          <select v-if="!history" v-model="ratingFilter" class="kd-gal-select" aria-label="分级筛选">
             <option value="all">全部画面</option>
             <option value="sfw">仅 SFW</option>
             <option value="nsfw">仅 NSFW</option>
@@ -187,17 +272,25 @@ async function exportBook(): Promise<void> {
             @click="imgStore.togglePrivacyBlur()"
           >{{ imgStore.privacyBlur ? '隐私模糊：开' : '隐私模糊：关' }}</button>
           <button
+            v-if="!history"
             type="button"
             class="kd-gal-btn"
             :disabled="!activeSessionId || exporting"
             @click="exportBook"
           >{{ exporting ? '导出中…' : '导出图文集' }}</button>
-          <button type="button" class="sv-btn ghost sv-btn-square kd-gal-close" aria-label="关闭" @click="close">✕</button>
+          <button v-if="!reading" type="button" class="sv-btn ghost sv-btn-square kd-gal-close" aria-label="关闭" @click="close">✕</button>
         </div>
       </header>
 
-      <div class="kd-gal-body">
-        <div v-if="loading" class="kd-gal-empty">正在整理画廊作品…</div>
+      <div ref="body" class="kd-gal-body">
+        <p v-if="history" class="kd-gal-note">这些图片来自本机资料库，可能含聊天附件，仅在此处显示。</p>
+        <div v-if="loading" class="kd-gal-empty">正在加载图片…</div>
+        <div v-else-if="loadFailed" class="kd-gal-empty">
+          <p>无法加载当前范围的图片。</p>
+          <button type="button" class="kd-gal-btn" @click="loadGallery">重新加载</button>
+        </div>
+        <div v-else-if="!query" class="kd-gal-empty">当前范围已不可用，请选择其他范围。</div>
+        <div v-else-if="history && !entries.length" class="kd-gal-empty">本机资料库中没有未分类的历史图片。</div>
         <div v-else-if="entries.length === 0" class="kd-gal-empty">
           当前筛选下还没有生成过插画。可在聊天消息栏点击「配图」、划词配图或输入 <code>/img</code> 创作。
         </div>
@@ -208,7 +301,7 @@ async function exportBook(): Promise<void> {
             class="kd-gal-card"
             :class="{ 'is-blurred': isCardBlurred(entry.item.id) }"
           >
-            <div class="kd-gal-thumb" @click="onCardClick(entry)">
+            <button type="button" class="kd-gal-thumb" @click="onCardClick(entry)">
               <img
                 :src="`/api/images/${encodeURIComponent(entry.item.id)}`"
                 :alt="entry.item.caption || entry.character_name"
@@ -217,16 +310,17 @@ async function exportBook(): Promise<void> {
                 class="kd-gal-img"
               />
               <span v-if="isCardBlurred(entry.item.id)" class="kd-gal-veil">点击预览</span>
-            </div>
+            </button>
             <div class="kd-gal-foot">
               <div class="kd-gal-meta">
                 <div class="kd-gal-cap">{{ entry.item.caption || '无题插画' }}</div>
-                <div class="kd-gal-sub">{{ entry.character_name }} · {{ entry.session_title }}</div>
+                <div v-if="!history" class="kd-gal-sub">{{ entry.character_name }} · {{ entry.session_title }}</div>
               </div>
               <button
-                v-if="entry.message_id > 0 && entry.session_id"
+                v-if="!history && entry.message_id > 0 && entry.session_id"
                 type="button"
                 class="kd-gal-jump"
+                :disabled="jumping || appStore.generating || appStore.loadingHistory"
                 title="定位回聊天原楼层"
                 @click="jumpToFloor(entry)"
               >跳楼层</button>
@@ -234,6 +328,12 @@ async function exportBook(): Promise<void> {
           </article>
         </div>
       </div>
+
+      <nav v-if="history && !loading && !loadFailed && lastPage > 1" aria-label="历史图片翻页" class="kd-gal-pages">
+        <button type="button" class="kd-gal-btn" :disabled="historyPage <= 1" @click="historyPage--">上一页</button>
+        <span aria-live="polite">{{ historyPage }} / {{ lastPage }}</span>
+        <button type="button" class="kd-gal-btn" :disabled="historyPage >= lastPage" @click="historyPage++">下一页</button>
+      </nav>
 
       <!-- 本地归档图原图预览浮层 -->
       <div
@@ -338,6 +438,21 @@ async function exportBook(): Promise<void> {
   background: var(--sv-pink-light);
 }
 
+.kd-gal-modal button, .kd-gal-select { min-height: 44px; }
+.kd-gal-note {
+  margin: 0 0 var(--space-3);
+  color: var(--sv-ink-soft);
+  font-size: var(--text-sm);
+}
+.kd-gal-pages {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3) calc(var(--space-2) + var(--safe-bottom));
+  color: var(--sv-ink);
+  font-size: var(--text-sm);
+}
 .kd-gal-body {
   flex: 1;
   overflow-y: auto;
@@ -375,6 +490,9 @@ async function exportBook(): Promise<void> {
 
 .kd-gal-thumb {
   position: relative;
+  padding: 0;
+  border: 0;
+  width: 100%;
   aspect-ratio: 3 / 4;
   overflow: hidden;
   cursor: pointer;
@@ -489,6 +607,8 @@ async function exportBook(): Promise<void> {
     border-radius: 0;
   }
   .kd-gal-head {
+    max-height: 36dvh;
+    overflow-y: auto;
     padding: var(--space-3) var(--space-3) var(--space-2-5);
   }
   .kd-gal-body {

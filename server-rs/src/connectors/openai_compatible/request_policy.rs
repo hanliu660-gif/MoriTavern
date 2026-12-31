@@ -1,7 +1,7 @@
 //! 按连接选定的方言组装请求；同时集中管理用户思考强度、假流式长超时与备用镜像地址列表。
 use super::{
-    build_anthropic_body, build_chat_body, build_gemini_body, build_responses_body, provider_host,
-    ApiStyle, OpenAiCompatibleConnector,
+    build_anthropic_body, build_chat_body, build_gemini_body, build_responses_body, ApiStyle,
+    OpenAiCompatibleConnector,
 };
 use crate::models::types::{GenerationParams, LlmMessage};
 use crate::services::connection_fallback_service;
@@ -69,32 +69,9 @@ impl OpenAiCompatibleConnector {
         }
     }
 
-    /// 推理强度优先级：用户显式指定 (`low`/`medium`/`high`) > 编码聚焦执行轮路由策略 > 默认不下发。
+    /// 只下发用户明确设置的有效推理强度。
     pub(super) fn reasoning_effort(&self, params: &GenerationParams) -> Option<&'static str> {
-        if let Some(explicit) = normalize_reasoning_effort(params.reasoning_effort.as_deref()) {
-            return Some(explicit);
-        }
-        if !params.is_focused_action_round() {
-            return None;
-        }
-        match (
-            self.style,
-            provider_host(&self.base_url).as_str(),
-            self.model.as_str(),
-        ) {
-            (
-                ApiStyle::ChatCompletions,
-                "api.deepseek.com",
-                "deepseek-flash" | "deepseek-v4-pro",
-            )
-            | (ApiStyle::ChatCompletions, "api.commandcode.ai", "deepseek/deepseek-v4.1-flash") => {
-                Some("low")
-            }
-            (ApiStyle::Responses, "api.commandcode.ai", "deepseek/deepseek-v4.1-flash") => {
-                Some("none")
-            }
-            _ => None,
-        }
+        normalize_reasoning_effort(params.reasoning_effort.as_deref())
     }
 
     /// 根据模型类型（假流式）与思考档位（high）返回 `(响应头超时, 流空闲超时)`。

@@ -35,3 +35,22 @@ describe('ChatErrorBanner', () => {
     expect(store.reasoningEffort).toBe('low');
   });
 });
+
+describe('跨渠道错误提示', () => {
+  it('保留原始 502 和重试入口，不向普通连接推荐 PG 操作', async () => {
+    setActivePinia(createPinia());
+    const message = 'OpenAI 兼容接口返回 502 Bad Gateway: nginx';
+    const wrapper = mount(ChatErrorBanner, {
+      props: {
+        error: { message, code: 'http_502', retryable: true, rejected: false },
+        canRetry: true, generating: false, hasSession: true,
+      },
+    });
+    expect(wrapper.get('.sv-chat-error-msg').text()).toBe(message);
+    expect(wrapper.get('.sv-chat-diag').text()).toContain('网关');
+    expect(wrapper.get('.sv-chat-diag').text()).not.toMatch(/PG|AdGuard|假流式/);
+    await wrapper.get('button.primary').trigger('click');
+    expect(wrapper.emitted('retry')).toHaveLength(1);
+    wrapper.unmount();
+  });
+});

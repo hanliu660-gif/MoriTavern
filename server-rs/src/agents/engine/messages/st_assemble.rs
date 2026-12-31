@@ -72,7 +72,6 @@ pub struct StAssembleInput<'a> {
     pub history_images: &'a [Vec<ImageRef>],
     pub chat_id: Option<&'a str>,
     pub model: Option<&'a str>,
-    pub banned_hint: Option<&'a str>,
     pub control_prompts: &'a [LlmMessage],
 }
 
@@ -512,23 +511,7 @@ pub fn assemble_st_preset_with_opts<'a>(
         slots[idx] = Some(msgs_for_slot);
     }
 
-    // 禁词库自省提示(如有)追加到末尾系统提示(不占用户槽位)
     let mut tail_extras: Vec<SlotMessage> = Vec::new();
-    if let Some(hint) = input.banned_hint.filter(|h| !h.trim().is_empty()) {
-        let expanded = expand_macros_with_ext(hint, mctx, &base_ext(None), false);
-        if !expanded.trim().is_empty() {
-            tail_extras.push(SlotMessage {
-                role: "system".to_string(),
-                content: expanded,
-                images: Vec::new(),
-                source_id: "bannedWords".to_string(),
-                source_name: "禁词提示".to_string(),
-                kind: "control".to_string(),
-                depth: None,
-            });
-        }
-    }
-
     // 控制类提示词(impersonate / continue / quiet)恒压尾部(不占槽)
     for (ci, ctrl) in input.control_prompts.iter().enumerate() {
         if !ctrl.content.trim().is_empty() {
@@ -801,7 +784,6 @@ pub(in crate::agents::engine) fn assemble_for_engine(
         last_swipe_id: ctx.macro_meta.last_swipe_id,
         current_swipe_id: ctx.macro_meta.current_swipe_id,
     };
-    let banned = ctx.inject_snapshot.simple.banned_words_hint();
     let input = StAssembleInput {
         doc,
         card: CardTexts {
@@ -830,11 +812,6 @@ pub(in crate::agents::engine) fn assemble_for_engine(
         history_images: &ctx.history_images,
         chat_id: Some(session_id),
         model: Some(model),
-        banned_hint: if banned.is_empty() {
-            None
-        } else {
-            Some(&banned)
-        },
         control_prompts: &[],
     };
     let (mut msgs, mut previews) =

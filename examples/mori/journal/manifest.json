@@ -1,0 +1,22 @@
+{
+  "apiVersion": 1,
+  "author": "森屿",
+  "version": "1.0.0",
+  "minHostVersion": "0.5.5",
+  "entry": "main.js",
+  "settings": {},
+  "id": "mori.journal",
+  "name": "旅途札记",
+  "description": "数一数最近的对话，手动摘下喜欢的一句。每个会话单独保留一则摘录。",
+  "types": [
+    "story",
+    "panel"
+  ],
+  "permissions": [
+    "ui",
+    "events",
+    "chat.read",
+    "storage"
+  ],
+  "assets": []
+}

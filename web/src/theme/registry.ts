@@ -103,6 +103,7 @@ export function createThemeRegistry(options: ThemeRegistryOptions = {}): ThemeRe
   let activeId = DEFAULT_THEME_ID;
   let appliedTokens: string[] = [];
   let appliedClass: string | null = null;
+  let switchFramesLeft = 0;
 
   function summaries(): ThemeSummary[] {
     return [...themes.values()]
@@ -125,6 +126,7 @@ export function createThemeRegistry(options: ThemeRegistryOptions = {}): ThemeRe
   }
 
   function notify(): void {
+    if (listeners.size === 0) return;
     const snap = snapshot();
     for (const listener of [...listeners]) listener(snap);
   }
@@ -189,6 +191,7 @@ export function createThemeRegistry(options: ThemeRegistryOptions = {}): ThemeRe
     if (!entry || entry.builtin) return false;
     removeAssets(id);
     themes.delete(id);
+    loaded.delete(id);
     if (activeId === id) {
       void apply(DEFAULT_THEME_ID);
     } else {
@@ -231,6 +234,12 @@ export function createThemeRegistry(options: ThemeRegistryOptions = {}): ThemeRe
    */
   function suppressTransitionStorm(): void {
     if (!doc || !root) return;
+    // 快速连切时沿用同一个样式和帧回调，从最后一次切换重新计两帧。
+    if (switchFramesLeft > 0) {
+      switchFramesLeft = 2;
+      return;
+    }
+    switchFramesLeft = 2;
     const style = doc.createElement('style');
     style.dataset.kedaiThemeSwitching = '1';
     style.textContent =
@@ -238,18 +247,16 @@ export function createThemeRegistry(options: ThemeRegistryOptions = {}): ThemeRe
       'html[data-theme-switching] *::after{transition-duration:0s;animation-duration:0s;}';
     doc.head.appendChild(style);
     root.dataset.themeSwitching = '1';
-    let cleared = false;
-    const clear = (): void => {
-      if (cleared) return;
-      cleared = true;
+    const schedule = (): void => {
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(advance);
+      else setTimeout(advance, 16);
+    };
+    const advance = (): void => {
+      if (--switchFramesLeft > 0) return schedule();
       delete root.dataset.themeSwitching;
       style.remove();
     };
-    if (typeof requestAnimationFrame === 'function') {
-      requestAnimationFrame(() => requestAnimationFrame(clear));
-    } else {
-      setTimeout(clear, 32);
-    }
+    schedule();
   }
 
   async function apply(

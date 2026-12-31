@@ -56,19 +56,10 @@ pub(in crate::agents::engine) struct CollectedCtx {
     /// 消息构建层按 index 把引用挂到各自 LlmMessage 上。
     pub(in crate::agents::engine) history_images: Vec<Vec<crate::models::types::ImageRef>>,
     /// 历史压缩摘要(可空):存在时拼入 system 作为早期历史回顾,替代被压缩的原文段
+    pub(in crate::agents::engine) source_revision: String,
+    pub(in crate::agents::engine) story_cutoff: Option<i64>,
     pub(in crate::agents::engine) history_summary: Option<String>,
     pub(in crate::agents::engine) custom_prompt: Option<String>,
-    /// 文学能力包(LIT-2):开关开时引擎内置兜底模板的文学增强段(单一出处常量;
-    /// build 层不读设置,由本层按扁平快照取好、经参数传入)。
-    pub(in crate::agents::engine) literary_default_suffix: Option<&'static str>,
-    /// 文学能力包(LIT-3):位置 4(system 尾)增强段(开关开才 Some;计入 protected_tail)。
-    pub(in crate::agents::engine) literary_tail: Option<&'static str>,
-    /// 文学能力包(LIT-3):位置 0(最新消息尾)Author's Note 段(开关开才 Some;
-    /// 构建侧按 untrusted_boundary("literary_note") 包裹)。
-    pub(in crate::agents::engine) literary_note: Option<&'static str>,
-    /// 文学能力包(LIT-6):位置 0(最新消息尾)文风素材段(开关开且预设非空才 Some;
-    /// 构建侧按 untrusted_boundary("literary_style") 包裹,拼在 AN 段之前)。
-    pub(in crate::agents::engine) literary_style: Option<&'static str>,
     pub(in crate::agents::engine) inject_snapshot: PromptInjectConfig,
     pub(in crate::agents::engine) reflect_prompt: String,
     pub(in crate::agents::engine) reflect_advice_supplement: String,
@@ -100,7 +91,7 @@ impl AgentEngine {
         req: &AgentRunRequest,
         session_id: &str,
         rctx: &mut RunContext<'_>,
-    ) -> CollectedCtx {
+    ) -> Result<CollectedCtx, String> {
         self.collect_context_inner(req, session_id, rctx, false, None)
             .await
     }
@@ -112,31 +103,26 @@ impl AgentEngine {
         rctx: &mut RunContext<'_>,
         read_only: bool,
         pending_user_message: Option<&str>,
-    ) -> CollectedCtx {
+    ) -> Result<CollectedCtx, String> {
         // 构建 LLM 消息(系统提示 + 历史;与 Node 版一致,history 不带 extra → system 全部跳过)
         // 开场白(first_mes)由 create_session/ensure_session 作为首条 assistant 消息写入会话,
         // 历史中天然包含,不再重复注入 system(避免同一段文本出现两次)
         // 同步 SQLite 读取(角色/历史/压缩摘要)合并挪进阻塞线程池(DB 并发改造)
-        let (character, mut history, mut compaction) = {
+        let (character, mut history, compaction) = {
+            let before = req.regenerate_assistant_id;
             let characters = self.characters.clone();
             let sessions = self.sessions.clone();
             let character_id = req.character_id.clone();
             let sid = session_id.to_string();
             crate::models::data_activity::spawn_blocking(move || {
                 let character = characters.get(&character_id);
-                let history = sessions.get_messages(&sid);
-                let compaction = sessions.get_compaction(&sid);
-                (character, history, compaction)
+                let source = sessions.compaction_source(&sid, before)?;
+                let compaction = source.previous.map(|r| (r.upto_message_id, r.summary));
+                Ok::<_, String>((character, source.history, compaction))
             })
             .await
-            .unwrap_or((None, Vec::new(), None))
+            .map_err(|_| "无法读取本轮历史，请重试".to_string())??
         };
-        // 重生成隔离(P0-1):在历史投影、世界书扫描与 EJS 渲染之前截除锚点及之后消息,
-        // 避免新回复把被重生成的旧回复当成前文上下文。
-        if let Some(regen_id) = req.regenerate_assistant_id {
-            history.retain(|m| m.id < regen_id);
-            compaction = compaction.filter(|(upto, _)| *upto < regen_id);
-        }
         // 只读预构建(prepare-outbound):常规发送时用户消息尚未落库,在内存投影尾部模拟追加,
         // 使世界书扫描、ST 预设装配与宏展开产出的 messages[] 与正式发送逐字节一致。
         if let Some(pending) = pending_user_message {
@@ -151,6 +137,15 @@ impl AgentEngine {
         }
         // 历史压缩投影:读已存在的摘要(若曾压缩过),模型可见历史 = 摘要 + 截止点之后的原文。
         // 原文 history 保持不变,继续供 EJS 渲染与世界书分组读取完整历史。
+        let source_revision = if read_only || req.outbound_override.is_some() {
+            super::source_revision(req, &history, compaction.as_ref())
+        } else {
+            String::new()
+        };
+        if !read_only {
+            super::check_revision(req, &source_revision)?;
+        }
+        let story_cutoff = compaction.as_ref().map(|(id, _)| *id);
         let projected: ProjectedHistory = project_history(&history, compaction);
         // snip 零成本裁剪档(缓存感知管线):auto 模式且历史 token 达 SNIP_THRESHOLD(0.6,
         // 先于 LLM 摘要档 0.8)时,把投影中陈旧的超长消息替换为占位符(尾部 2 条原文保留、
@@ -307,13 +302,13 @@ impl AgentEngine {
             s.sync_chat_tree(rctx.assistant_vars);
             s.sync_chat_flat(rctx.session_vars);
         }
-        // 提示词注入配置快照(简单模式 + 楼层;若当前角色卡绑定了专属 ST 预设则自动覆盖且不污染全局)
+        // 只读取预设。旧楼层和写作规则不参与本轮消息，角色绑定优先。
         let mut inject_snapshot = self
             .prompt_inject
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get()
-            .clone();
+            .tavern_snapshot();
         crate::services::preset_library_service::PresetLibraryService::apply_character_binding(
             &self.compaction_data_dir(),
             &req.character_id,
@@ -636,7 +631,7 @@ impl AgentEngine {
         // 设置快照(快照语义:不留锁跨 await):本阶段要连续读 mvu 注入位置、
         // 自定义系统提示词、反思提示词、预设尾部等多个设置字段,取一次快照逐字段读,
         // 避免逐字段重复加锁。
-        let settings_snap = self.settings_snapshot();
+        let settings_snap = self.settings_snapshot().into_tavern_request();
         // mvu 变量状态注入位置(system / user_tail,缓存友好模式见 build_llm_messages_with_position)
         let mvu_vars_position = settings_snap.mvu_vars_position.clone();
         // 变量树自动注入:角色卡/世界书未提供 {{format_message_variable}} 状态条目时,
@@ -696,17 +691,6 @@ impl AgentEngine {
         } else {
             Some(agent_system_prompt)
         };
-        // 文学能力包(LIT-2):开关开时,内置兜底模板(用户清空提示词框路径)追加文学增强段。
-        // 判据与文本的单一出处都在设置层(`RuntimeSettings::literary_rp_enhancement` + 常量),
-        // 本层只做取值与传参——build 层保持无设置依赖。
-        let literary_default_suffix = settings_snap.literary_rp_enhancement();
-        // 文学能力包(LIT-3):位置 4 增强段与位置 0 AN 段(同一开关、方法在设置层;
-        // 本层只取值传参,判据与文本不在调用点复制)
-        let literary_tail = settings_snap.literary_system_tail();
-        let literary_note = settings_snap.literary_user_note();
-        // 文学能力包(LIT-6):位置 0 文风素材段(开关关或预设为空 → None)
-        let literary_style = settings_snap.literary_style_note();
-        // 反思提示词(空 = 机械规则检查;非空 = 反思步骤调用 LLM 判定)
         let reflect_prompt = settings_snap.reflect_prompt.clone();
         // 反思失败建议的补充说明(可选;主体建议由引擎自动生成,见 reflect_integration):
         // 反思未通过放弃重试时,附在自动建议之后;注入角色(user/assistant;system 钳制为 user)
@@ -752,7 +736,8 @@ impl AgentEngine {
             Some(preset_tail_snapshot)
         };
         let preset_tail_role = settings_snap.preset_tail_role.clone();
-        CollectedCtx {
+        Ok(CollectedCtx {
+            source_revision,
             chara_name,
             chara_desc,
             personality,
@@ -768,12 +753,9 @@ impl AgentEngine {
             history,
             history_tuples,
             history_images,
+            story_cutoff,
             history_summary,
             custom_prompt,
-            literary_default_suffix,
-            literary_tail,
-            literary_note,
-            literary_style,
             inject_snapshot,
             reflect_prompt,
             reflect_advice_supplement,
@@ -789,7 +771,7 @@ impl AgentEngine {
             generate_before,
             generate_after,
             macro_meta,
-        }
+        })
     }
 }
 

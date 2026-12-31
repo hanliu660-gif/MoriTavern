@@ -1,35 +1,15 @@
-//! 能力包开关与文学包选择型字段。
-//!
-//! **必须是最后一域**:文学推荐档会写生成/压缩三项;两个默认词重物化也要在
-//! 本次请求的全部字段应用完之后判定,才能做到「开关翻转运行期即时生效」。
+// 写作文风与长程一致性参数。
 use crate::services::settings_service::{
     is_valid_literary_recommend_preset, is_valid_literary_style_preset, literary_recommend_values,
     LiteraryRecommendSnapshot, RuntimeSettings,
 };
 
 use super::super::UpdateSettingsBody;
-use super::apply_mode;
 use super::PatchError;
 
-pub(super) fn apply(
-    s: &mut RuntimeSettings,
-    body: &UpdateSettingsBody,
-    is_task: bool,
-) -> Result<(), PatchError> {
-    // 编码能力包开关(2026-09-28;bool 免校验,task 写覆盖层)。只影响提示词缺省值:
-    // 启用后任务模式缺省默认词改用编码执行者模板,用户自定义值仍逐字优先。
-    if let Some(v) = body.task_coding_bundle_enabled {
-        apply_mode!(s, is_task, task_coding_bundle_enabled, v);
-    }
-    // 文学能力包开关(LIT-1;bool 免校验)。角色扮演侧开关是**纯扁平字段**——
-    // 该侧没有覆盖层(for_mode 对 Roleplay 直接 clone),走 apply! 会写出无意义的
-    // task 覆盖层,故照 exec_* 直写(s.xxx = v,与请求的 mode 无关);
-    // 任务侧开关对称编码包,走覆盖层。
+pub(super) fn apply(s: &mut RuntimeSettings, body: &UpdateSettingsBody) -> Result<(), PatchError> {
     if let Some(v) = body.literary_bundle_enabled {
         s.literary_bundle_enabled = v;
-    }
-    if let Some(v) = body.task_literary_bundle_enabled {
-        apply_mode!(s, is_task, task_literary_bundle_enabled, v);
     }
     // 文学包文风预设(LIT-6):空 = 不注入;未知取值 400(不静默回退)。
     // 角色扮演侧纯扁平字段(同上方开关的直写口径)。
@@ -77,13 +57,6 @@ pub(super) fn apply(
         }
         s.literary_recommend_preset = t;
     }
-    // LIT-4:开关翻转**运行期即时生效**——按「逐字等于内置默认」的同一判据重物化
-    // 反思提示词(与 load 期同源;自定义文本与空串都不动)。放在文学字段全部应用之后,
-    // 保证用的是本次请求后的开关值。
-    s.rehydrate_default_reflect_prompt();
-    // WB-E 批 2(遗留 L32 配套):角色扮演默认词同款重物化——逐字等于旧内置默认
-    // (或其文学版)者升级为新版(常驻说明头已移到引擎,旧串不升级会成两处说明头)。
-    // 与 load 期同源;放在文学开关应用之后,保证开关翻转运行期即时生效、不等重启。
-    s.rehydrate_default_roleplay_prompt();
+    // 修改其他设置不能重写用户的提示词，含逐字匹配旧内置模板的情况。
     Ok(())
 }

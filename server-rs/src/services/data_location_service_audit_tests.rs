@@ -3,7 +3,7 @@ use crate::utils::test_support::TempDataDir;
 
 #[test]
 fn audit_root_siblings_block_migration_without_overwrite() {
-    for dir in [IMPORTS_DIR_NAME, OUTPUTS_DIR_NAME, TASK_RECORDS_DIR_NAME] {
+    for dir in [IMPORTS_DIR_NAME, OUTPUTS_DIR_NAME, "task-records"] {
         for with_data in [false, true] {
             let source = TempDataDir::new("audit-source");
             let target = TempDataDir::new("audit-target");
@@ -12,7 +12,6 @@ fn audit_root_siblings_block_migration_without_overwrite() {
             cfg.data_dir = source.path().to_path_buf();
             cfg.imports_dir = source.join("imports");
             cfg.images_dir = source.join("images");
-            cfg.task_scratch_dir = source.join("scratch");
             std::fs::write(source.join("settings.json"), "新设置").unwrap();
             if with_data {
                 std::fs::create_dir_all(target.join("data")).unwrap();
@@ -47,7 +46,6 @@ fn audit_import_archives_keep_database_like_names() {
     cfg.data_dir = source.path().to_path_buf();
     cfg.imports_dir = source.join("imports");
     cfg.images_dir = source.join("images");
-    cfg.task_scratch_dir = source.join("scratch");
     let archive = cfg.imports_dir.join("20261109-120000");
     std::fs::create_dir_all(&archive).unwrap();
     let names = [

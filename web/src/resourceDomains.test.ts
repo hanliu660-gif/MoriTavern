@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // FE-5 A(2026-10-06 前端修复线收口批;R1 裁决 = A+C):资源卡域名确认记忆。
 // 背景见 resourceDomains.ts 头部注释(P1-3:一条消息文本即可绕过两道授权闸门)。
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   allowResourceDomain,
   allowedResourceDomains,
@@ -13,10 +13,36 @@ beforeEach(() => {
   localStorage.clear();
 });
 afterEach(() => {
+  document.head.querySelector('meta[name="mori-library-id"]')?.remove();
   localStorage.clear();
 });
 
 describe('resourceDomains(域名确认记忆)', () => {
+  it('导入副本不继承远程资源许可，重载只恢复同库授权', async () => {
+    const previous = 'https://old-card.test/start';
+    const current = 'https://new-card.test/start';
+    allowResourceDomain(previous);
+    const tag = document.createElement('meta');
+    tag.name = 'mori-library-id';
+    document.head.prepend(tag);
+    async function load(copy: string) {
+      tag.content = copy;
+      vi.resetModules();
+      return await import('./resourceDomains');
+    }
+    const first = 'ef973f21-717b-4325-a626-64cd44ad203e';
+    const a = await load(first);
+    expect(a.isResourceDomainAllowed(previous)).toBe(false);
+    a.allowResourceDomain(current);
+    expect(allowedResourceDomains()).toEqual(['old-card.test']);
+    const b = await load('7f8f9def-8118-4dee-bcbf-f36bbae16b5c');
+    expect(b.allowedResourceDomains()).toEqual([]);
+    a.allowResourceDomain('https://late.test/');
+    expect(b.allowedResourceDomains()).toEqual([]);
+    expect((await load(first)).allowedResourceDomains()).toEqual(['new-card.test', 'late.test']);
+    expect((await load('')).allowedResourceDomains()).toEqual(['old-card.test']);
+  });
+
   it('resourceDomainOf:取 host(含端口)并小写;非法 URL 返回 null', () => {
     expect(resourceDomainOf('https://Example.COM/game/index.html')).toBe('example.com');
     expect(resourceDomainOf('https://card.test:8443/x')).toBe('card.test:8443');

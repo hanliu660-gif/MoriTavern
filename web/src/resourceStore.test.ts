@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
   applySyncToSnapshot,
   applyResourceSync,
@@ -111,6 +111,73 @@ describe('applySyncToSnapshot(资源界面 shim 同步纯函数)', () => {
     });
     expect(snap.caches['rii-asset-pack-v1']['https://cache.rii/pack?src=v2.1.bin'].body).toBe(big);
   });
+});
+
+it('相同卡片 URL 按资料库分别恢复本地状态和 IndexedDB，清理仅影响本库', async () => {
+  installLocalStorageStub();
+  const url = 'https://card.test/start';
+  const databases = new Map<string, Map<string, unknown>>();
+  function reply<T>(result: T) {
+    const request = { result, onsuccess: () => {} };
+    queueMicrotask(() => request.onsuccess());
+    return request;
+  }
+  vi.stubGlobal('indexedDB', {
+    open(name: string) {
+      const table = databases.get(name) ?? new Map<string, unknown>();
+      databases.set(name, table);
+      return reply({
+        transaction() {
+          const tx = {
+            oncomplete: () => {},
+            objectStore: () => ({
+              get: (id: string) => reply(structuredClone(table.get(id))),
+              put: (v: unknown, id: string) => {
+                table.set(id, structuredClone(v));
+                queueMicrotask(() => tx.oncomplete());
+              },
+            }),
+          };
+          return tx;
+        },
+      });
+    },
+  });
+  async function boot(content?: string) {
+    vi.stubGlobal('document', { head: { querySelector: () => content ? { content } : null } });
+    vi.resetModules();
+    const api = await import('./resourceStore');
+    const snapshot = await api.loadResourceSnapshot(url);
+    return { api, snapshot };
+  }
+  const id = 'eeb11342-fdad-4f94-b8b1-51aaa13acae4';
+  try {
+    const old = await boot();
+    old.api.applyResourceSync(url, { subtype: 'storage', op: 'set', which: 'local', key: 'value', value: '原库' });
+    old.api.applyResourceSync(url, { subtype: 'cache', op: 'put', cache: 'origin', req: 'image', bodyBuf: new ArrayBuffer(4) });
+    old.api.flushResourceStore();
+    const next = await boot(id);
+    expect(next.snapshot).toEqual(emptyResourceSnapshot());
+    next.api.applyResourceSync(url, { subtype: 'storage', op: 'set', which: 'session', key: 'value', value: '新库' });
+    next.api.applyResourceSync(url, { subtype: 'cache', op: 'put', cache: 'copy', req: 'file', bodyBuf: new ArrayBuffer(7) });
+    next.api.flushResourceStore(url);
+    const reloaded = await boot(id);
+    expect(reloaded.snapshot.session.value).toBe('新库');
+    expect(reloaded.snapshot.caches.copy.file.body?.byteLength).toBe(7);
+    expect((await boot('b158ecc0-40e5-44ee-9756-233938f36090')).snapshot).toEqual(emptyResourceSnapshot());
+    reloaded.api.applyResourceSync(url, { subtype: 'storage', op: 'clear', which: 'session' });
+    reloaded.api.applyResourceSync(url, { subtype: 'cache', op: 'delete', cache: 'copy', req: 'file' });
+    reloaded.api.flushResourceStore();
+    const restored = await boot();
+    expect(restored.snapshot.local.value).toBe('原库');
+    expect(restored.snapshot.caches.origin.image.body?.byteLength).toBe(4);
+    expect((await boot(id)).snapshot.session).toEqual({});
+    expect((await boot(id)).snapshot.caches.copy.file).toBeUndefined();
+    expect(databases.has('kedai-resource-cache')).toBe(true);
+    expect(databases.size).toBe(3);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 describe('resourceStore 持久化桥', () => {

@@ -1,7 +1,9 @@
 <script setup lang="ts">
 // 生图工作台 · 高级与极客分页（展示布局、存储压缩 + Milestone C：NAI Vibe/V5 参考图 + ComfyUI 拖拽智能节点绑定）
-import { ref } from 'vue';
+import { onBeforeUnmount, ref } from 'vue';
+import { withImageSpendConfirmation } from '../../composables/useImageSpend';
 import { useAppStore } from '../../store';
+import { isAndroid } from '../../platform';
 import {
   analyzeComfyWorkflow,
   parseNaiVibeFile,
@@ -12,6 +14,8 @@ import {
 import { showToast } from '../../composables/useFeedback';
 
 const appStore = useAppStore();
+let disposed = false;
+onBeforeUnmount(() => { disposed = true; });
 const draft = defineModel<ImageGenConfig>('draft', { required: true });
 
 const emit = defineEmits<{ (e: 'dirty'): void }>();
@@ -30,6 +34,7 @@ async function onVibeFileChange(e: Event): Promise<void> {
   input.value = '';
   if (!file) return;
   try {
+    if (!/\.(?:naiv4vibe|json)$/i.test(file.name)) throw new Error('请选择 .naiv4vibe 或 .json 文件。');
     const raw = await file.text();
     const items = await parseNaiVibeFile(raw, file.name.replace(/\.[^.]+$/, ''));
     const groupId = `vibe-${Date.now()}`;
@@ -118,27 +123,50 @@ async function onComfyDropFile(e: Event): Promise<void> {
   const file = input.files?.[0];
   input.value = '';
   if (!file) return;
-  comfyName.value = file.name.replace(/\.[^.]+$/, '');
-  if (file.name.toLowerCase().endsWith('.json')) {
-    comfyJsonText.value = await file.text();
-    await runComfyAnalyze(comfyJsonText.value, undefined);
-  } else {
+  if (comfyAnalyzing.value) return;
+  try {
+    if (!/\.(?:json|png)$/i.test(file.name)) throw new Error('请选择 ComfyUI 的 JSON 文件或 PNG 原图。');
+    const name = file.name.replace(/\.[^.]+$/, '');
+    if (file.name.toLowerCase().endsWith('.json')) {
+      const text = await file.text();
+      if (disposed) return;
+      comfyName.value = name;
+      comfyJsonText.value = text;
+      await runComfyAnalyze(text, undefined);
+      return;
+    }
+    const signature = new Uint8Array(await file.slice(0, 8).arrayBuffer());
+    if (![137, 80, 78, 71, 13, 10, 26, 10].every((byte, i) => signature[i] === byte)) {
+      throw new Error('无法识别这张 PNG，请选择未压缩的原图。');
+    }
     const reader = new FileReader();
+    reader.onerror = () => showToast('读取图片失败，请重新选择。', 'error');
     reader.onload = async () => {
+      if (disposed) return;
+      comfyName.value = name;
       await runComfyAnalyze(undefined, String(reader.result || ''));
     };
     reader.readAsDataURL(file);
+  } catch (error) {
+    showToast(error instanceof Error ? error.message : '文件读取失败', 'error');
   }
 }
 
 async function runComfyAnalyze(workflowJson?: string, pngBase64?: string): Promise<void> {
+  if (comfyAnalyzing.value || disposed) return;
+  const useModel = comfyUseLlm.value;
+  const text = comfyJsonText.value;
+  const current = () => !disposed && comfyUseLlm.value === useModel && comfyJsonText.value === text;
+  comfyProposal.value = null;
   comfyAnalyzing.value = true;
   try {
-    const res = await analyzeComfyWorkflow({
+    const read = () => analyzeComfyWorkflow({
       workflow_json: workflowJson,
       png_base64: pngBase64,
-      use_llm: comfyUseLlm.value,
+      use_llm: useModel,
     });
+    const res = useModel ? await withImageSpendConfirmation('comfy', read, current) : await read();
+    if (!res || !current()) return;
     comfyJsonText.value = res.workflow_json;
     comfyProposal.value = res.proposal;
     showToast(`识别完成：命中 ${res.proposal.diff.length} 处节点绑定`, 'success');
@@ -206,7 +234,8 @@ function saveComfyProposal(): void {
       </div>
       <div class="kd-ig-checks">
         <label><input v-model="draft.display.show_caption" type="checkbox" @change="emit('dirty')" /> 显示中文图注（适配纸质书页铜版插页）</label>
-        <label><input v-model="draft.display.confirm_anlas_spend" type="checkbox" @change="emit('dirty')" /> NovelAI 扣 Anlas 前二次确认（防误烧点数）</label>
+        <label><input v-model="draft.display.confirm_anlas_spend" type="checkbox" @change="emit('dirty')" /> 在 NovelAI 的费用确认中显示 Anlas 估算</label>
+        <p class="sv-note">关闭估算仍需确认。所有引擎出图前都会询问，包括本地服务。本机无法核实套餐，金额以服务商账单为准。</p>
         <label><input v-model="draft.display.privacy_blur_default" type="checkbox" @change="emit('dirty')" /> 启动与打开画廊默认开启隐私模糊</label>
       </div>
     </section>
@@ -218,7 +247,7 @@ function saveComfyProposal(): void {
         <div class="kd-ig-inline">
           <label class="sv-btn ghost sv-btn-sm kd-ig-file-btn">
             导入 .naiv4vibe
-            <input type="file" accept=".naiv4vibe,.json" hidden @change="onVibeFileChange" />
+            <input type="file" :accept="isAndroid ? undefined : '.naiv4vibe,.json'" hidden @change="onVibeFileChange" />
           </label>
           <button
             type="button"
@@ -267,7 +296,7 @@ function saveComfyProposal(): void {
         <h4 class="kd-ig-card-title">ComfyUI 工作流模板（拖拽 PNG / API JSON 智能节点绑定）</h4>
         <label class="sv-btn ghost sv-btn-sm kd-ig-file-btn">
           导入 PNG / JSON
-          <input type="file" accept=".json,image/png" hidden @change="onComfyDropFile" />
+          <input type="file" :accept="isAndroid ? undefined : '.json,image/png'" hidden @change="onComfyDropFile" />
         </label>
       </div>
       <div class="kd-ig-inline">

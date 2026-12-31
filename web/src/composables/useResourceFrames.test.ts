@@ -7,6 +7,7 @@ import { defineComponent, h, reactive, ref } from 'vue';
 import { mount, type VueWrapper } from '@vue/test-utils';
 import { useResourceFrames, type UseResourceFramesOptions } from './useResourceFrames';
 import { escapeAttr, splitSlashPipeline, stripLeadingNamedArgs } from './resourceFrameUtils';
+import * as slashApi from '../api/slash';
 import { createTavernFrameRpc } from './useTavernFrameRpc';
 import { buildRemoteResourceHtml, clearScriptErrorNotices, isCardOwnedByFrame } from '../render';
 import { allowResourceDomain, allowedResourceDomains } from '../resourceDomains';
@@ -142,6 +143,54 @@ describe('FE-5 A 域名确认门槛', () => {
     await flush();
     expect(document.querySelector('.sv-resource-card-note button')).toBeNull();
     expect(proxyCalls(fetchMock).length).toBe(2);
+  });
+
+  it('同域名多张卡同时等待确认时，点一次就恢复所有同域界面', async () => {
+    const fetchMock = installFetchMock();
+    harness = mountHarness(buildRemoteResourceHtml(URL_A, 'first') + buildRemoteResourceHtml(URL_A2, 'next'));
+    await harness.api.hydrate();
+    const pending = () => document.querySelectorAll('[data-kd-domain-pending]');
+    expect(pending()).toHaveLength(2);
+    expect(proxyCalls(fetchMock)).toHaveLength(0);
+    document.querySelector<HTMLButtonElement>('.sv-resource-card-note button')!.click();
+    await flush();
+    expect(pending()).toHaveLength(0);
+    expect(document.querySelectorAll('.sv-resource-card-note button')).toHaveLength(0);
+    expect(proxyCalls(fetchMock)).toHaveLength(2);
+  });
+
+  it('域名确认前到达的就绪消息只保留给原窗口，确认后立即启动一次', async () => {
+    const fetchMock = installFetchMock();
+    harness = mountHarness(buildRemoteResourceHtml(URL_A, 'seedA'));
+    await harness.api.hydrate();
+    const cw = harness.frames()[0].contentWindow as Window;
+    const spy = vi.spyOn(cw, 'postMessage');
+    const ready = { channel: 'kedai-resource-frame-v1', nonce: nonceOf(), type: 'ready' };
+    harness.api.handleMessage(messageFrom(cw, ready));
+    const boots = () => spy.mock.calls.filter(([m]) => (m as { type?: string }).type === 'boot');
+    expect(proxyCalls(fetchMock)).toHaveLength(0);
+    expect(boots()).toHaveLength(0);
+    document.querySelector<HTMLButtonElement>('.sv-resource-card-note button')!.click();
+    await flush();
+    await harness.api.hydrate();
+    await flush();
+    expect(proxyCalls(fetchMock)).toHaveLength(1);
+    expect(boots()).toHaveLength(1);
+  });
+
+  it('旧窗口或错误标识的就绪消息不能提前启动新页面', async () => {
+    installFetchMock();
+    harness = mountHarness(buildRemoteResourceHtml(URL_A, 'seedA'));
+    await harness.api.hydrate();
+    const cw = harness.frames()[0].contentWindow as Window;
+    const spy = vi.spyOn(cw, 'postMessage');
+    const ready = { channel: 'kedai-resource-frame-v1', nonce: nonceOf(), type: 'ready' };
+    harness.api.handleMessage(messageFrom(window, ready));
+    harness.api.handleMessage(messageFrom(cw, { ...ready, nonce: 'stale' }));
+    document.querySelector<HTMLButtonElement>('.sv-resource-card-note button')!.click();
+    await flush();
+    await flush();
+    expect(spy.mock.calls.some(([m]) => (m as { type?: string }).type === 'boot')).toBe(false);
   });
 
   it('既有行为不回归:已确认域名 + ready(带 nonce)照常投递 boot', async () => {
@@ -350,6 +399,7 @@ describe('整页卡的 createChatMessages / triggerSlash 两步', () => {
     const sent: string[] = [];
     const filled: string[] = [];
     harness = mountHarness(buildRemoteResourceHtml(URL_A, 'seedA'), {
+      sessionId: ref('current'),
       onSwitchGreeting: (idx) => { switched.push(idx); },
       onCardSend: (t) => { sent.push(t); },
       onCardFill: (t) => { filled.push(t); },
@@ -367,9 +417,16 @@ describe('整页卡的 createChatMessages / triggerSlash 两步', () => {
     await flush();
     expect(switched).toEqual([2]);
 
+    const remote = vi.spyOn(slashApi, 'executeSessionSlash')
+      .mockRejectedValueOnce(new Error('会话暂时无法读取'))
+      .mockResolvedValueOnce({ ok: true, pipe: 'true', outputs: [] });
+    call('retry', 'triggerSlash', '/setvar key=mother true | /swipes-go 1');
+    await flush();
+    expect(switched).toEqual([2]);
     call('s2', 'triggerSlash', '/setvar key=mother true | /swipes-go 1');
     await flush();
     expect(switched).toEqual([2, 1]);
+    expect(remote).toHaveBeenLastCalledWith('current', '/setvar key=mother true', '');
 
     call('s3', 'triggerSlash', '/send 开启路线 01');
     await flush();
@@ -705,4 +762,85 @@ describe('100vh 卡片视口高度推送（boot 后 + resize 防抖广播）', (
     await flush();
     expect(fakePanelWin.postMessage).not.toHaveBeenCalled();
   });
+});
+
+it.each(['角色', '会话', '切回原会话'])('切换目标（%s）后旧前端卡不能写入变量或向新对象提交草稿', async target => {
+  allowResourceDomain(URL_A);
+  installFetchMock();
+  const currentCharacterId = ref('origin');
+  const sessionId = ref('first');
+  const onMvuReplace = vi.fn();
+  const onCardFill = vi.fn();
+  harness = mountHarness(buildRemoteResourceHtml(URL_A, 'seedA'), { currentCharacterId, sessionId, onMvuReplace, onCardFill });
+  await harness.api.hydrate();
+  const cw = harness.frames()[0].contentWindow as Window;
+  const nonce = nonceOf();
+  const base = { channel: 'kedai-resource-frame-v1', nonce };
+  const write = () => harness?.api.handleMessage(messageFrom(cw, { ...base, type: 'mvu-replace', data: { stat_data: {} } }));
+  write();
+  expect(onMvuReplace).toHaveBeenCalledOnce();
+  if (target === '角色') currentCharacterId.value = 'second';
+  else sessionId.value = 'second';
+  if (target === '切回原会话') sessionId.value = 'first';
+  write();
+  harness.api.handleMessage(messageFrom(cw, { ...base, type: 'tavern-call', method: 'fillInput', callId: 'stale', args: 'test' }));
+  await flush();
+  expect(onMvuReplace).toHaveBeenCalledOnce();
+  expect(onCardFill).not.toHaveBeenCalled();
+});
+
+it('整页卡未建立会话时不跳过变量步骤，明确通知卡片重试，暂存内容保留', async () => {
+  allowResourceDomain(URL_A);
+  installFetchMock();
+  const onSwitchGreeting = vi.fn();
+  const onCardSend = vi.fn();
+  harness = mountHarness(buildRemoteResourceHtml(URL_A, 'seedA'), { onSwitchGreeting, onCardSend });
+  await harness.api.hydrate();
+  const cw = harness.frames()[0].contentWindow;
+  if (!cw) throw new Error('未挂载测试卡');
+  const spy = vi.spyOn(cw, 'postMessage');
+  const base = { channel: 'kedai-resource-frame-v1', nonce: nonceOf(), type: 'tavern-call' };
+  const invoke = async (callId: string, method: string, args: unknown) => {
+    harness?.api.handleMessage(messageFrom(cw, { ...base, callId, method, args }));
+    await flush();
+  };
+  await invoke('t1', 'createChatMessages', [{ role: 'user', message: '已暂存' }]);
+  await invoke('t2', 'triggerSlash', '/setvar key=choice 1 | /swipes-go 1 | /trigger');
+  expect(onSwitchGreeting).not.toHaveBeenCalled();
+  expect(onCardSend).not.toHaveBeenCalled();
+  expect(spy.mock.calls.map(call => call[0])).toContainEqual(expect.objectContaining({
+    type: 'tavern-result', callId: 't2', ok: false, error: expect.stringMatching(/会话.*重试/),
+  }));
+  await invoke('t3', 'triggerSlash', '/trigger');
+  expect(onCardSend.mock.calls).toEqual([['已暂存']]);
+});
+
+it('开场切换遭拒后 switchGreeting、setChatMessages 和 triggerSlash 都返回失败，后续命令全部停止', async () => {
+  const frame = document.createElement('iframe');
+  document.body.appendChild(frame);
+  const win = frame.contentWindow;
+  if (!win) throw new Error('未挂载测试卡');
+  const spy = vi.spyOn(win, 'postMessage');
+  const update = vi.fn();
+  const send = vi.fn();
+  const rpc = createTavernFrameRpc({
+    scrollArea: ref(null), currentCharacter: ref(null), currentCharacterId: ref('c'), sessionId: ref('s'),
+    messages: ref([{ id: 1, role: 'assistant', content: '原始开场' }, { id: 2, role: 'user', content: '正文' }]),
+    onSwitchGreeting: async () => { throw new Error('请保留当前会话'); },
+    onUpdateMessage: update, onCardSend: send,
+  });
+  const entry = { frame, url: URL_A, nonce: 'frame-test', booted: true, attempts: 1, repairs: 0, callStamps: [], callCount: 0 };
+  const commands = [
+    { method: 'switchGreeting', args: 1 },
+    { method: 'setChatMessages', args: [[{ message_id: 0, swipe_id: 1 }, { message_id: 1, message: '不可写' }]] },
+    { method: 'triggerSlash', args: '/swipes-go 1 | /send 不可发' },
+  ];
+  for (const cmd of commands) {
+    await rpc.handleTavernCall(entry, { callId: cmd.method, ...cmd });
+    expect(spy.mock.calls.map(call => call[0])).toContainEqual(expect.objectContaining({
+      type: 'tavern-result', callId: cmd.method, ok: false, error: expect.stringContaining('保留'),
+    }));
+  }
+  expect(update).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
 });

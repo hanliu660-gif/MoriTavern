@@ -1,98 +1,63 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-palette="mori">
+<html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="color-scheme" content="light dark" />
   <script>
-    (function () {
-      try {
-        var r = document.documentElement;
-        var p = localStorage.getItem('mori_site_palette');
-        if (p && ['mori','synth','clay','aqua','glass'].indexOf(p) !== -1) r.setAttribute('data-palette', p);
-        var s = localStorage.getItem('mori_site_color_scheme');
-        if (s !== 'dark' && s !== 'light') {
-          var leg = localStorage.getItem('mori_site_dark');
-          if (leg === '1') s = 'dark';
-          else if (leg === '0') s = 'light';
-        }
-        var m = document.querySelector('meta[name="color-scheme"]');
-        if (m) m.content = s || 'light dark';
-        var dark = s === 'dark' || (!s && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
-        if (dark) r.setAttribute('data-theme', 'dark');
-        else r.removeAttribute('data-theme');
-      } catch (_) {}
-    })();
+    try {
+      const scheme = localStorage.getItem('mori_site_color_scheme');
+      if (scheme === 'dark' || (scheme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches)) document.documentElement.dataset.theme = 'dark';
+    } catch {}
   </script>
-  <title>版本更新日志 — MoriTavern 官方文档</title>
-  <meta name="description" content="MoriTavern（森屿酒馆）各正式版本核心更新记录，从 v0.5.3 回溯至早期基础版本。" />
-  <link rel="icon" href="../favicon.ico" />
+  <title>版本更新日志 · 森屿酒馆使用指南</title>
+  <meta name="description" content="查看森屿酒馆各稳定版本的发布记录与主要变化。" />
+  <link rel="icon" href="../assets/sail.svg" />
   <link rel="stylesheet" href="../assets/site-common.css" />
   <link rel="stylesheet" href="../assets/docs-page.css" data-page-css="docs" />
 </head>
 <body data-mori-page="docs">
   <header class="site-header">
     <div class="site-header-inner">
-      <a class="site-brand" href="../index.html">
-        <img src="../logo.png" alt="MoriTavern 图标" width="32" height="32" />
-        <span class="site-brand-name">
-          <span>MoriTavern<span class="site-brand-extra"> · 森屿酒馆</span></span>
-          <span id="nav-ver" class="ver-pill">v0.5.3</span>
-        </span>
-      </a>
-
-      <nav class="site-nav" aria-label="主导航">
-        <button type="button" class="site-menu-btn" popovertarget="site-menu" popovertargetaction="toggle" aria-controls="site-menu">
-          <span aria-hidden="true">☰</span>
-          <span>菜单</span>
-        </button>
-        <ul id="site-menu" class="site-menu" popover="auto">
-          <li><a href="../index.html">首页</a></li>
-          <li><a href="../downloads.html">下载</a></li>
-          <li><a href="./index.html">文档</a></li>
-          <li><a href="./agent-workspace.html">Agent</a></li>
-          <li><a href="./sync-server.html">多端同步</a></li>
-          <li><a href="./widget-plugin-sdk.html">API</a></li>
-          <li><a href="./changelog.html" aria-current="page">更新日志</a></li>
-          <li class="menu-mobile-only"><a href="https://github.com/hanliu660-gif/MoriTavern" target="_blank" rel="noopener">GitHub ↗</a></li>
-        </ul>
+      <a class="site-brand" href="../index.html"><svg viewBox="0 0 44 44" width="39" height="39" fill="none" aria-hidden="true">
+  <path d="M22 4C12 13 8 19 5 27l13-3L22 4Zm2 5-2 15 13 4L24 9Z" fill="currentColor"/>
+  <path d="M3 31c14-9 24 7 38-2C32 46 16 28 3 35zM32 2l1.4 4.6L38 8l-4.6 1.4L32 14l-1.4-4.6L26 8l4.6-1.4L32 2Z" fill="var(--gilt)"/>
+</svg><span>森屿酒馆</span></a>
+      <nav class="site-links" id="site-menu" aria-label="主导航">
+        <a href="../index.html">首页</a>
+        <a href="../downloads.html">下载中心</a>
+        <a href="../docs/index.html">使用指南</a>
+        <a href="../docs/changelog.html" aria-current="page">更新日志</a>
+        <a class="nav-small" href="../platforms.html">所有平台</a>
       </nav>
-
       <div class="site-tools">
-        <div class="palette-dots" role="group" aria-label="切换站点皮肤">
-          <button type="button" class="palette-dot active" data-set-palette="mori" title="森屿木屋" aria-label="森屿木屋皮肤" style="background:#c69638"></button>
-          <button type="button" class="palette-dot" data-set-palette="synth" title="实体合成器" aria-label="实体合成器皮肤" style="background:#ef5a08"></button>
-          <button type="button" class="palette-dot" data-set-palette="clay" title="重浮雕陶瓷" aria-label="重浮雕陶瓷皮肤" style="background:#24614b"></button>
-          <button type="button" class="palette-dot" data-set-palette="aqua" title="晨露晶透" aria-label="晨露晶透皮肤" style="background:#33b07f"></button>
-          <button type="button" class="palette-dot" data-set-palette="glass" title="深海液态玻璃" aria-label="深海液态玻璃皮肤" style="background:#38bdf8"></button>
-        </div>
-        <button type="button" class="t-pill" data-theme-toggle aria-pressed="false">🌙 黑夜</button>
-        <a class="t-pill nav-gh-desktop" href="https://github.com/hanliu660-gif/MoriTavern" target="_blank" rel="noopener">GitHub ↗</a>
+        <button class="scheme" type="button" data-theme-toggle aria-label="切换明暗主题"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.7 13.4A9 9 0 0 1 10.6 3.3a9 9 0 1 0 10.1 10.1Z"/><path d="M17.5 3v5M15 5.5h5"/></svg><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg></button>
+        <a class="git-link" href="https://github.com/hanliu660-gif/MoriTavern" aria-label="GitHub 项目" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .9a11.3 11.3 0 0 0-3.6 22c.6.1.8-.2.8-.5v-2.2c-3.2.7-3.9-1.3-3.9-1.3-.5-1.3-1.2-1.6-1.2-1.6-1-.7.1-.7.1-.7 1.1 0 1.7 1.2 1.7 1.2 1 1.8 2.8 1.3 3.4 1 .1-.7.4-1.2.7-1.5-2.5-.3-5.2-1.3-5.2-5.6 0-1.2.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2a11 11 0 0 1 5.8 0c2.2-1.5 3.2-1.2 3.2-1.2.6 1.6.2 2.8.1 3.1.7.8 1.2 1.9 1.2 3.1 0 4.3-2.7 5.3-5.2 5.6.4.4.8 1.1.8 2.2v2.9c0 .3.2.6.8.5A11.3 11.3 0 0 0 12 .9Z"/></svg><span>GitHub</span></a>
+        <button type="button" class="menu-toggle" aria-controls="site-menu" aria-expanded="false" aria-label="打开导航"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
       </div>
     </div>
   </header>
-
   <div class="docs-layout">
     <aside class="sidebar" aria-label="文档导航">
       <div class="search-box">
-        <input id="doc-search" class="search-input" type="search" placeholder="搜索文档与 API…" autocomplete="off" aria-label="搜索全部文档" />
+        <input id="doc-search" class="search-input" type="search" placeholder="搜索使用指南…" autocomplete="off" aria-label="搜索全部文档" />
         <span class="search-kbd" aria-hidden="true">/</span>
         <div id="search-results" class="search-results" role="region" aria-label="搜索结果"></div>
       </div>
-      <div class="nav-group"><div class="nav-group-title">指南</div><a class="nav-link" href="./index.html">森屿酒馆官方文档</a><a class="nav-link" href="./quickstart.html">30 秒极速上手</a><a class="nav-link" href="./prompt-inspector.html">请求透视镜与四协议直连</a><a class="nav-link" href="./channels.html">正式版与金丝雀渠道</a></div><div class="nav-group"><div class="nav-group-title">Agent 与架构</div><a class="nav-link" href="./agent-workspace.html">任务模式与 Agent 工作台</a><a class="nav-link" href="./sync-server.html">多端同步与自建 MoriSync</a><a class="nav-link" href="./architecture.html">系统架构与安全模型</a></div><div class="nav-group"><div class="nav-group-title">创作者与 API</div><a class="nav-link" href="./card-compat.html">写卡作者兼容规范</a><a class="nav-link" href="./theme-sdk.html">5 分钟制作森屿皮肤包</a><a class="nav-link" href="./widget-plugin-sdk.html">开放 API 与挂件/插件开发</a></div><div class="nav-group"><div class="nav-group-title">版本与更新</div><a class="nav-link active" href="./changelog.html" aria-current="page">版本更新日志</a></div>
+      <details id="guide-directory" open><summary>文档目录</summary><div class="nav-group"><div class="nav-group-title">开始使用</div><a class="nav-link" href="./index.html">森屿酒馆使用指南</a><a class="nav-link" href="./quickstart.html">从导卡到第一条回复</a><a class="nav-link" href="./reader.html">角色库、会话与剧情分支</a><a class="nav-link" href="./appearance.html">阅读主题与排版</a></div><div class="nav-group"><div class="nav-group-title">模型与创作</div><a class="nav-link" href="./prompt-inspector.html">模型与请求预览</a><a class="nav-link" href="./card-compat.html">互动卡、脚本与变量</a><a class="nav-link" href="./extensions.html">扩展管理与插件工作台</a></div><div class="nav-group"><div class="nav-group-title">资料与设备</div><a class="nav-link" href="./sync-server.html">备份与多端同步</a><a class="nav-link" href="./architecture.html">本机资料与服务连接</a></div><div class="nav-group"><div class="nav-group-title">版本与更新</div><a class="nav-link" href="./channels.html">下载与更新</a><a class="nav-link active" href="./changelog.html" aria-current="page">版本更新日志</a></div></details>
     </aside>
 
     <main class="article">
       <div class="article-toolbar">
-        <span class="article-sec-pill">版本与更新</span>
+        <span class="article-sec-pill">历史版本</span>
         <div class="md-actions">
-          <button type="button" id="copy-page-md" class="md-btn">📋 复制 Markdown</button>
-          <a class="md-btn" href="./raw/changelog.md" target="_blank" rel="noopener">查看 .md 原文 ↗</a>
+          <button type="button" id="copy-page-md" class="md-btn">复制 Markdown</button>
+          <a class="md-btn" href="./raw/changelog.md" target="_blank" rel="noopener">查看原文</a>
         </div>
       </div>
 
-      <h1 id="版本更新日志（changelog）">版本更新日志（Changelog）</h1>
-<p>本页汇总 MoriTavern 各正式版本面向玩家与创作者的核心更新亮点；完整提交记录与校验附件请以 <a href="https://github.com/hanliu660-gif/MoriTavern/releases" target="_blank" rel="noopener">GitHub Releases</a> 为准。</p>
+      <h1 id="版本更新日志">版本更新日志</h1>
+<p>本页收录已发布的稳定版。安装包见<a href="../downloads.html">下载中心</a>，完整记录见 <a href="https://github.com/hanliu660-gif/MoriTavern/releases" target="_blank" rel="noopener">GitHub Releases</a>。</p>
 <hr />
 <h2 id="v053（2026-12-13）">v0.5.3（2026-12-13）<a class="heading-anchor" href="#v053（2026-12-13）" aria-label="链接到此节">#</a></h2>
 <ul><li><strong>零密钥出站发包钩子桥与双马尾/呼噜生态全链路打通</strong>：</li><li><strong>零密钥发包钩子桥（<code>POST /api/chat/prepare-outbound</code> + 隔离虚拟 <code>fetch</code>）</strong>：完整支持 <code>CHAT_COMPLETION_SETTINGS_READY</code>、<code>CHAT_COMPLETION_PROMPT_READY</code> 与虚拟 <code>window.fetch('/api/backends/chat-completions/generate')</code> 在无网络、无密钥的不透明沙箱中改写请求体与 <code>data:image/</code> 多模态载荷，绝不接触 API Key 或直连外网。</li><li><strong>双马尾面板配置热重载与思考档位自动同步</strong>：控制面板改写配置后自动热重载后台出站沙箱并实时生效；出站钩子透传当前模型名与插件写入的 <code>reasoning_effort</code>（支持 <code>low</code>/<code>medium</code>/<code>high</code>/<code>xhigh</code> 及显式禁用清空），森屿底栏保持「默认」即可自动跟随双马尾等插件面板的思考档位切换。</li><li><strong>内容级防 PG 路由护甲与渠道体检升级</strong>：新增内容级 <code>context_armor</code> 护甲管线，补齐 Gemini 4 双层算力引导与缓冲中转豁免。</li><li><strong>全端导出体验彻底重做（Desktop + Android + Web）</strong>：</li><li><strong>真实落盘与位置反馈</strong>：修复桌面端 Tauri 文件写权限并新增「打开所在目录」一键定位（<code>explorer /select</code>）；Android 端新增 <code>POST /api/export/native-save</code>，经 <code>MediaStore.Downloads</code> 直接写入系统「下载/MoriTavern」目录并修正原生分享 MIME 类型；后端 6 处导出端点补齐 RFC 5987 中文文件名编码。</li><li><strong>20+ 导出入口全面统一</strong>：聊天记录、角色卡、预设、世界书、脚本/快捷回复、代理流程、分支树与画廊图片统一经 <code>exportFile.ts</code> 落盘，始终明确提示真实文件名与保存目录。</li><li><strong>双模式精简新手教程（v4）</strong>：</li><li>合并精简为「角色扮演（5 步）/ 任务助手（4 步，安卓含命令执行扩展）」两条清晰主线，移除多余选择页与关于页重复卡片，同步补齐教程防漂移机检。</li></ul>
@@ -107,7 +72,7 @@
 <h2 id="v0413（2026-12-09）">v0.4.13（2026-12-09）<a class="heading-anchor" href="#v0413（2026-12-09）" aria-label="链接到此节">#</a></h2>
 <ul><li><strong>全新「角色档案与存档统计中心」（Character Hub）</strong>：点击聊天顶栏角色名、角色书架或右键菜单「角色档案」即可一键唤出单卡独立工作台，涵盖 <strong>存档与统计 / 世界书与绑定 / 用户设定 / 概览</strong> 四个视图：</li><li><strong>双轨游玩时长 &amp; 净字数统计</strong>：零数据库变更独立持久化，支持历史对话自动估算 + 活跃会话心跳累计（不重复计费），自动剥离 <code>&lt;think&gt;</code> / <code>&lt;UpdateVariable&gt;</code> / 图片标签后统计角色与用户净字数、占比条与会话体积。</li><li><strong>全部聊天记录与分支管理</strong>：同屏展示角色所有会话的 2 行净文本摘要、消息数、字数、体积与相对时间，支持一键切换、删除与新开对话。</li><li><strong>单卡快捷操作闭环</strong>：内置标签增删（同步写入 V2/V3 卡片）、星标收藏（联动书架筛选）、PNG/JSON 导出、复制角色卡副本、世界书/人设快捷跳转，且全组件按需懒加载、零首屏体积负担。</li><li><strong>鸿蒙 NEXT 设备识别与折叠屏/手机端布局优化</strong>：修复官网在鸿蒙 NEXT（OpenHarmony / ArkWeb）浏览器中的设备识别优先级，并微调小屏空状态 2×2 快捷网格与折叠屏展开态输入栏紧凑排版。</li><li><strong>双端极速发版与跨平台兜底机制</strong>：日常正式发版默认优先构建 <strong>Windows 便携版 + Android 签名 APK</strong>（大幅缩短发版等待），官网下载中心自动跨版本回填 macOS / Linux / 鸿蒙最新可用包，确保各平台链接始终有效。</li></ul>
 <h2 id="v0412（2026-12-08）">v0.4.12（2026-12-08）<a class="heading-anchor" href="#v0412（2026-12-08）" aria-label="链接到此节">#</a></h2>
-<ul><li><strong>双端安装包极致瘦身</strong>：全面优化正式发布构建参数（<code>opt-level = &quot;s&quot;</code> + 全量 LTO + <code>codegen-units = 1</code> + <code>panic = &quot;abort&quot;</code>）并启用 Android 资源裁剪与 <code>.so</code> 压缩（完整保留 Android 15/16+ 16KB 页对齐），<strong>Windows 便携压缩包由 19.26 MB 降至约 12.5 MB</strong>（主程序 54.3 → 27.2 MB），<strong>Android 签名 APK 由 47.85 MB 降至约 15.6 MB（直降 67%）</strong>。</li><li><strong>全六平台跨端底座与发版体系</strong>：补齐 Apple Keychain（macOS / iOS）与 Unix <code>0600</code> 主密钥（Linux / 鸿蒙）的 AES-256-GCM 静态加密存储，统一非 Windows 平台 <code>rustls-tls</code>，扩展 Linux（<code>.AppImage</code> / <code>.deb</code> / <code>.rpm</code>）、macOS（Apple Silicon &amp; Intel <code>.dmg</code>）、iOS 侧载 <code>.ipa</code>（Beta）与鸿蒙 NEXT 独立壳 <code>.hap</code>（Beta）构建流水线。</li><li><strong>全仓架构深度重构与稳定性收口</strong>：将全仓 34 个超千行核心生产文件全部拆分收敛至千行以内（文件体量基线清零），补全前后端依赖/安全审计与 5,000+ 自动化回归验证，修复沙箱宏转义、行内代码误截断等边界缺陷。</li><li><strong>全新官网与文档站上线</strong>：统一全站导航与 5 套皮肤联动，新增独立双渠道下载中心（支持正式版 / 金丝雀切换与 6 平台矩阵），文档扩充至 11 篇并支持每页一键「复制 Markdown」。</li></ul>
+<ul><li><strong>双端安装包极致瘦身</strong>：全面优化正式发布构建参数（<code>opt-level = &quot;s&quot;</code> + 全量 LTO + <code>codegen-units = 1</code> + <code>panic = &quot;abort&quot;</code>）并启用 Android 资源裁剪与 <code>.so</code> 压缩（完整保留 Android 15/16+ 16KB 页对齐），<strong>Windows 便携压缩包由 19.26 MB 降至约 12.5 MB</strong>（主程序 54.3 → 27.2 MB），<strong>Android 签名 APK 由 47.85 MB 降至约 15.6 MB（直降 67%）</strong>。</li><li><strong>全六平台跨端底座与发版体系</strong>：补齐 Apple Keychain（macOS / iOS）与 Unix <code>0600</code> 主密钥（Linux / 鸿蒙）的 AES-256-GCM 静态加密存储，统一非 Windows 平台 <code>rustls-tls</code>，扩展 Linux（<code>.AppImage</code> / <code>.deb</code> / <code>.rpm</code>）、macOS（Apple Silicon &amp; Intel <code>.dmg</code>）、iOS 侧载 <code>.ipa</code>（Beta）与鸿蒙 NEXT 独立壳 <code>.hap</code>（Beta）构建流水线。</li><li><strong>全仓架构深度重构与稳定性收口</strong>：将全仓 34 个超千行核心生产文件全部拆分收敛至千行以内（文件体量基线清零），补全前后端依赖/安全审计与 5,000+ 自动化回归验证，修复沙箱宏转义、行内代码误截断等边界缺陷。</li><li><strong>全新官网与文档站上线</strong>：统一全站导航与 5 套皮肤联动，新增独立下载中心及六个平台的版本入口，文档扩充至 11 篇并支持每页一键「复制 Markdown」。</li></ul>
 <h2 id="v0411（2026-12-07）">v0.4.11（2026-12-07）<a class="heading-anchor" href="#v0411（2026-12-07）" aria-label="链接到此节">#</a></h2>
 <ul><li><strong>根治 2GB+ 大备份搬家闪退</strong>：重构 SillyDroid / SillyTavern / TauriTavern 备份包导入引擎，采用 <strong>ZIP64 流式索引 + 8 MB 分片落盘</strong>，超大角色卡与图库备份在 Windows 与 Android 端均可稳定导入不爆内存。</li><li><strong>兼容性与稳定性持续加固</strong>：进一步完善多端导入异常提示与导入进度反馈。</li></ul>
 <h2 id="v0410">v0.4.10<a class="heading-anchor" href="#v0410" aria-label="链接到此节">#</a></h2>
@@ -123,13 +88,13 @@
 <h2 id="v045-v045+st2">v0.4.5 ~ v0.4.5+st.2<a class="heading-anchor" href="#v045-v045+st2" aria-label="链接到此节">#</a></h2>
 <ul><li><strong>MVU 容错抢救与 HTML 近 5 楼渲染上限</strong>：新增小模型截断 <code>&lt;UpdateVariable&gt;</code> 抢救、数组类型容错与单条补丁隔离，默认只渲染最近 5 楼前端状态栏彻底告别长聊卡顿。</li><li><strong>Huyasi OTA 国内高速镜像接入</strong>：同步建立国内友好直链发布源并收紧 CSP 安全白名单。</li></ul>
 <hr />
-<blockquote><p>想了解即将到来的主干测试动态？前往 <a href="../downloads.html">下载中心</a> 或阅读 <a href="./channels.html">正式版与金丝雀渠道说明</a>。</p></blockquote>
+<blockquote><p>需要下载或更新？请查看<a href="../downloads.html">下载中心</a>或<a href="./channels.html">下载与更新说明</a>。</p></blockquote>
 
       <div class="doc-meta-bar">
-        <span>最后更新于 2026-12-12 · MIT 开源文档</span>
-        <a href="https://github.com/hanliu660-gif/MoriTavern/blob/main/docs-site/content/changelog.md" target="_blank" rel="noopener">在 GitHub 上编辑此页 ↗</a>
+        <span>最后更新于 2027-01-01 · <a href="license.txt">许可与上游声明（MITNC-1.0）</a></span>
+        <a href="https://github.com/hanliu660-gif/MoriTavern/issues" target="_blank" rel="noopener">反馈文档问题</a>
       </div>
-      <nav class="pager" aria-label="文档翻页"><a class="pager-card" href="./widget-plugin-sdk.html"><small>← 上一篇</small><strong>开放 API 与挂件/插件开发</strong></a><span></span></nav>
+      <nav class="pager" aria-label="文档翻页"><a class="pager-card" href="./channels.html"><small>上一篇</small><strong>下载与更新</strong></a><span></span></nav>
     </main>
 
     <aside class="toc" aria-label="本页目录">
@@ -138,9 +103,16 @@
     </aside>
   </div>
 
-  <script type="text/plain" id="raw-md"># 版本更新日志（Changelog）
+  <footer class="site-footer"><div><a href="../index.html" class="site-brand"><svg viewBox="0 0 44 44" width="39" height="39" fill="none" aria-hidden="true">
+  <path d="M22 4C12 13 8 19 5 27l13-3L22 4Zm2 5-2 15 13 4L24 9Z" fill="currentColor"/>
+  <path d="M3 31c14-9 24 7 38-2C32 46 16 28 3 35zM32 2l1.4 4.6L38 8l-4.6 1.4L32 14l-1.4-4.6L26 8l4.6-1.4L32 2Z" fill="var(--gilt)"/>
+</svg><span>森屿酒馆</span></a>
+    <nav aria-label="页脚"><a href="../docs/quickstart.html">快速开始</a><a href="../platforms.html">所有平台</a><a href="https://github.com/hanliu660-gif/MoriTavern/issues">问题反馈</a><a href="../docs/license.txt">许可协议</a></nav>
+    <p>© 千飞夏 · MoriTavern 基于 <a href="https://github.com/Sata1949/kedai">Kedai</a> 开发，森屿原创部分采用 MITNC-1.0 许可。</p>
+  </div></footer>
+  <script type="text/plain" id="raw-md"># 版本更新日志
 
-本页汇总 MoriTavern 各正式版本面向玩家与创作者的核心更新亮点；完整提交记录与校验附件请以 [GitHub Releases](https://github.com/hanliu660-gif/MoriTavern/releases) 为准。
+本页收录已发布的稳定版。安装包见[下载中心](../../downloads.html)，完整记录见 [GitHub Releases](https://github.com/hanliu660-gif/MoriTavern/releases)。
 
 ---
 
@@ -209,7 +181,7 @@
 - **双端安装包极致瘦身**：全面优化正式发布构建参数（`opt-level = "s"` + 全量 LTO + `codegen-units = 1` + `panic = "abort"`）并启用 Android 资源裁剪与 `.so` 压缩（完整保留 Android 15/16+ 16KB 页对齐），**Windows 便携压缩包由 19.26 MB 降至约 12.5 MB**（主程序 54.3 → 27.2 MB），**Android 签名 APK 由 47.85 MB 降至约 15.6 MB（直降 67%）**。
 - **全六平台跨端底座与发版体系**：补齐 Apple Keychain（macOS / iOS）与 Unix `0600` 主密钥（Linux / 鸿蒙）的 AES-256-GCM 静态加密存储，统一非 Windows 平台 `rustls-tls`，扩展 Linux（`.AppImage` / `.deb` / `.rpm`）、macOS（Apple Silicon & Intel `.dmg`）、iOS 侧载 `.ipa`（Beta）与鸿蒙 NEXT 独立壳 `.hap`（Beta）构建流水线。
 - **全仓架构深度重构与稳定性收口**：将全仓 34 个超千行核心生产文件全部拆分收敛至千行以内（文件体量基线清零），补全前后端依赖/安全审计与 5,000+ 自动化回归验证，修复沙箱宏转义、行内代码误截断等边界缺陷。
-- **全新官网与文档站上线**：统一全站导航与 5 套皮肤联动，新增独立双渠道下载中心（支持正式版 / 金丝雀切换与 6 平台矩阵），文档扩充至 11 篇并支持每页一键「复制 Markdown」。
+- **全新官网与文档站上线**：统一全站导航与 5 套皮肤联动，新增独立下载中心及六个平台的版本入口，文档扩充至 11 篇并支持每页一键「复制 Markdown」。
 
 ## v0.4.11（2026-12-07）
 
@@ -249,7 +221,7 @@
 
 ---
 
-> 想了解即将到来的主干测试动态？前往 [下载中心](../downloads.html) 或阅读 [正式版与金丝雀渠道说明](./channels.html)。
+> 需要下载或更新？请查看[下载中心](../../downloads.html)或[下载与更新说明](./channels.md)。
 </script>
   <script src="../assets/site-pages.js"></script>
   <script src="../assets/site-shell.js"></script>

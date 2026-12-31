@@ -93,7 +93,6 @@ fn assembles_sparse_slots_depth_order_flip_override_and_prefill() {
         history_images: &[],
         chat_id: Some("s1"),
         model: Some("test-model"),
-        banned_hint: None,
         control_prompts: &[],
     };
 
@@ -192,7 +191,6 @@ fn disabled_main_preserves_slot_order_without_shifting() {
         history_images: &[],
         chat_id: None,
         model: None,
-        banned_hint: None,
         control_prompts: &[],
     };
     let (msgs, _) = assemble_st_preset_with_opts(&input, &mut mctx, false);
@@ -279,7 +277,6 @@ fn hoist_places_static_rules_before_history_start_wrapper_and_slots_stay_ordered
         history_images: &[],
         chat_id: None,
         model: None,
-        banned_hint: None,
         control_prompts: &[],
     };
 
@@ -447,7 +444,6 @@ fn stabilize_at_depth_clamps_sliding_absolute_and_author_note_to_tail_zero() {
         history_images: &[],
         chat_id: None,
         model: None,
-        banned_hint: None,
         control_prompts: &[],
     };
 

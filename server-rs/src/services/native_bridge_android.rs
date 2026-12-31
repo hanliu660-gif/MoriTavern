@@ -3,12 +3,8 @@
 //! 与 [`super::keystore_android`] 同一模式:实际逻辑在 Kotlin `KedaiNative`,
 //! Rust 只做 String 进出。能力:
 //!   - `open_external(url)`  用系统浏览器打开外链(避免 WebView 把 SPA 导航走);
-//!   - `share_file(name, content)` 写入缓存目录后弹系统分享选单(导出功能,SAF 友好);
-//!   - `save_to_downloads(name, content)` 直接写入设备下载目录,返回实际落盘位置
-//!     (submit 工具的落点:非 root/非 Shizuku 的沙箱档下产物交付通道);
-//!   - `keepalive_start()` / `keepalive_stop()` 启停前台服务,防止后台长任务被冻结;
-//!   - `request_all_files_access()` 打开系统「所有文件访问」授权页(数据根默认在公共
-//!     Download/Kedai-Data,Android 11+ 按路径读写公共目录需要该特殊权限);
+//!   - save_file_to_downloads 将用户导出的暂存文件写入下载目录；
+//!   - `keepalive_start()` / `keepalive_stop()` 启停前台服务,防止后台生成被冻结;
 //!   - `show_startup_error(message)` 启动失败时展示原生对话框(Android 不能用
 //!     `std::process::exit` 退出,详见经验 E150);
 //!   - `restart_app()` 数据位置切换后的原生重启(AlarmManager + launcher Intent)。
@@ -26,21 +22,6 @@ pub fn open_external(url: &str) -> Result<(), String> {
     call_string_static(NATIVE_CLASS, "openExternal", url).map(|_| ())
 }
 
-/// 分享文本内容为文件(写缓存 → FileProvider → 系统分享选单)
-pub fn share_file(name: &str, content: &str) -> Result<(), String> {
-    let payload = format!("{name}{SEP}{content}");
-    call_string_static(NATIVE_CLASS, "shareFile", &payload).map(|_| ())
-}
-
-/// 把产物写入设备「下载」目录,返回**实际落盘位置的可读描述**。
-///
-/// 与 share_file 的差别:不经分享选单,直接落到用户可见位置(API≥29 走
-/// MediaStore.Downloads 免权限写入;API<29 回退应用外部目录并把真实路径回传)。
-pub fn save_to_downloads(name: &str, content: &str) -> Result<String, String> {
-    let payload = format!("{name}{SEP}{content}");
-    call_string_static(NATIVE_CLASS, "saveToDownloads", &payload)
-}
-
 /// 把任意二进制/文本暂存文件写入设备公共「下载/MoriTavern」目录（免 JNI 体积上限），
 /// 返回实际落盘位置可读描述（如 `下载/MoriTavern/foo.png`）。
 pub fn save_file_to_downloads(name: &str, src_path: &str) -> Result<String, String> {
@@ -54,9 +35,17 @@ pub fn share_file_from_path(name: &str, src_path: &str) -> Result<String, String
     call_string_static(NATIVE_CLASS, "shareFileFromPath", &payload)
 }
 
-/// 打开系统的「所有文件访问」授权页(仅 Android;数据根默认在公共 Download 目录)。
-pub fn request_all_files_access() -> Result<(), String> {
-    call_string_static_no_arg(NATIVE_CLASS, "requestAllFilesAccess").map(|_| ())
+/// 仅供启动期后台线程调用。原生界面同步等候选择，后端尚未打开任何资料库。
+pub fn await_library(app_data: &str) -> Result<String, String> {
+    call_string_static(NATIVE_CLASS, "awaitLibrary", app_data)
+}
+
+pub fn activate_library(id: &str) -> Result<(), String> {
+    call_string_static(NATIVE_CLASS, "activateLibrary", id).map(|_| ())
+}
+
+pub fn request_legacy_library_import() -> Result<(), String> {
+    call_string_static_no_arg(NATIVE_CLASS, "requestLegacyLibraryImport").map(|_| ())
 }
 
 /// 显示启动失败对话框(Kotlin 侧投递到主线程;用户点「退出」→ Process.killProcess)。

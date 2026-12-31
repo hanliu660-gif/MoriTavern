@@ -66,6 +66,9 @@ pub(crate) fn reasoning_only_truncation(res: &ExecutorResult) -> bool {
 ///
 /// 返回 None = 已无法再提升(重发无意义,走原错误路径)。
 pub(crate) fn heal_budget_for(res: &ExecutorResult, current: u32) -> Option<u32> {
+    if res.interrupted {
+        return None;
+    }
     let doubled = doubled_heal_budget(current)?;
     // 仅当本轮确认是「推理挤占」时做加强提升;其余形态维持翻倍语义。
     if !reasoning_only_truncation(res) {

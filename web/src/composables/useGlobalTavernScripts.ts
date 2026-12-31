@@ -1,3 +1,4 @@
+import { declaredScriptIcon, scriptPanelIcon } from '../utils/scriptPanelIcon';
 // 全局酒馆助手脚本响应式数据源 + 独立控制面板弹窗开关（L2）。
 // 根治此前 ScriptsModal 写入后端 SQLite (/api/scripts/tree?scope=global) 与 ChatWindow 读空 localStorage 的断链，
 // 同时承载 Route B「独立隔离控制面板弹窗（ScriptPanelModal）」的跨组件打开状态（零首屏体积、零 store 环依赖）。
@@ -16,6 +17,10 @@ export interface ScriptPanelTarget {
   scope: 'global' | 'preset' | 'character';
   /** 可选：面板启动后自动触发的脚本按钮名（如从快捷栏点「⚙ 双马尾插件」直接展开设置面板） */
   initialButton?: string;
+  /** 只有动作、没有可见控制台的角色脚本。收到回调结束通知后关闭临时帧。 */
+  actionOnly?: boolean;
+  fromShortcut?: boolean;
+  icon?: string;
 }
 
 const globalScriptTree = ref<ScriptTree>([]);
@@ -29,13 +34,14 @@ function flattenEnabledTree(tree: ScriptTree): CardScript[] {
   const out: CardScript[] = [];
   const pushScript = (node: ScriptNode): void => {
     if (!node.enabled || !node.content.trim()) return;
-    const rawBtns = node.button?.buttons ?? [];
+    const rawBtns = node.button?.enabled === false ? [] : node.button?.buttons ?? [];
     out.push({
       id: node.id,
       name: node.name || '未命名脚本',
       enabled: true,
       content: node.content,
       info: node.info,
+      icon: scriptPanelIcon(node, node.data) ?? declaredScriptIcon(node.content),
       buttons: rawBtns.map((b) => ({ name: b.name, visible: b.visible !== false })),
     });
   };

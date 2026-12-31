@@ -12,21 +12,17 @@ const readText = (rel: string): string => readFileSync(new URL(rel, import.meta.
 const shellCss = readText('../styles/shell.css');
 const panelsCss = readText('../styles/panels.css');
 const contentCss = readText('../styles/content.css');
-const topbarSource = readText('ChatTopbar.vue');
-const taskEmptySource = readText('task/TaskBoardEmpty.vue');
-const charListSource = readText('sidebar/CharacterListPanel.vue');
+const volumeSource = readText('reader/Volume.vue');
+const menuSource = readText('reader/menu.ts');
 
 describe('UIPOL-1 对齐与规格', () => {
-  it('A1:顶栏 JS 授权与 HTML/AGENT 同规格(22px 裸开关,不再是 34px 带框按钮)', () => {
-    // 修前:JS 是 .sv-btn(高 34px、2px 黑框、白底),与两侧 22px 的拨杆形成 6px 鼓包。
-    // 拉平规则落在 ChatTopbar 的 scoped 块(组件样式不进全局域,D-5 纪律)。
-    expect(topbarSource).toContain('sv-topbar-js');
-    expect(topbarSource).toMatch(/\.sv-topbar-render \.sv-topbar-js \{[^}]*height: 22px;/);
-    // 标签字号必须与 .toggle-label 的 11px 同档,否则同一排字会有两种大小
-    expect(topbarSource).toMatch(/\.sv-topbar-render \.sv-topbar-js \{[\s\S]*?font-size: 11px;/);
-    expect(shellCss).toMatch(/\.sv-render-toggle-v2 \.toggle-label \{\s*font-size: 11px;/);
-    // 不得残留按钮形态的描边/底色
-    expect(topbarSource).toMatch(/\.sv-topbar-render \.sv-topbar-js \{[\s\S]*?border: 0;/);
+  it('授权只通过显式确认，脚本面板保留在工具箱', () => {
+    expect(volumeSource).toContain('@click="chat.confirmScriptAuthorization"');
+    expect(volumeSource).toContain('查看并授权角色卡 JS');
+    expect(volumeSource).toContain('v-else-if="offerJs"');
+    expect(volumeSource).toContain('interactive.value && chat.jsAuthHintVisible.value');
+    expect(menuSource).toContain('extensions scriptPanel scripts');
+    expect(volumeSource).not.toContain('互动视图');
   });
 
   it('A2:表单标签列定宽 96px 且超长走省略号(不再内容自适应)', () => {
@@ -44,19 +40,16 @@ describe('UIPOL-1 对齐与规格', () => {
     expect(readText('settings/GenParamsSection.vue')).toContain(
       'title="空转熔断窗口 / 输出去重上限"',
     );
-    expect(readText('settings/GenParamsSection.vue')).toContain('title="剧情推演同步全局词条"');
-    expect(readText('settings/AgentSettingsSection.vue')).toContain('title="变量状态注入位置"');
+    expect(readText('MemoryRules.vue')).toContain('title="归档写入全局世界书"');
+    expect(readText('settings/GenParamsSection.vue')).toContain('title="变量状态注入位置"');
   });
 
-  it('B3:音频入口已收敛进顶栏 ⋯ 菜单，不再占用输入卡或手机底栏常驻位', () => {
-    const chatInputSource = readText('ChatInput.vue');
-    expect(chatInputSource).not.toContain('sv-desktop-audio-btn');
-    expect(topbarSource).toContain('openAudioPlayerFromMenu');
+  it('播放器收在菜单，移动端输入区保留底部安全区', () => {
+    expect(volumeSource).not.toContain('sv-desktop-audio-btn');
+    expect(menuSource).toContain('openAudioPlayerFromMenu');
     expect(readText('../App.vue')).not.toContain('class="sv-audio-toggle"');
     expect(readText('../App.vue')).not.toContain('<span>音频</span>');
-    expect(readText('../styles/mobile.css')).toMatch(
-      /\.sv-inputbar \{ padding: var\(--space-2\) var\(--space-3\) var\(--space-2-5\); \}/,
-    );
+    expect(readText('reader/original/style.css')).toMatch(/\.composer\{padding:[^}]*var\(--safe-bottom\)/);
   });
 
   it('C2:气泡内边距回到 --space-* 档(18px 不在令牌里)', () => {
@@ -67,24 +60,6 @@ describe('UIPOL-1 对齐与规格', () => {
 });
 
 describe('UIPOL-2 布局均衡', () => {
-  it('A3:任务台空态垂直居中,且 scoped 与 margin 同改', () => {
-    // 只改全局 task.css 无效(specificity 不够);只居中不删 margin-top 会被下推 24~72px
-    expect(taskEmptySource).toMatch(
-      /\.sv-task-empty\.fill \{[^}]*justify-content: center;/,
-    );
-    expect(taskEmptySource).toMatch(/\.sv-task-start \{[^}]*margin: 0 auto;/);
-    expect(taskEmptySource).not.toContain('margin: clamp(var(--space-6), 6vh');
-    // 窄屏内容已接近满高,居中会顶掉首屏可读起点
-    expect(taskEmptySource).toMatch(/justify-content: flex-start;[\s\S]*padding-bottom: var\(--space-4\)/);
-  });
-
-  it('A4:角色列表下方有引导条,且零角色时不重复(0 角色已有空态)', () => {
-    expect(charListSource).toContain('sv-char-empty');
-    // 引导条只在有角色且在未搜索时出现
-    expect(charListSource).toContain('characters.length > 0 && !store.searchQuery.trim()');
-    expect(charListSource).toMatch(/\.sv-char-empty \{[^}]*font-size: var\(--text-xs\);/);
-  });
-
   it('B1:消息表格整宽 + 固定列宽 + 表头分底色', () => {
     // 修前 auto 布局:气泡 588px 里表仅 228px、列宽 112/57/58
     const tableRule = contentCss.match(/\.sv-msg-bubble\.sv-msg-md table \{[^}]*\}/)?.[0] ?? '';
@@ -95,22 +70,5 @@ describe('UIPOL-2 布局均衡', () => {
     expect(cellRule).toContain('overflow-wrap: anywhere;');
     // 表头底色从 --sv-paper(与 body 同色)改为 --sv-pink-light
     expect(contentCss).toMatch(/\.sv-msg-bubble\.sv-msg-md th \{[^}]*background: var\(--sv-pink-light\);/);
-  });
-
-  it('A5:任务台空态纵向节奏下沉到组件(默认主题不再只有固定间距)', () => {
-    // 修前(2026-11-03 实测 1440×900):默认主题内容高 361 / 容器 730,所有间距都是
-    // 16/16/20px 固定档,整块读作一条密实的窄带——纵向分散只写在 stained-glass.css,
-    // 默认主题完全没有。
-    // 分散必须有上限:第一版用 margin-top:auto 把模式清单推到容器底部,实测出现
-    // 440px 空缝,比原问题更糟,故默认主题改用 clamp 封顶(彩窗版心是满幅、可用高度
-    // 多一倍,auto 在那里才是对的——差异按主题高度决定,不是漏改)。
-    expect(taskEmptySource).toMatch(/\.sv-task-start-modes \{[\s\S]*?margin-top: clamp\(/);
-    expect(taskEmptySource).toMatch(/\.sv-task-start-spec-foot \{[\s\S]*?margin-top: clamp\(/);
-    // P1-1 起右栏升级为可就地编辑的执行设置表单(.sv-task-spec-body),保持控件纵向节奏
-    expect(taskEmptySource).toMatch(/\.sv-task-spec-body \{[\s\S]*?gap: var\(--space-2\);[\s\S]*?padding-top: var\(--space-3\);/);
-    // 窄屏必须还原紧凑节奏(clamp 的下限在手机上仍会撑出空缝)
-    const narrow = taskEmptySource.slice(taskEmptySource.indexOf('@media (max-width: 767px)'));
-    expect(narrow).toMatch(/\.sv-task-start-modes \{ margin-top: var\(--space-4\); \}/);
-    expect(narrow).toMatch(/\.sv-task-start-spec-foot \{ margin-top: var\(--space-3\); padding-top: 0; border-top: 0; \}/);
   });
 });

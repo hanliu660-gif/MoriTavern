@@ -186,9 +186,16 @@ async function saveViaAndroidNative(
     }
     throw new Error(errText);
   }
-  const data = (await res.json()) as { location?: string; file_name?: string };
-  const actualName = data.file_name || fileName;
-  const location = data.location || `下载/MoriTavern/${actualName}`;
+  const data = (await res.json()) as {
+    ok?: boolean; mode?: string; location?: string; file_name?: string;
+  };
+  const actualName = data?.file_name;
+  const location = data?.location;
+  if (data?.ok !== true || data.mode !== mode || typeof actualName !== 'string' || !actualName.trim()
+      || typeof location !== 'string' || !location.trim()
+      || (mode === 'downloads' && extractFileBasename(location, '') !== actualName)) {
+    throw new Error('未收到完整的导出回执，请检查下载目录后重试。');
+  }
   return {
     saved: true,
     fileName: actualName,
@@ -269,7 +276,11 @@ export async function saveTextFile(
     if (!path) {
       return { saved: false, fileName: safeName, locationLabel: '', via: 'dialog' };
     }
-    await writeTextFile(path, content);
+    try {
+      await writeTextFile(path, content, { createNew: true });
+    } catch {
+      throw new Error('未能新建导出文件。请换一个未使用的文件名，并检查目录权限和可用空间。');
+    }
     return {
       saved: true,
       fileName: extractFileBasename(path, safeName),
@@ -308,7 +319,11 @@ export async function saveBinaryFile(
       return { saved: false, fileName: safeName, locationLabel: '', via: 'dialog' };
     }
     const bytes = data instanceof Uint8Array ? data : new Uint8Array(await data.arrayBuffer());
-    await writeFile(path, bytes);
+    try {
+      await writeFile(path, bytes, { createNew: true });
+    } catch {
+      throw new Error('未能新建导出文件。请换一个未使用的文件名，并检查目录权限和可用空间。');
+    }
     return {
       saved: true,
       fileName: extractFileBasename(path, safeName),

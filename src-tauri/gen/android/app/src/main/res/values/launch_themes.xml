@@ -1,0 +1,192 @@
+<resources>
+    <!-- 每套启动主题在系统绘制图标前提供整套颜色，所有主题共用一份矢量和动画。 -->
+    <attr name="moriCoverBase" format="color" />
+    <attr name="moriCoverTop" format="color" />
+    <attr name="moriLeafBase" format="color" />
+    <attr name="moriLeafTop" format="color" />
+    <attr name="moriMenuInk" format="color" />
+    <attr name="moriMenuPaper" format="color" />
+    <attr name="moriModelInk" format="color" />
+    <attr name="moriModelPaper" format="color" />
+    <attr name="moriPageBase" format="color" />
+    <attr name="moriPageTop" format="color" />
+    <attr name="moriRim" format="color" />
+    <attr name="moriSendInk" format="color" />
+    <attr name="moriSendPaper" format="color" />
+    <attr name="moriSendRim" format="color" />
+    <attr name="moriToolsInk" format="color" />
+    <attr name="moriToolsPaper" format="color" />
+    <attr name="moriVein" format="color" />
+
+    <style name="MoriLaunchDuskLight" parent="MoriLaunchBase">
+        <item name="windowSplashScreenBackground">@color/mori_dusk_light</item>
+        <item name="moriCoverTop">#af98e7</item>
+        <item name="moriCoverBase">#634294</item>
+        <item name="moriPageTop">#fffaff</item>
+        <item name="moriPageBase">#e7dbf8</item>
+        <item name="moriLeafTop">#ead1ff</item>
+        <item name="moriLeafBase">#9653ce</item>
+        <item name="moriVein">#603292</item>
+        <item name="moriRim">#9069c4</item>
+        <item name="moriSendRim">#ac83c3</item>
+        <item name="moriMenuPaper">#f2eaff</item>
+        <item name="moriMenuInk">#492c77</item>
+        <item name="moriToolsPaper">#f2eaff</item>
+        <item name="moriToolsInk">#492c77</item>
+        <item name="moriModelPaper">#f2eaff</item>
+        <item name="moriModelInk">#743c25</item>
+        <item name="moriSendPaper">#eddcff</item>
+        <item name="moriSendInk">#584077</item>
+    </style>
+
+    <style name="MoriLaunchDuskDark" parent="MoriLaunchBase">
+        <item name="windowSplashScreenBackground">@color/mori_dusk_dark</item>
+        <item name="moriCoverTop">#c9affd</item>
+        <item name="moriCoverBase">#8c6ad1</item>
+        <item name="moriPageTop">#735b9b</item>
+        <item name="moriPageBase">#392f57</item>
+        <item name="moriLeafTop">#fff0bb</item>
+        <item name="moriLeafBase">#e9a553</item>
+        <item name="moriVein">#fff5d9</item>
+        <item name="moriRim">#957cb5</item>
+        <item name="moriSendRim">#e0c3ff</item>
+        <item name="moriMenuPaper">#382d56</item>
+        <item name="moriMenuInk">#ebd9ff</item>
+        <item name="moriToolsPaper">#382d56</item>
+        <item name="moriToolsInk">#ffe0a4</item>
+        <item name="moriModelPaper">#382d56</item>
+        <item name="moriModelInk">#ffe0a4</item>
+        <item name="moriSendPaper">#bca2ff</item>
+        <item name="moriSendInk">#211537</item>
+    </style>
+    <style name="MoriLaunchDuskSystem" parent="MoriLaunchDuskLight" />
+
+    <style name="MoriLaunchGlassLight" parent="MoriLaunchBase">
+        <item name="windowSplashScreenBackground">@color/mori_glass_light</item>
+        <item name="moriCoverTop">#62b9ca</item>
+        <item name="moriCoverBase">#13628e</item>
+        <item name="moriPageTop">#faffff</item>
+        <item name="moriPageBase">#cfe8fc</item>
+        <item name="moriLeafTop">#9af4e8</item>
+        <item name="moriLeafBase">#0e99ac</item>
+        <item name="moriVein">#0b546e</item>
+        <item name="moriRim">#5aa0b9</item>
+        <item name="moriSendRim">#4095ad</item>
+        <item name="moriMenuPaper">#d9f2fb</item>
+        <item name="moriMenuInk">#075265</item>
+        <item name="moriToolsPaper">#d9f2fb</item>
+        <item name="moriToolsInk">#075265</item>
+        <item name="moriModelPaper">#d9f2fb</item>
+        <item name="moriModelInk">#72452a</item>
+        <item name="moriSendPaper">#12678d</item>
+        <item name="moriSendInk">#f0ffff</item>
+    </style>
+
+    <style name="MoriLaunchGlassDark" parent="MoriLaunchBase">
+        <item name="windowSplashScreenBackground">@color/mori_glass_dark</item>
+        <item name="moriCoverTop">#82f7f4</item>
+        <item name="moriCoverBase">#3c93b9</item>
+        <item name="moriPageTop">#426686</item>
+        <item name="moriPageBase">#1d344e</item>
+        <item name="moriLeafTop">#b0fff7</item>
+        <item name="moriLeafBase">#4fcec8</item>
+        <item name="moriVein">#c5ffee</item>
+        <item name="moriRim">#5e9fb4</item>
+        <item name="moriSendRim">#c6fdff</item>
+        <item name="moriMenuPaper">#16404e</item>
+        <item name="moriMenuInk">#b1f7e7</item>
+        <item name="moriToolsPaper">#26365b</item>
+        <item name="moriToolsInk">#e1d8ff</item>
+        <item name="moriModelPaper">#3b3540</item>
+        <item name="moriModelInk">#ffe3ac</item>
+        <item name="moriSendPaper">#9eeafa</item>
+        <item name="moriSendInk">#14354d</item>
+    </style>
+    <style name="MoriLaunchGlassSystem" parent="MoriLaunchGlassLight" />
+
+    <style name="MoriLaunchWoodLight" parent="MoriLaunchBase">
+        <item name="windowSplashScreenBackground">@color/mori_wood_light</item>
+        <item name="moriCoverTop">#da9b58</item>
+        <item name="moriCoverBase">#814327</item>
+        <item name="moriPageTop">#ffefcb</item>
+        <item name="moriPageBase">#ebc98e</item>
+        <item name="moriLeafTop">#ffcc6c</item>
+        <item name="moriLeafBase">#cd6922</item>
+        <item name="moriVein">#804322</item>
+        <item name="moriRim">#bd8a53</item>
+        <item name="moriSendRim">#ae6938</item>
+        <item name="moriMenuPaper">#78472a</item>
+        <item name="moriMenuInk">#fff2cf</item>
+        <item name="moriToolsPaper">#78472a</item>
+        <item name="moriToolsInk">#fff2cf</item>
+        <item name="moriModelPaper">#f9e6c7</item>
+        <item name="moriModelInk">#70523f</item>
+        <item name="moriSendPaper">#f4cb8c</item>
+        <item name="moriSendInk">#533116</item>
+    </style>
+
+    <style name="MoriLaunchWoodDark" parent="MoriLaunchBase">
+        <item name="windowSplashScreenBackground">@color/mori_wood_dark</item>
+        <item name="moriCoverTop">#d69350</item>
+        <item name="moriCoverBase">#975c3b</item>
+        <item name="moriPageTop">#97613b</item>
+        <item name="moriPageBase">#492b1c</item>
+        <item name="moriLeafTop">#fff0a8</item>
+        <item name="moriLeafBase">#f6a13b</item>
+        <item name="moriVein">#ffecbf</item>
+        <item name="moriRim">#ba8859</item>
+        <item name="moriSendRim">#f4ce97</item>
+        <item name="moriMenuPaper">#4d3123</item>
+        <item name="moriMenuInk">#ffdda4</item>
+        <item name="moriToolsPaper">#4d3123</item>
+        <item name="moriToolsInk">#ffdda4</item>
+        <item name="moriModelPaper">#4d3123</item>
+        <item name="moriModelInk">#f4ce97</item>
+        <item name="moriSendPaper">#eabc78</item>
+        <item name="moriSendInk">#341d10</item>
+    </style>
+    <style name="MoriLaunchWoodSystem" parent="MoriLaunchWoodLight" />
+
+    <style name="MoriLaunchSageLight" parent="MoriLaunchBase">
+        <item name="windowSplashScreenBackground">@color/mori_sage_light</item>
+        <item name="moriCoverTop">#95b897</item>
+        <item name="moriCoverBase">#406e58</item>
+        <item name="moriPageTop">#fffdef</item>
+        <item name="moriPageBase">#e4ead1</item>
+        <item name="moriLeafTop">#d6ed99</item>
+        <item name="moriLeafBase">#65a66a</item>
+        <item name="moriVein">#3b6848</item>
+        <item name="moriRim">#75987a</item>
+        <item name="moriSendRim">#63865b</item>
+        <item name="moriMenuPaper">#f5f5e9</item>
+        <item name="moriMenuInk">#375840</item>
+        <item name="moriToolsPaper">#f5f5e9</item>
+        <item name="moriToolsInk">#375840</item>
+        <item name="moriModelPaper">#f5f5e9</item>
+        <item name="moriModelInk">#744d30</item>
+        <item name="moriSendPaper">#3c654e</item>
+        <item name="moriSendInk">#f1fbe8</item>
+    </style>
+
+    <style name="MoriLaunchSageDark" parent="MoriLaunchBase">
+        <item name="windowSplashScreenBackground">@color/mori_sage_dark</item>
+        <item name="moriCoverTop">#a6cd9c</item>
+        <item name="moriCoverBase">#54876a</item>
+        <item name="moriPageTop">#5f816c</item>
+        <item name="moriPageBase">#304d40</item>
+        <item name="moriLeafTop">#edffac</item>
+        <item name="moriLeafBase">#90ce79</item>
+        <item name="moriVein">#f1ffd7</item>
+        <item name="moriRim">#85ad84</item>
+        <item name="moriSendRim">#ddf2bd</item>
+        <item name="moriMenuPaper">#304d40</item>
+        <item name="moriMenuInk">#d9efca</item>
+        <item name="moriToolsPaper">#304d40</item>
+        <item name="moriToolsInk">#d9efca</item>
+        <item name="moriModelPaper">#304d40</item>
+        <item name="moriModelInk">#ffe1b4</item>
+        <item name="moriSendPaper">#c4dfa8</item>
+        <item name="moriSendInk">#1c3b28</item>
+    </style>
+    <style name="MoriLaunchSageSystem" parent="MoriLaunchSageLight" />
+</resources>
